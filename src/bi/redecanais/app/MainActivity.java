@@ -99,8 +99,8 @@ public class MainActivity extends Activity {
 
     private boolean isTvDevice = false;
     private boolean cursorMode = false;
+    private boolean playerFullscreen = false;
     private boolean dispatchingSyntheticTouch = false;
-    private long lastBackPressTime = 0L;
 
     // Long-press OK handling to toggle Button Mode <-> Cursor Mode
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -430,6 +430,7 @@ public class MainActivity extends Activity {
             @Override
             public void onPageStarted(WebView view, String url, Bitmap favicon) {
                 super.onPageStarted(view, url, favicon);
+                playerFullscreen = false;
                 errorOverlay.setVisibility(View.GONE);
                 progressBar.setVisibility(View.VISIBLE);
             }
@@ -438,6 +439,7 @@ public class MainActivity extends Activity {
             public void onPageCommitVisible(WebView view, String url) {
                 super.onPageCommitVisible(view, url);
                 injectTvNavigationScript();
+                checkPlayerFullscreen();
             }
 
             @Override
@@ -445,6 +447,7 @@ public class MainActivity extends Activity {
                 super.onPageFinished(view, url);
                 progressBar.setVisibility(View.GONE);
                 injectTvNavigationScript();
+                checkPlayerFullscreen();
                 if (isTvDevice && !cursorMode) {
                     // Wait slightly for Slick carousels to finish laying out, then focus first movie card
                     handler.postDelayed(new Runnable() {
@@ -452,6 +455,7 @@ public class MainActivity extends Activity {
                         public void run() {
                             if (webView != null && !cursorMode) {
                                 injectTvNavigationScript();
+                                checkPlayerFullscreen();
                                 webView.evaluateJavascript("if (window.__rcTvNav) window.__rcTvNav.focusFirst();", null);
                             }
                         }
@@ -533,6 +537,27 @@ public class MainActivity extends Activity {
         if (webView != null) {
             webView.evaluateJavascript(TvNavigationJs.INJECT_SCRIPT, null);
         }
+    }
+
+    private void checkPlayerFullscreen() {
+        if (webView == null) return;
+        webView.evaluateJavascript("window.__rcTvNav ? window.__rcTvNav.isPlayerFullscreen() : false",
+                new ValueCallback<String>() {
+                    @Override
+                    public void onReceiveValue(String value) {
+                        boolean active = "true".equals(value);
+                        if (active && !playerFullscreen) {
+                            playerFullscreen = true;
+                            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                            enterImmersiveMode();
+                            if (isTvDevice) {
+                                showHud("Tela cheia ativada • OK reproduz/pausa • Segure OK para Modo Mouse • Voltar sai", 3200);
+                            }
+                        } else if (!active) {
+                            playerFullscreen = false;
+                        }
+                    }
+                });
     }
 
     private void showErrorOverlay(String details) {
@@ -675,6 +700,11 @@ public class MainActivity extends Activity {
         if (customView != null) {
             // In fullscreen video, OK taps center to play/pause or reveal controls
             dispatchSyntheticTap(fullscreenContainer.getWidth() / 2f, fullscreenContainer.getHeight() / 2f);
+            return;
+        }
+        if (playerFullscreen) {
+            // In auto-fullscreen original player, OK taps center of the player
+            dispatchSyntheticTap(webView.getWidth() / 2f, webView.getHeight() / 2f);
             return;
         }
         injectTvNavigationScript();
@@ -820,7 +850,7 @@ public class MainActivity extends Activity {
             if (cursorMode) {
                 return handleCursorDpad(keyCode, action);
             }
-            if (customView != null) {
+            if (customView != null || playerFullscreen) {
                 return super.dispatchKeyEvent(event);
             }
             if (action == KeyEvent.ACTION_DOWN) {
@@ -914,18 +944,6 @@ public class MainActivity extends Activity {
     private void performBackOrExit() {
         if (webView != null && webView.canGoBack()) {
             webView.goBack();
-            return;
-        }
-        long now = SystemClock.uptimeMillis();
-        if (now - lastBackPressTime < 2200L) {
-            finish();
-        } else {
-            lastBackPressTime = now;
-            if (isTvDevice) {
-                showHud("Pressione Voltar novamente para sair", 2000);
-            } else {
-                Toast.makeText(this, "Pressione Voltar novamente para sair", Toast.LENGTH_SHORT).show();
-            }
         }
     }
 

@@ -62,12 +62,30 @@ public final class TvNavigationJs {
 
         "      '#myNavmenu { z-index: 2000 !important; background: #181818 !important; }' +" +
         "      '#myNavmenu a { color: #f0f0f0 !important; font-size: 16px !important; padding: 10px 16px !important; display: block !important; }' +" +
-        "      '#myNavmenu a[data-rc-focus=\"1\"] { background: #1e90ff !important; color: #ffffff !important; }' ;" +
+        "      '#myNavmenu a[data-rc-focus=\"1\"] { background: #1e90ff !important; color: #ffffff !important; }' +" +
+        "      'html.rc-tv-fullscreen, html.rc-tv-fullscreen body { overflow: hidden !important; background: #000 !important; margin: 0 !important; padding: 0 !important; width: 100vw !important; height: 100vh !important; }' +" +
+        "      'html.rc-tv-fullscreen #rcPw { position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important; max-width: none !important; max-height: none !important; z-index: 2147483600 !important; background: #000 !important; margin: 0 !important; padding: 0 !important; }' +" +
+        "      'html.rc-tv-fullscreen iframe#rcPlayer, html.rc-tv-fullscreen iframe[name=\"Player\"] { position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important; max-width: none !important; max-height: none !important; border: 0 !important; z-index: 2147483605 !important; background: #000 !important; display: block !important; visibility: visible !important; }' ;" +
         "    (document.head || document.documentElement).appendChild(style);" +
         "  }" +
 
         "  var currentEl = null;" +
         "  var slidingCarousel = false;" +
+        "  var playerFullscreenActive = false;" +
+
+        "  function applyAutoFullscreenIfPlayer() {" +
+        "    var player = document.getElementById('rcPlayer') || document.querySelector('iframe[name=\"Player\"]');" +
+        "    if (player) {" +
+        "      if (!playerFullscreenActive) {" +
+        "        playerFullscreenActive = true;" +
+        "        document.documentElement.classList.add('rc-tv-fullscreen');" +
+        "        clearFocus();" +
+        "        try { player.focus(); } catch (e) {}" +
+        "      }" +
+        "      return true;" +
+        "    }" +
+        "    return false;" +
+        "  }" +
 
         "  function cleanupDom() {" +
         "    try {" +
@@ -90,11 +108,12 @@ public final class TvNavigationJs {
         "        }" +
         "      }" +
         "    } catch (e) {}" +
+        "    applyAutoFullscreenIfPlayer();" +
         "  }" +
 
         "  cleanupDom();" +
-        "  setTimeout(function() { cleanupDom(); if (!currentEl) focusInitial(); }, 350);" +
-        "  setTimeout(function() { cleanupDom(); if (!currentEl) focusInitial(); }, 1200);" +
+        "  setTimeout(function() { cleanupDom(); if (!playerFullscreenActive && !currentEl) focusInitial(); }, 350);" +
+        "  setTimeout(function() { cleanupDom(); if (!playerFullscreenActive && !currentEl) focusInitial(); }, 1200);" +
         "  setTimeout(cleanupDom, 2600);" +
 
         "  function isMenuOpen() {" +
@@ -259,6 +278,7 @@ public final class TvNavigationJs {
 
         "  function focusInitial() {" +
         "    cleanupDom();" +
+        "    if (playerFullscreenActive) return false;" +
         "    var list = getCandidates();" +
         "    if (list.length === 0) return false;" +
         "    var vh = window.innerHeight || 720;" +
@@ -452,11 +472,13 @@ public final class TvNavigationJs {
         "  window.__rcTvNav = {" +
         "    move: findNext," +
         "    activate: activate," +
+        "    isPlayerFullscreen: function() { return applyAutoFullscreenIfPlayer(); }," +
         "    clearFocus: clearFocus," +
         "    focusFirst: focusInitial," +
         "    cleanup: cleanupDom," +
         "    closeOverlay: closeOpenOverlays," +
         "    scrollPage: function(factor) {" +
+        "      if (playerFullscreenActive) return;" +
         "      window.scrollBy({ top: Math.round((window.innerHeight || 720) * factor), behavior: 'smooth' });" +
         "    }" +
         "  };" +
