@@ -1,0 +1,464 @@
+package bi.redecanais.app;
+
+/**
+ * Streaming-app style (Netflix / Prime Video) TV remote navigation & ad/overlay cleaner
+ * keeping the site's original video player intact.
+ */
+public final class TvNavigationJs {
+
+    private TvNavigationJs() {}
+
+    public static final String INJECT_SCRIPT =
+        "(function() {" +
+        "  if (window.__rcTvNavInstalled) {" +
+        "    if (window.__rcTvNav && window.__rcTvNav.cleanup) window.__rcTvNav.cleanup();" +
+        "    return;" +
+        "  }" +
+        "  window.__rcTvNavInstalled = true;" +
+
+        "  try { window.open = function() { return null; }; } catch(e) {}" +
+
+        "  var styleId = 'rc-tv-nav-style';" +
+        "  if (!document.getElementById(styleId)) {" +
+        "    var style = document.createElement('style');" +
+        "    style.id = styleId;" +
+        "    style.textContent = " +
+        "      '#rcFitaInstant, [id^=\"rt-aviso\"], .rt-aviso, [class*=\"rt-aviso\"], ' +" +
+        "      '.pm-watch-later-add, .swal2-container, .rc-modal-ui, ' +" +
+        "      '.container-footer, footer, #chat-iframe, .btn-car-prev, .btn-car-next, ' +" +
+        "      '.slick-prev, .slick-next, a[href*=\"t.me/\"], a[href*=\"/iptv\"] {' +" +
+        "        'display: none !important; visibility: hidden !important; pointer-events: none !important;' +" +
+        "      '}' +" +
+
+        "      'header.pm-top-head, .pm-top-head, .scroll-to-fixed-fixed {' +" +
+        "        'position: relative !important; top: 0 !important; left: 0 !important; width: 100% !important; z-index: 40 !important;' +" +
+        "      '}' +" +
+        "      'body { padding-top: 0 !important; padding-bottom: 48px !important; background-color: #141414 !important; overflow-x: hidden !important; }' +" +
+        "      '.pm-section-highlighted:not(:has(#rcPlayer)):not(:has(iframe[name=\"Player\"])) { display: none !important; }' +" +
+
+        "      '.slick-list { padding: 18px 16px !important; overflow-y: visible !important; }' +" +
+        "      '.pm-ul-carousel-videos { padding: 8px 0 !important; }' +" +
+        "      '.thumbnail { transition: transform 0.14s ease, box-shadow 0.14s ease, border-color 0.14s ease !important; border-radius: 8px !important; overflow: hidden !important; background: #1c1c1c !important; border: 3px solid transparent !important; }' +" +
+        "      '.thumbnail .caption h3 { font-size: 13px !important; margin: 6px 4px !important; }' +" +
+
+        "      '.thumbnail[data-rc-focus=\"1\"] {' +" +
+        "        'transform: scale(1.045) !important;' +" +
+        "        'border: 3px solid #ffffff !important;' +" +
+        "        'box-shadow: 0 0 0 6px #1e90ff, 0 14px 34px rgba(0, 0, 0, 0.95) !important;' +" +
+        "        'position: relative !important;' +" +
+        "        'z-index: 900 !important;' +" +
+        "      '}' +" +
+
+        "      '[data-rc-focus=\"1\"]:not(.thumbnail) {' +" +
+        "        'outline: 4px solid #ffffff !important;' +" +
+        "        'outline-offset: 2px !important;' +" +
+        "        'box-shadow: 0 0 0 7px #1e90ff, 0 0 22px rgba(30, 144, 255, 0.85) !important;' +" +
+        "        'border-radius: 6px !important;' +" +
+        "        'position: relative !important;' +" +
+        "        'z-index: 900 !important;' +" +
+        "      '}' +" +
+
+        "      '[data-rc-click=\"1\"] { box-shadow: 0 0 0 9px #ffffff !important; }' +" +
+
+        "      '#myNavmenu { z-index: 2000 !important; background: #181818 !important; }' +" +
+        "      '#myNavmenu a { color: #f0f0f0 !important; font-size: 16px !important; padding: 10px 16px !important; display: block !important; }' +" +
+        "      '#myNavmenu a[data-rc-focus=\"1\"] { background: #1e90ff !important; color: #ffffff !important; }' ;" +
+        "    (document.head || document.documentElement).appendChild(style);" +
+        "  }" +
+
+        "  var currentEl = null;" +
+        "  var slidingCarousel = false;" +
+
+        "  function cleanupDom() {" +
+        "    try {" +
+        "      var trash = document.querySelectorAll('#rcFitaInstant, [id^=\"rt-aviso\"], .rt-aviso, .swal2-container, .rc-modal-ui');" +
+        "      for (var i = 0; i < trash.length; i++) { trash[i].remove(); }" +
+        "      var fixed = document.querySelectorAll('.scroll-to-fixed-fixed');" +
+        "      for (var j = 0; j < fixed.length; j++) { fixed[j].classList.remove('scroll-to-fixed-fixed'); fixed[j].style.position = 'relative'; fixed[j].style.top = '0'; }" +
+        "      var bodyChildren = document.body ? document.body.children : [];" +
+        "      for (var k = 0; k < bodyChildren.length; k++) {" +
+        "        var ch = bodyChildren[k];" +
+        "        if (ch.id === 'myNavmenu' || ch.id === 'content' || ch.id === 'rcPw' || ch.tagName === 'HEADER' || ch.tagName === 'SCRIPT' || ch.tagName === 'STYLE') continue;" +
+        "        var cs = window.getComputedStyle(ch);" +
+        "        if (cs && cs.position === 'fixed' && parseInt(cs.zIndex || '0', 10) >= 9999) {" +
+        "          var r = ch.getBoundingClientRect();" +
+        "          if ((r.width >= window.innerWidth * 0.7 && r.height >= window.innerHeight * 0.7) || r.bottom >= window.innerHeight - 10) {" +
+        "            if (!ch.querySelector('video') && !ch.querySelector('#rcPlayer') && !ch.classList.contains('modal')) {" +
+        "              ch.style.display = 'none';" +
+        "            }" +
+        "          }" +
+        "        }" +
+        "      }" +
+        "    } catch (e) {}" +
+        "  }" +
+
+        "  cleanupDom();" +
+        "  setTimeout(function() { cleanupDom(); if (!currentEl) focusInitial(); }, 350);" +
+        "  setTimeout(function() { cleanupDom(); if (!currentEl) focusInitial(); }, 1200);" +
+        "  setTimeout(cleanupDom, 2600);" +
+
+        "  function isMenuOpen() {" +
+        "    var nav = document.getElementById('myNavmenu');" +
+        "    if (!nav) return false;" +
+        "    var cs = window.getComputedStyle(nav);" +
+        "    if (!cs || cs.display === 'none' || cs.visibility === 'hidden') return false;" +
+        "    var r = nav.getBoundingClientRect();" +
+        "    return r.right > 30 && r.left >= -20 && r.width > 50;" +
+        "  }" +
+
+        "  function closeOpenOverlays() {" +
+        "    if (isMenuOpen()) {" +
+        "      var toggle = document.getElementById('navslide-toggle');" +
+        "      if (toggle) { toggle.click(); return true; }" +
+        "      var nav = document.getElementById('myNavmenu');" +
+        "      if (nav) { nav.classList.remove('in'); nav.style.display = 'none'; return true; }" +
+        "    }" +
+        "    var openModal = document.querySelector('.modal.in, .modal.show');" +
+        "    if (openModal) {" +
+        "      var closeBtn = openModal.querySelector('[data-dismiss=\"modal\"], .close');" +
+        "      if (closeBtn) closeBtn.click();" +
+        "      else openModal.style.display = 'none';" +
+        "      return true;" +
+        "    }" +
+        "    return false;" +
+        "  }" +
+
+        "  function isVisible(el) {" +
+        "    if (!el || !el.isConnected) return false;" +
+        "    if (el.closest('.slick-cloned, .container-footer, footer, #rcFitaInstant, [id^=\"rt-aviso\"], .pm-watch-later-add, .modal:not(.in):not(.show)')) return false;" +
+        "    var cs = window.getComputedStyle(el);" +
+        "    if (!cs || cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) < 0.1) return false;" +
+        "    var r = el.getBoundingClientRect();" +
+        "    if (r.width < 12 || r.height < 12) return false;" +
+        "    var vw = window.innerWidth || document.documentElement.clientWidth;" +
+        "    if (r.right < 12 || r.left > vw - 12) return false;" +
+        "    return true;" +
+        "  }" +
+
+        "  function isTextEditable(el) {" +
+        "    if (!el) return false;" +
+        "    var tag = el.tagName;" +
+        "    if (tag === 'TEXTAREA') return true;" +
+        "    if (tag === 'INPUT') {" +
+        "      var t = (el.type || 'text').toLowerCase();" +
+        "      return t === 'text' || t === 'search' || t === 'email' || t === 'password' || t === 'url' || t === 'tel' || t === 'number';" +
+        "    }" +
+        "    return !!el.isContentEditable;" +
+        "  }" +
+
+        "  function getCardLink(card) {" +
+        "    return card.querySelector('.pm-video-thumb a[href]:not(.pm-watch-later-add)') || card.querySelector('.caption a[href]') || card.querySelector('a[href]:not(.pm-watch-later-add)');" +
+        "  }" +
+
+        "  function getCandidates() {" +
+        "    var menuOpen = isMenuOpen();" +
+        "    var root = menuOpen ? document.getElementById('myNavmenu') : document;" +
+        "    var list = [];" +
+        "    var seen = new Set();" +
+        "    var vw = window.innerWidth || document.documentElement.clientWidth;" +
+        "    var vh = window.innerHeight || document.documentElement.clientHeight;" +
+
+        "    function add(el) {" +
+        "      if (!el || seen.has(el)) return;" +
+        "      if (!menuOpen && el.closest('#myNavmenu')) return;" +
+        "      if (!isVisible(el)) return;" +
+        "      var r = el.getBoundingClientRect();" +
+        "      if (r.width > vw * 0.96 && r.height > vh * 0.85 && el.tagName !== 'IFRAME' && el.tagName !== 'VIDEO') return;" +
+        "      seen.add(el);" +
+        "      list.push({ el: el, rect: r, cx: r.left + r.width / 2, cy: r.top + r.height / 2 });" +
+        "    }" +
+
+        "    if (menuOpen) {" +
+        "      var menuLinks = root.querySelectorAll('a[href], button');" +
+        "      for (var m = 0; m < menuLinks.length; m++) add(menuLinks[m]);" +
+        "      return list;" +
+        "    }" +
+
+        "    var header = document.querySelector('header.pm-top-head, header');" +
+        "    if (header) {" +
+        "      var hItems = header.querySelectorAll('#navslide-toggle, input:not([type=\"hidden\"]), button, a[href]');" +
+        "      for (var h = 0; h < hItems.length; h++) {" +
+        "        var hi = hItems[h];" +
+        "        if (hi.getAttribute('href') === '#' || hi.getAttribute('href') === '#modal-login-form') continue;" +
+        "        if (hi.closest('.pm-search-suggestions.hide-me')) continue;" +
+        "        add(hi);" +
+        "      }" +
+        "    }" +
+
+        "    var cards = document.querySelectorAll('.thumbnail');" +
+        "    for (var c = 0; c < cards.length; c++) {" +
+        "      if (getCardLink(cards[c])) add(cards[c]);" +
+        "    }" +
+
+        "    var players = document.querySelectorAll('#rcPlayer, iframe[name=\"Player\"], iframe[src*=\"embed\"], iframe[src*=\"player\"], iframe[allowfullscreen], video');" +
+        "    for (var p = 0; p < players.length; p++) {" +
+        "      if (players[p].id === 'chat-iframe') continue;" +
+        "      add(players[p]);" +
+        "    }" +
+
+        "    var others = document.querySelectorAll('#content a[href], #content button, #content input:not([type=\"hidden\"]), #content select, #content [role=\"button\"], .pagination a[href], ul.nav-tabs a, .pm-search-suggestions:not(.hide-me) a');" +
+        "    if (others.length === 0 && list.length < 4) {" +
+        "      others = document.querySelectorAll('#search a[href], #rso a[href], main a[href], a[href], button, input:not([type=\"hidden\"]), select, [role=\"button\"]');" +
+        "    }" +
+        "    for (var o = 0; o < others.length; o++) {" +
+        "      var el = others[o];" +
+        "      if (el.closest('.thumbnail')) continue;" +
+        "      if (el.closest('header.pm-top-head')) continue;" +
+        "      if (el.classList.contains('btn-car-prev') || el.classList.contains('btn-car-next')) continue;" +
+        "      var href = el.getAttribute('href') || '';" +
+        "      if (href === '#' || href.indexOf('#modal-') === 0 || href.indexOf('javascript:') === 0) continue;" +
+        "      add(el);" +
+        "    }" +
+
+        "    return list;" +
+        "  }" +
+
+        "  function clearFocus() {" +
+        "    if (currentEl) {" +
+        "      currentEl.removeAttribute('data-rc-focus');" +
+        "      currentEl.removeAttribute('data-rc-click');" +
+        "    }" +
+        "    var prev = document.querySelectorAll('[data-rc-focus=\"1\"]');" +
+        "    for (var i = 0; i < prev.length; i++) prev[i].removeAttribute('data-rc-focus');" +
+        "    currentEl = null;" +
+        "  }" +
+
+        "  function scrollElementComfortably(el) {" +
+        "    try {" +
+        "      var nav = el.closest('#myNavmenu');" +
+        "      if (nav) {" +
+        "        el.scrollIntoView({ behavior: 'smooth', block: 'center' });" +
+        "        return;" +
+        "      }" +
+        "      var r = el.getBoundingClientRect();" +
+        "      var vh = window.innerHeight || document.documentElement.clientHeight;" +
+        "      if (el.closest('header.pm-top-head')) {" +
+        "        window.scrollTo({ top: 0, behavior: 'smooth' });" +
+        "        return;" +
+        "      }" +
+        "      var targetY = window.scrollY + r.top - (vh - r.height) / 2;" +
+        "      if (targetY < 0) targetY = 0;" +
+        "      if (r.top < 40 || r.bottom > vh - 40) {" +
+        "        window.scrollTo({ top: Math.round(targetY), behavior: 'smooth' });" +
+        "      }" +
+        "    } catch (e) {}" +
+        "  }" +
+
+        "  function setFocus(el) {" +
+        "    if (!el) return;" +
+        "    clearFocus();" +
+        "    currentEl = el;" +
+        "    el.setAttribute('data-rc-focus', '1');" +
+        "    try {" +
+        "      if (!isTextEditable(el) && document.activeElement && isTextEditable(document.activeElement)) {" +
+        "        document.activeElement.blur();" +
+        "      }" +
+        "    } catch (e) {}" +
+        "    scrollElementComfortably(el);" +
+        "  }" +
+
+        "  function focusInitial() {" +
+        "    cleanupDom();" +
+        "    var list = getCandidates();" +
+        "    if (list.length === 0) return false;" +
+        "    var vh = window.innerHeight || 720;" +
+        "    var player = document.getElementById('rcPlayer') || document.querySelector('iframe[name=\"Player\"]');" +
+        "    if (player && isVisible(player)) { setFocus(player); return true; }" +
+        "    var bestCard = null;" +
+        "    var bestCardScore = Infinity;" +
+        "    for (var i = 0; i < list.length; i++) {" +
+        "      var it = list[i];" +
+        "      if (it.rect.bottom <= 0 || it.rect.top >= vh) continue;" +
+        "      if (it.el.classList.contains('thumbnail')) {" +
+        "        var s = it.rect.top * 2 + it.rect.left;" +
+        "        if (s < bestCardScore) { bestCardScore = s; bestCard = it.el; }" +
+        "      }" +
+        "    }" +
+        "    if (bestCard) { setFocus(bestCard); return true; }" +
+        "    var best = null;" +
+        "    var bestScore = Infinity;" +
+        "    for (var j = 0; j < list.length; j++) {" +
+        "      var it2 = list[j];" +
+        "      if (it2.rect.bottom <= 0 || it2.rect.top >= vh) continue;" +
+        "      var s2 = Math.max(0, it2.rect.top) * 2 + Math.max(0, it2.rect.left);" +
+        "      if (s2 < bestScore) { bestScore = s2; best = it2.el; }" +
+        "    }" +
+        "    setFocus(best || list[0].el);" +
+        "    return true;" +
+        "  }" +
+
+        "  function sameRow(a, b) {" +
+        "    var overlap = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);" +
+        "    var minH = Math.min(a.height, b.height);" +
+        "    if (minH > 0 && overlap >= minH * 0.35) return true;" +
+        "    return Math.abs((a.top + a.height / 2) - (b.top + b.height / 2)) < Math.max(28, minH * 0.45);" +
+        "  }" +
+
+        "  function trySlideCarousel(dir) {" +
+        "    if (!currentEl || slidingCarousel) return false;" +
+        "    var carousel = currentEl.closest('.pm-ul-carousel-videos, .slick-slider');" +
+        "    if (!carousel) return false;" +
+        "    var handled = false;" +
+        "    try {" +
+        "      if (window.jQuery && window.jQuery(carousel).hasClass('slick-initialized')) {" +
+        "        window.jQuery(carousel).slick(dir === 'right' ? 'slickNext' : 'slickPrev');" +
+        "        handled = true;" +
+        "      }" +
+        "    } catch (e) {}" +
+        "    if (!handled) {" +
+        "      var wrap = carousel.closest('.pm-carousel-sidebuttons') || carousel.parentElement;" +
+        "      if (wrap) {" +
+        "        var btn = wrap.querySelector(dir === 'right' ? '.btn-car-next, .slick-next' : '.btn-car-prev, .slick-prev');" +
+        "        if (btn) { btn.click(); handled = true; }" +
+        "      }" +
+        "    }" +
+        "    if (!handled) return false;" +
+        "    slidingCarousel = true;" +
+        "    setTimeout(function() {" +
+        "      slidingCarousel = false;" +
+        "      var cards = carousel.querySelectorAll('.thumbnail');" +
+        "      var pick = null;" +
+        "      var bestX = (dir === 'right') ? -Infinity : Infinity;" +
+        "      for (var i = 0; i < cards.length; i++) {" +
+        "        if (!isVisible(cards[i])) continue;" +
+        "        var r = cards[i].getBoundingClientRect();" +
+        "        if (dir === 'right' && r.left > bestX) { bestX = r.left; pick = cards[i]; }" +
+        "        if (dir === 'left' && r.left < bestX) { bestX = r.left; pick = cards[i]; }" +
+        "      }" +
+        "      if (pick) setFocus(pick);" +
+        "    }, 260);" +
+        "    return true;" +
+        "  }" +
+
+        "  function findNext(dir) {" +
+        "    if (slidingCarousel) return 'sliding';" +
+        "    var active = document.activeElement;" +
+        "    if (isTextEditable(active) && active === currentEl && (dir === 'left' || dir === 'right')) {" +
+        "      return 'input';" +
+        "    }" +
+        "    if (!currentEl || !isVisible(currentEl)) {" +
+        "      return focusInitial() ? 'focused' : 'none';" +
+        "    }" +
+
+        "    var curRect = currentEl.getBoundingClientRect();" +
+        "    var cx = curRect.left + curRect.width / 2;" +
+        "    var cy = curRect.top + curRect.height / 2;" +
+        "    var list = getCandidates();" +
+        "    var best = null;" +
+        "    var bestScore = Infinity;" +
+
+        "    if (dir === 'left' || dir === 'right') {" +
+        "      for (var i = 0; i < list.length; i++) {" +
+        "        var c = list[i];" +
+        "        if (c.el === currentEl) continue;" +
+        "        if (!sameRow(curRect, c.rect)) continue;" +
+        "        var dx = c.cx - cx;" +
+        "        if (dir === 'right' && dx <= 8) continue;" +
+        "        if (dir === 'left' && dx >= -8) continue;" +
+        "        var dist = Math.abs(dx) + Math.abs(c.cy - cy) * 0.5;" +
+        "        if (dist < bestScore) { bestScore = dist; best = c.el; }" +
+        "      }" +
+        "      if (best) { setFocus(best); return 'moved'; }" +
+        "      if (trySlideCarousel(dir)) return 'carousel';" +
+        "      return 'edge';" +
+        "    }" +
+
+        "    var curCarousel = currentEl.closest('.pm-ul-carousel-videos, .slick-slider');" +
+        "    var rowCandidates = [];" +
+        "    for (var j = 0; j < list.length; j++) {" +
+        "      var c2 = list[j];" +
+        "      if (c2.el === currentEl) continue;" +
+        "      if (sameRow(curRect, c2.rect)) continue;" +
+        "      if (curCarousel && c2.el.closest('.pm-ul-carousel-videos, .slick-slider') === curCarousel) continue;" +
+        "      var dy = c2.cy - cy;" +
+        "      if (dir === 'down' && dy <= 12) continue;" +
+        "      if (dir === 'up' && dy >= -12) continue;" +
+        "      var vGap = (dir === 'down') ? Math.max(0, c2.rect.top - curRect.bottom) : Math.max(0, curRect.top - c2.rect.bottom);" +
+        "      rowCandidates.push({ item: c2, vDist: vGap + Math.abs(dy) * 0.15 });" +
+        "    }" +
+
+        "    if (rowCandidates.length > 0) {" +
+        "      rowCandidates.sort(function(a, b) { return a.vDist - b.vDist; });" +
+        "      var nearestRowY = rowCandidates[0].item.cy;" +
+        "      var nearestRowRect = rowCandidates[0].item.rect;" +
+        "      var bestH = Infinity;" +
+        "      for (var k = 0; k < rowCandidates.length; k++) {" +
+        "        var cand = rowCandidates[k].item;" +
+        "        if (!sameRow(nearestRowRect, cand.rect) && Math.abs(cand.cy - nearestRowY) > 65) continue;" +
+        "        var hOverlap = Math.min(curRect.right, cand.rect.right) - Math.max(curRect.left, cand.rect.left);" +
+        "        var hDist = (hOverlap > 0) ? (Math.abs(cand.cx - cx) * 0.3) : Math.abs(cand.cx - cx);" +
+        "        if (hDist < bestH) { bestH = hDist; best = cand.el; }" +
+        "      }" +
+        "    }" +
+
+        "    if (best) {" +
+        "      setFocus(best);" +
+        "      return 'moved';" +
+        "    }" +
+
+        "    var step = Math.round((window.innerHeight || 720) * 0.5);" +
+        "    window.scrollBy({ top: dir === 'down' ? step : -step, behavior: 'smooth' });" +
+        "    return 'scrolled';" +
+        "  }" +
+
+        "  function activate() {" +
+        "    if (!currentEl || !isVisible(currentEl)) {" +
+        "      if (!focusInitial()) return JSON.stringify({ action: 'none' });" +
+        "    }" +
+        "    var el = currentEl;" +
+        "    el.setAttribute('data-rc-click', '1');" +
+        "    setTimeout(function() { if (el) el.removeAttribute('data-rc-click'); }, 180);" +
+
+        "    if (el.classList.contains('thumbnail')) {" +
+        "      var link = getCardLink(el);" +
+        "      if (link && link.href) {" +
+        "        window.location.href = link.href;" +
+        "        return JSON.stringify({ action: 'navigated', url: link.href });" +
+        "      }" +
+        "    }" +
+
+        "    if (el.id === 'navslide-toggle') {" +
+        "      el.click();" +
+        "      setTimeout(function() { focusInitial(); }, 250);" +
+        "      return JSON.stringify({ action: 'menu' });" +
+        "    }" +
+
+        "    var rect = el.getBoundingClientRect();" +
+        "    var cx = rect.left + rect.width / 2;" +
+        "    var cy = rect.top + rect.height / 2;" +
+        "    var vw = window.innerWidth || document.documentElement.clientWidth || 1;" +
+        "    var vh = window.innerHeight || document.documentElement.clientHeight || 1;" +
+
+        "    if (el.tagName === 'IFRAME' || el.tagName === 'VIDEO' || el.tagName === 'SELECT') {" +
+        "      return JSON.stringify({ action: 'tap', rx: cx / vw, ry: cy / vh, tag: el.tagName });" +
+        "    }" +
+
+        "    if (isTextEditable(el)) {" +
+        "      try { el.focus(); } catch (e) {}" +
+        "      return JSON.stringify({ action: 'input', rx: cx / vw, ry: cy / vh });" +
+        "    }" +
+
+        "    if (el.tagName === 'A' && el.href && el.getAttribute('href') && el.getAttribute('href').charAt(0) !== '#') {" +
+        "      window.location.href = el.href;" +
+        "      return JSON.stringify({ action: 'navigated', url: el.href });" +
+        "    }" +
+
+        "    try { el.focus(); el.click(); } catch (e) {" +
+        "      return JSON.stringify({ action: 'tap', rx: cx / vw, ry: cy / vh, tag: el.tagName });" +
+        "    }" +
+        "    return JSON.stringify({ action: 'clicked', tag: el.tagName });" +
+        "  }" +
+
+        "  window.__rcTvNav = {" +
+        "    move: findNext," +
+        "    activate: activate," +
+        "    clearFocus: clearFocus," +
+        "    focusFirst: focusInitial," +
+        "    cleanup: cleanupDom," +
+        "    closeOverlay: closeOpenOverlays," +
+        "    scrollPage: function(factor) {" +
+        "      window.scrollBy({ top: Math.round((window.innerHeight || 720) * factor), behavior: 'smooth' });" +
+        "    }" +
+        "  };" +
+        "})();";
+}

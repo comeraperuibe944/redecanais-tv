@@ -1,0 +1,970 @@
+package bi.redecanais.app;
+
+import android.app.Activity;
+import android.app.UiModeManager;
+import android.content.Context;
+import android.content.pm.PackageManager;
+import android.content.res.Configuration;
+import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowManager;
+import android.view.inputmethod.InputMethodManager;
+import android.webkit.CookieManager;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.Button;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import java.io.ByteArrayInputStream;
+
+import org.json.JSONObject;
+import org.json.JSONTokener;
+
+public class MainActivity extends Activity {
+
+    private static final String START_URL = "https://www.redecanais.bi";
+    private static final String GOOGLE_FALLBACK_URL = "https://www.google.com/search?q=redecanais";
+    private static final long LONG_PRESS_OK_MS = 550L;
+    private static final long CURSOR_TICK_MS = 16L;
+
+    private static final String[] BLOCKED_URL_PATTERNS = {
+        "rt-aviso.js",
+        "rt-aviso.css",
+        "smooth-survey.com",
+        "excussblunger.com",
+        "zymicweanie.com",
+        "formicbine.com",
+        "tariffromanly.com",
+        "unknowndemerge.com",
+        "auletearces.com",
+        "aarems.org",
+        "attentivedetail.com",
+        "whos.amung.us",
+        "doubleclick.net",
+        "googlesyndication.com",
+        "googleadservices.com",
+        "popads.net",
+        "popcash.net",
+        "propellerads.com",
+        "hilltopads.net",
+        "exoclick.com",
+        "juicyads.com",
+        "adsterra.com",
+        "monetag.com",
+        "acscdn.com",
+        "tsyndicate.com",
+        "adtng.com",
+        "mc.yandex.ru",
+        "t.me/"
+    };
+
+    private FrameLayout rootLayout;
+    private WebView webView;
+    private ProgressBar progressBar;
+    private FrameLayout fullscreenContainer;
+    private LinearLayout errorOverlay;
+    private TextView errorMessageView;
+    private Button retryBtn;
+    private Button googleSearchBtn;
+    private int errorFocusedIndex = 0;
+    private CursorOverlayView cursorOverlay;
+    private TextView hudBanner;
+
+    private View customView;
+    private WebChromeClient.CustomViewCallback customViewCallback;
+
+    private boolean isTvDevice = false;
+    private boolean cursorMode = false;
+    private boolean dispatchingSyntheticTouch = false;
+    private long lastBackPressTime = 0L;
+
+    // Long-press OK handling to toggle Button Mode <-> Cursor Mode
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private boolean okKeyPressed = false;
+    private boolean okLongPressTriggered = false;
+    private final Runnable okLongPressRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (okKeyPressed) {
+                okLongPressTriggered = true;
+                toggleCursorMode();
+            }
+        }
+    };
+
+    // Smooth 60fps cursor movement when holding D-Pad in Cursor Mode
+    private int moveDirX = 0;
+    private int moveDirY = 0;
+    private float cursorSpeed = 0f;
+    private float density = 1f;
+    private final Runnable cursorMoveRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (!cursorMode || (moveDirX == 0 && moveDirY == 0)) {
+                cursorSpeed = 0f;
+                return;
+            }
+            float minSpeed = 5.5f * density;
+            float maxSpeed = 24f * density;
+            cursorSpeed = (cursorSpeed <= 0f) ? minSpeed : Math.min(maxSpeed, cursorSpeed + 1.1f * density);
+
+            cursorOverlay.moveBy(moveDirX * cursorSpeed, moveDirY * cursorSpeed);
+
+            // Auto-scroll WebView when cursor reaches top/bottom edge
+            if (customView == null && webView != null) {
+                float h = cursorOverlay.getHeight();
+                float cy = cursorOverlay.getCursorY();
+                int scrollStep = Math.round(14f * density);
+                if (moveDirY < 0 && cy < h * 0.12f) {
+                    scrollWebViewBy(0, -scrollStep);
+                } else if (moveDirY > 0 && cy > h * 0.88f) {
+                    scrollWebViewBy(0, scrollStep);
+                }
+            }
+            handler.postDelayed(this, CURSOR_TICK_MS);
+        }
+    };
+
+    private final Runnable hideHudRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (hudBanner != null) {
+                hudBanner.animate().alpha(0f).setDuration(350).withEndAction(new Runnable() {
+                    @Override
+                    public void run() {
+                        hudBanner.setVisibility(View.GONE);
+                    }
+                }).start();
+            }
+        }
+    };
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        requestWindowFeature(Window.FEATURE_NO_TITLE);
+
+        density = getResources().getDisplayMetrics().density;
+        isTvDevice = detectTvDevice();
+
+        if (isTvDevice) {
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            enterImmersiveMode();
+        }
+
+        buildLayout();
+        configureWebView();
+
+        if (savedInstanceState != null) {
+            webView.restoreState(savedInstanceState);
+        } else {
+            webView.loadUrl(START_URL);
+        }
+
+        if (isTvDevice) {
+            showHud("Controle remoto: Setas navegam pelos botões • OK abre • Segure OK para Modo Mouse", 5000);
+        }
+    }
+
+    private boolean detectTvDevice() {
+        UiModeManager uiModeManager = (UiModeManager) getSystemService(Context.UI_MODE_SERVICE);
+        if (uiModeManager != null && uiModeManager.getCurrentModeType() == Configuration.UI_MODE_TYPE_TELEVISION) {
+            return true;
+        }
+        PackageManager pm = getPackageManager();
+        return pm.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+                || !pm.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN);
+    }
+
+    private void buildLayout() {
+        rootLayout = new FrameLayout(this);
+        rootLayout.setBackgroundColor(Color.BLACK);
+
+        // 1. Main WebView
+        webView = new WebView(this);
+        webView.setBackgroundColor(Color.BLACK);
+        webView.setFocusable(true);
+        webView.setFocusableInTouchMode(true);
+        rootLayout.addView(webView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+
+        // 2. Thin top loading bar
+        progressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        progressBar.setMax(100);
+        progressBar.setVisibility(View.GONE);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            progressBar.setProgressTintList(android.content.res.ColorStateList.valueOf(Color.parseColor("#E50914")));
+        }
+        FrameLayout.LayoutParams pbParams = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                Math.round(3.5f * density));
+        pbParams.gravity = Gravity.TOP;
+        rootLayout.addView(progressBar, pbParams);
+
+        // 3. Offline / Error overlay (TV & Mobile friendly)
+        errorOverlay = new LinearLayout(this);
+        errorOverlay.setOrientation(LinearLayout.VERTICAL);
+        errorOverlay.setGravity(Gravity.CENTER);
+        errorOverlay.setBackgroundColor(Color.parseColor("#111111"));
+        int pad = Math.round(32 * density);
+        errorOverlay.setPadding(pad, pad, pad, pad);
+        errorOverlay.setVisibility(View.GONE);
+
+        TextView titleView = new TextView(this);
+        titleView.setText("RedeCanais");
+        titleView.setTextColor(Color.parseColor("#E50914"));
+        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 28);
+        titleView.setGravity(Gravity.CENTER);
+        errorOverlay.addView(titleView);
+
+        errorMessageView = new TextView(this);
+        errorMessageView.setText("Não foi possível carregar redecanais.bi.\nVerifique sua conexão com a internet.");
+        errorMessageView.setTextColor(Color.parseColor("#DDDDDD"));
+        errorMessageView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        errorMessageView.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams msgParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        msgParams.topMargin = Math.round(14 * density);
+        msgParams.bottomMargin = Math.round(24 * density);
+        errorOverlay.addView(errorMessageView, msgParams);
+
+        LinearLayout btnRow = new LinearLayout(this);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        btnRow.setGravity(Gravity.CENTER);
+
+        retryBtn = new Button(this);
+        retryBtn.setText("Tentar novamente");
+        retryBtn.setTextColor(Color.WHITE);
+        retryBtn.setAllCaps(false);
+        retryBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        retryBtn.setPadding(Math.round(28 * density), Math.round(14 * density),
+                Math.round(28 * density), Math.round(14 * density));
+        retryBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                reloadFromError();
+            }
+        });
+        LinearLayout.LayoutParams retryParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        retryParams.rightMargin = Math.round(16 * density);
+        btnRow.addView(retryBtn, retryParams);
+
+        googleSearchBtn = new Button(this);
+        googleSearchBtn.setText("Buscar RedeCanais no Google");
+        googleSearchBtn.setTextColor(Color.WHITE);
+        googleSearchBtn.setAllCaps(false);
+        googleSearchBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        googleSearchBtn.setPadding(Math.round(28 * density), Math.round(14 * density),
+                Math.round(28 * density), Math.round(14 * density));
+        googleSearchBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openGoogleFallbackSearch();
+            }
+        });
+        btnRow.addView(googleSearchBtn);
+
+        errorOverlay.addView(btnRow);
+        updateErrorButtonFocus();
+
+        rootLayout.addView(errorOverlay, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+
+        // 4. Fullscreen video container
+        fullscreenContainer = new FrameLayout(this);
+        fullscreenContainer.setBackgroundColor(Color.BLACK);
+        fullscreenContainer.setVisibility(View.GONE);
+        rootLayout.addView(fullscreenContainer, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+
+        // 5. Virtual mouse cursor overlay (always on top, even over fullscreen video)
+        cursorOverlay = new CursorOverlayView(this);
+        rootLayout.addView(cursorOverlay, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+
+        // 6. Discrete HUD pill for TV mode notifications
+        hudBanner = new TextView(this);
+        hudBanner.setTextColor(Color.WHITE);
+        hudBanner.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        hudBanner.setGravity(Gravity.CENTER);
+        GradientDrawable hudBg = new GradientDrawable();
+        hudBg.setColor(Color.argb(215, 20, 20, 20));
+        hudBg.setCornerRadius(22 * density);
+        hudBg.setStroke(Math.round(1.5f * density), Color.parseColor("#E50914"));
+        hudBanner.setBackground(hudBg);
+        hudBanner.setPadding(Math.round(20 * density), Math.round(10 * density),
+                Math.round(20 * density), Math.round(10 * density));
+        hudBanner.setVisibility(View.GONE);
+        FrameLayout.LayoutParams hudParams = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        hudParams.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+        hudParams.bottomMargin = Math.round(28 * density);
+        hudParams.leftMargin = Math.round(20 * density);
+        hudParams.rightMargin = Math.round(20 * density);
+        rootLayout.addView(hudBanner, hudParams);
+
+        setContentView(rootLayout);
+    }
+
+    private void configureWebView() {
+        WebSettings settings = webView.getSettings();
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true);
+        settings.setDatabaseEnabled(true);
+        settings.setAllowContentAccess(true);
+        settings.setAllowFileAccess(false);
+        settings.setLoadWithOverviewMode(true);
+        settings.setUseWideViewPort(true);
+        settings.setBuiltInZoomControls(true);
+        settings.setDisplayZoomControls(false);
+        settings.setMediaPlaybackRequiresUserGesture(false);
+        settings.setJavaScriptCanOpenWindowsAutomatically(false);
+        settings.setSupportMultipleWindows(false);
+        settings.setCacheMode(WebSettings.LOAD_DEFAULT);
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            settings.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
+        }
+
+        // Remove "; wv" marker so websites & video players treat this as standard Chrome
+        String defaultUa = settings.getUserAgentString();
+        if (defaultUa != null) {
+            String cleanUa = defaultUa.replace("; wv", "");
+            if (isTvDevice) {
+                cleanUa = cleanUa.replace(" Mobile", "");
+            }
+            settings.setUserAgentString(cleanUa);
+        }
+
+        CookieManager cookieManager = CookieManager.getInstance();
+        cookieManager.setAcceptCookie(true);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            cookieManager.setAcceptThirdPartyCookies(webView, true);
+        }
+
+        webView.setWebViewClient(new WebViewClient() {
+            private boolean isBlockedUrl(String url) {
+                if (url == null) return false;
+                String lower = url.toLowerCase();
+                for (String pat : BLOCKED_URL_PATTERNS) {
+                    if (lower.contains(pat)) return true;
+                }
+                return false;
+            }
+
+            @Override
+            public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP && request != null && request.getUrl() != null) {
+                    if (isBlockedUrl(request.getUrl().toString())) {
+                        return new WebResourceResponse("text/plain", "utf-8", new ByteArrayInputStream(new byte[0]));
+                    }
+                }
+                return super.shouldInterceptRequest(view, request);
+            }
+
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                Uri uri = request.getUrl();
+                return handleUriOverride(uri);
+            }
+
+            @SuppressWarnings("deprecation")
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, String url) {
+                return handleUriOverride(Uri.parse(url));
+            }
+
+            private boolean handleUriOverride(Uri uri) {
+                if (uri == null || uri.getScheme() == null) return false;
+                String full = uri.toString();
+                if (isBlockedUrl(full)) return true;
+                String scheme = uri.getScheme().toLowerCase();
+                if ("http".equals(scheme) || "https".equals(scheme)) {
+                    // Apex redecanais.bi has no DNS A/AAAA record; auto-route to www.redecanais.bi
+                    if ("redecanais.bi".equalsIgnoreCase(uri.getHost())) {
+                        Uri fixed = uri.buildUpon().scheme("https").authority("www.redecanais.bi").build();
+                        webView.loadUrl(fixed.toString());
+                        return true;
+                    }
+                    return false;
+                }
+                if ("about".equals(scheme) || "data".equals(scheme) || "blob".equals(scheme)) {
+                    return false;
+                }
+                // Block non-HTTP app/intent redirects (common in popups) so the user stays in the app
+                return true;
+            }
+
+            @Override
+            public void onPageStarted(WebView view, String url, Bitmap favicon) {
+                super.onPageStarted(view, url, favicon);
+                errorOverlay.setVisibility(View.GONE);
+                progressBar.setVisibility(View.VISIBLE);
+            }
+
+            @Override
+            public void onPageCommitVisible(WebView view, String url) {
+                super.onPageCommitVisible(view, url);
+                injectTvNavigationScript();
+            }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
+                progressBar.setVisibility(View.GONE);
+                injectTvNavigationScript();
+                if (isTvDevice && !cursorMode) {
+                    // Wait slightly for Slick carousels to finish laying out, then focus first movie card
+                    handler.postDelayed(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (webView != null && !cursorMode) {
+                                injectTvNavigationScript();
+                                webView.evaluateJavascript("if (window.__rcTvNav) window.__rcTvNav.focusFirst();", null);
+                            }
+                        }
+                    }, 350);
+                }
+            }
+
+            @Override
+            public void onReceivedHttpError(WebView view, WebResourceRequest request, WebResourceResponse errorResponse) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && request != null && request.isForMainFrame()
+                        && errorResponse != null && errorResponse.getStatusCode() >= 500) {
+                    showErrorOverlay("O site parece fora do ar no momento (erro HTTP "
+                            + errorResponse.getStatusCode() + ").\nTente novamente ou busque o novo endereço no Google.");
+                }
+            }
+
+            @Override
+            public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && request.isForMainFrame()) {
+                    CharSequence desc = error != null ? error.getDescription() : "";
+                    int code = error != null ? error.getErrorCode() : 0;
+                    showErrorOverlay("Não foi possível carregar o site (" + desc + " / código " + code
+                            + ").\nSe o site estiver fora do ar, busque o novo endereço no Google.");
+                }
+            }
+
+            @SuppressWarnings("deprecation")
+            @Override
+            public void onReceivedError(WebView view, int errorCode, String description, String failingUrl) {
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+                    showErrorOverlay("Não foi possível carregar o site (" + description + " / código " + errorCode
+                            + ").\nSe o site estiver fora do ar, busque o novo endereço no Google.");
+                }
+            }
+        });
+
+        webView.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public void onProgressChanged(WebView view, int newProgress) {
+                if (newProgress >= 100) {
+                    progressBar.setVisibility(View.GONE);
+                } else {
+                    progressBar.setVisibility(View.VISIBLE);
+                    progressBar.setProgress(newProgress);
+                }
+            }
+
+            @Override
+            public void onShowCustomView(View view, CustomViewCallback callback) {
+                if (customView != null) {
+                    callback.onCustomViewHidden();
+                    return;
+                }
+                customView = view;
+                customViewCallback = callback;
+                fullscreenContainer.removeAllViews();
+                fullscreenContainer.addView(view, new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT));
+                fullscreenContainer.setVisibility(View.VISIBLE);
+                webView.setVisibility(View.INVISIBLE);
+                getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                enterImmersiveMode();
+            }
+
+            @Override
+            public void onHideCustomView() {
+                exitFullscreenVideo();
+            }
+
+            @Override
+            public Bitmap getDefaultVideoPoster() {
+                return Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888);
+            }
+        });
+    }
+
+    private void injectTvNavigationScript() {
+        if (webView != null) {
+            webView.evaluateJavascript(TvNavigationJs.INJECT_SCRIPT, null);
+        }
+    }
+
+    private void showErrorOverlay(String details) {
+        progressBar.setVisibility(View.GONE);
+        if (errorMessageView != null && details != null) {
+            errorMessageView.setText(details);
+        }
+        errorFocusedIndex = 1; // Highlight "Buscar RedeCanais no Google" or switch with arrows
+        updateErrorButtonFocus();
+        errorOverlay.setVisibility(View.VISIBLE);
+    }
+
+    private void updateErrorButtonFocus() {
+        if (retryBtn == null || googleSearchBtn == null) return;
+        styleErrorButton(retryBtn, Color.parseColor("#1E90FF"), errorFocusedIndex == 0);
+        styleErrorButton(googleSearchBtn, Color.parseColor("#2A7D3F"), errorFocusedIndex == 1);
+    }
+
+    private void styleErrorButton(Button btn, int baseColor, boolean focused) {
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(baseColor);
+        bg.setCornerRadius(10 * density);
+        if (focused) {
+            bg.setStroke(Math.round(3.5f * density), Color.WHITE);
+            btn.setScaleX(1.06f);
+            btn.setScaleY(1.06f);
+        } else {
+            bg.setStroke(Math.round(1.5f * density), Color.argb(90, 255, 255, 255));
+            btn.setScaleX(1.0f);
+            btn.setScaleY(1.0f);
+        }
+        btn.setBackground(bg);
+    }
+
+    private void openGoogleFallbackSearch() {
+        errorOverlay.setVisibility(View.GONE);
+        webView.loadUrl(GOOGLE_FALLBACK_URL);
+    }
+
+    private void reloadFromError() {
+        errorOverlay.setVisibility(View.GONE);
+        String current = webView.getUrl();
+        if (current == null || current.isEmpty() || "about:blank".equals(current)) {
+            webView.loadUrl(START_URL);
+        } else {
+            webView.reload();
+        }
+    }
+
+    private void exitFullscreenVideo() {
+        if (customView == null) return;
+        fullscreenContainer.setVisibility(View.GONE);
+        fullscreenContainer.removeView(customView);
+        customView = null;
+        if (customViewCallback != null) {
+            customViewCallback.onCustomViewHidden();
+            customViewCallback = null;
+        }
+        webView.setVisibility(View.VISIBLE);
+        if (!isTvDevice) {
+            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            exitImmersiveMode();
+        }
+    }
+
+    private void enterImmersiveMode() {
+        View decor = getWindow().getDecorView();
+        decor.setSystemUiVisibility(
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                        | View.SYSTEM_UI_FLAG_FULLSCREEN
+                        | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                        | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                        | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                        | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
+    }
+
+    private void exitImmersiveMode() {
+        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_VISIBLE);
+    }
+
+    private void toggleCursorMode() {
+        cursorMode = !cursorMode;
+        stopCursorMovement();
+        cursorOverlay.setCursorVisible(cursorMode);
+        if (cursorMode) {
+            webView.evaluateJavascript("if (window.__rcTvNav) window.__rcTvNav.clearFocus();", null);
+            showHud("Modo Mouse (Cursor) ativado • Setas movem • OK clica • Segure OK para voltar", 3500);
+        } else {
+            injectTvNavigationScript();
+            webView.evaluateJavascript("if (window.__rcTvNav) window.__rcTvNav.focusFirst();", null);
+            showHud("Modo Botões ativado • Setas pulam entre botões • Segure OK para Modo Mouse", 3000);
+        }
+    }
+
+    private void showHud(String text, long durationMs) {
+        handler.removeCallbacks(hideHudRunnable);
+        hudBanner.animate().cancel();
+        hudBanner.setText(text);
+        hudBanner.setAlpha(1f);
+        hudBanner.setVisibility(View.VISIBLE);
+        handler.postDelayed(hideHudRunnable, durationMs);
+    }
+
+    private void scrollWebViewBy(int dx, int dy) {
+        int targetY = Math.max(0, webView.getScrollY() + dy);
+        webView.scrollTo(webView.getScrollX() + dx, targetY);
+        if (dy != 0) {
+            webView.evaluateJavascript("window.scrollBy(0, " + dy + ");", null);
+        }
+    }
+
+    private void stopCursorMovement() {
+        moveDirX = 0;
+        moveDirY = 0;
+        cursorSpeed = 0f;
+        handler.removeCallbacks(cursorMoveRunnable);
+    }
+
+    private void dispatchSyntheticTap(float x, float y) {
+        View target = (customView != null && fullscreenContainer.getVisibility() == View.VISIBLE)
+                ? fullscreenContainer
+                : webView;
+        if (target == null) return;
+
+        long downTime = SystemClock.uptimeMillis();
+        MotionEvent down = MotionEvent.obtain(downTime, downTime, MotionEvent.ACTION_DOWN, x, y, 0);
+        MotionEvent up = MotionEvent.obtain(downTime, downTime + 45, MotionEvent.ACTION_UP, x, y, 0);
+        dispatchingSyntheticTouch = true;
+        try {
+            target.dispatchTouchEvent(down);
+            target.dispatchTouchEvent(up);
+        } finally {
+            dispatchingSyntheticTouch = false;
+            down.recycle();
+            up.recycle();
+        }
+    }
+
+    private void activateFocusedElement() {
+        if (customView != null) {
+            // In fullscreen video, OK taps center to play/pause or reveal controls
+            dispatchSyntheticTap(fullscreenContainer.getWidth() / 2f, fullscreenContainer.getHeight() / 2f);
+            return;
+        }
+        injectTvNavigationScript();
+        webView.evaluateJavascript("window.__rcTvNav ? window.__rcTvNav.activate() : '{\"action\":\"none\"}'",
+                new ValueCallback<String>() {
+                    @Override
+                    public void onReceiveValue(String raw) {
+                        if (raw == null || "null".equals(raw)) return;
+                        try {
+                            Object parsed = new JSONTokener(raw).nextValue();
+                            JSONObject obj = (parsed instanceof String)
+                                    ? new JSONObject((String) parsed)
+                                    : (JSONObject) parsed;
+                            String action = obj.optString("action", "");
+                            if ("tap".equals(action) || "input".equals(action)) {
+                                float rx = (float) obj.optDouble("rx", 0.5);
+                                float ry = (float) obj.optDouble("ry", 0.5);
+                                float tx = Math.max(4f, Math.min(webView.getWidth() - 4f, rx * webView.getWidth()));
+                                float ty = Math.max(4f, Math.min(webView.getHeight() - 4f, ry * webView.getHeight()));
+                                dispatchSyntheticTap(tx, ty);
+                                if ("input".equals(action)) {
+                                    showSoftKeyboard();
+                                } else if ("IFRAME".equals(obj.optString("tag", ""))) {
+                                    cursorOverlay.setCursorPosition(tx, ty);
+                                }
+                            }
+                        } catch (Exception ignored) {
+                        }
+                    }
+                });
+    }
+
+    private void showSoftKeyboard() {
+        webView.requestFocus();
+        InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+        if (imm != null) {
+            imm.showSoftInput(webView, InputMethodManager.SHOW_IMPLICIT);
+        }
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent ev) {
+        if (!dispatchingSyntheticTouch && ev.getAction() == MotionEvent.ACTION_DOWN) {
+            if (cursorMode) {
+                cursorMode = false;
+                stopCursorMovement();
+                cursorOverlay.setCursorVisible(false);
+            }
+            if (webView != null) {
+                webView.evaluateJavascript("if (window.__rcTvNav) window.__rcTvNav.clearFocus();", null);
+            }
+        }
+        return super.dispatchTouchEvent(ev);
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        int keyCode = event.getKeyCode();
+        int action = event.getAction();
+
+        // When offline error overlay is visible, navigate between Retry and Google Search buttons
+        if (errorOverlay != null && errorOverlay.getVisibility() == View.VISIBLE) {
+            if ((keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_UP) && action == KeyEvent.ACTION_DOWN) {
+                errorFocusedIndex = 0;
+                updateErrorButtonFocus();
+                return true;
+            }
+            if ((keyCode == KeyEvent.KEYCODE_DPAD_RIGHT || keyCode == KeyEvent.KEYCODE_DPAD_DOWN) && action == KeyEvent.ACTION_DOWN) {
+                errorFocusedIndex = 1;
+                updateErrorButtonFocus();
+                return true;
+            }
+            if ((keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER
+                    || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER) && action == KeyEvent.ACTION_UP) {
+                if (errorFocusedIndex == 1) {
+                    openGoogleFallbackSearch();
+                } else {
+                    reloadFromError();
+                }
+                return true;
+            }
+            if (keyCode == KeyEvent.KEYCODE_BACK && action == KeyEvent.ACTION_UP) {
+                handleBackNavigation();
+                return true;
+            }
+            return super.dispatchKeyEvent(event);
+        }
+
+        // Toggle Cursor Mode via Menu / Info / Yellow remote key
+        if (keyCode == KeyEvent.KEYCODE_MENU || keyCode == KeyEvent.KEYCODE_INFO
+                || keyCode == KeyEvent.KEYCODE_PROG_YELLOW) {
+            if (action == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                toggleCursorMode();
+            }
+            return true;
+        }
+
+        // Fast page scrolling via Channel Up/Down or Page Up/Down
+        if (keyCode == KeyEvent.KEYCODE_CHANNEL_UP || keyCode == KeyEvent.KEYCODE_PAGE_UP) {
+            if (action == KeyEvent.ACTION_DOWN) {
+                webView.evaluateJavascript("if (window.__rcTvNav) window.__rcTvNav.scrollPage(-0.75);", null);
+            }
+            return true;
+        }
+        if (keyCode == KeyEvent.KEYCODE_CHANNEL_DOWN || keyCode == KeyEvent.KEYCODE_PAGE_DOWN) {
+            if (action == KeyEvent.ACTION_DOWN) {
+                webView.evaluateJavascript("if (window.__rcTvNav) window.__rcTvNav.scrollPage(0.75);", null);
+            }
+            return true;
+        }
+
+        // OK / Enter: short press clicks, long press toggles Cursor Mode
+        if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER
+                || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER) {
+            if (action == KeyEvent.ACTION_DOWN) {
+                if (event.getRepeatCount() == 0) {
+                    okKeyPressed = true;
+                    okLongPressTriggered = false;
+                    handler.removeCallbacks(okLongPressRunnable);
+                    handler.postDelayed(okLongPressRunnable, LONG_PRESS_OK_MS);
+                }
+                return true;
+            } else if (action == KeyEvent.ACTION_UP) {
+                handler.removeCallbacks(okLongPressRunnable);
+                boolean wasLongPress = okLongPressTriggered;
+                okKeyPressed = false;
+                okLongPressTriggered = false;
+                if (!wasLongPress) {
+                    if (cursorMode) {
+                        cursorOverlay.showClickPulse();
+                        dispatchSyntheticTap(cursorOverlay.getCursorX(), cursorOverlay.getCursorY());
+                    } else {
+                        activateFocusedElement();
+                    }
+                }
+                return true;
+            }
+        }
+
+        // D-Pad directional navigation
+        if (keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_DPAD_DOWN
+                || keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+            if (cursorMode) {
+                return handleCursorDpad(keyCode, action);
+            }
+            if (customView != null) {
+                return super.dispatchKeyEvent(event);
+            }
+            if (action == KeyEvent.ACTION_DOWN) {
+                final String dir;
+                if (keyCode == KeyEvent.KEYCODE_DPAD_UP) dir = "up";
+                else if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) dir = "down";
+                else if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) dir = "left";
+                else dir = "right";
+
+                injectTvNavigationScript();
+                webView.evaluateJavascript(
+                        "window.__rcTvNav ? window.__rcTvNav.move('" + dir + "') : 'none'",
+                        null);
+            }
+            return true;
+        }
+
+        // Back button
+        if (keyCode == KeyEvent.KEYCODE_BACK) {
+            if (action == KeyEvent.ACTION_UP) {
+                handleBackNavigation();
+            }
+            return true;
+        }
+
+        return super.dispatchKeyEvent(event);
+    }
+
+    private boolean handleCursorDpad(int keyCode, int action) {
+        if (action == KeyEvent.ACTION_DOWN) {
+            boolean wasStopped = (moveDirX == 0 && moveDirY == 0);
+            if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) moveDirX = -1;
+            else if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) moveDirX = 1;
+            else if (keyCode == KeyEvent.KEYCODE_DPAD_UP) moveDirY = -1;
+            else if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) moveDirY = 1;
+
+            if (wasStopped) {
+                handler.removeCallbacks(cursorMoveRunnable);
+                handler.post(cursorMoveRunnable);
+            }
+            return true;
+        } else if (action == KeyEvent.ACTION_UP) {
+            if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT && moveDirX < 0) moveDirX = 0;
+            else if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT && moveDirX > 0) moveDirX = 0;
+            else if (keyCode == KeyEvent.KEYCODE_DPAD_UP && moveDirY < 0) moveDirY = 0;
+            else if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN && moveDirY > 0) moveDirY = 0;
+
+            if (moveDirX == 0 && moveDirY == 0) {
+                stopCursorMovement();
+            }
+            return true;
+        }
+        return false;
+    }
+
+    private void handleBackNavigation() {
+        if (customView != null) {
+            exitFullscreenVideo();
+            return;
+        }
+        if (errorOverlay != null && errorOverlay.getVisibility() == View.VISIBLE && webView.canGoBack()) {
+            errorOverlay.setVisibility(View.GONE);
+            webView.goBack();
+            return;
+        }
+        if (webView != null) {
+            // If side menu (#myNavmenu) or a modal is open, close it instead of leaving the page
+            webView.evaluateJavascript("window.__rcTvNav ? window.__rcTvNav.closeOverlay() : false",
+                    new ValueCallback<String>() {
+                        @Override
+                        public void onReceiveValue(String value) {
+                            if ("true".equals(value)) {
+                                handler.postDelayed(new Runnable() {
+                                    @Override
+                                    public void run() {
+                                        if (webView != null && !cursorMode) {
+                                            webView.evaluateJavascript("if (window.__rcTvNav) window.__rcTvNav.focusFirst();", null);
+                                        }
+                                    }
+                                }, 220);
+                                return;
+                            }
+                            performBackOrExit();
+                        }
+                    });
+            return;
+        }
+        performBackOrExit();
+    }
+
+    private void performBackOrExit() {
+        if (webView != null && webView.canGoBack()) {
+            webView.goBack();
+            return;
+        }
+        long now = SystemClock.uptimeMillis();
+        if (now - lastBackPressTime < 2200L) {
+            finish();
+        } else {
+            lastBackPressTime = now;
+            if (isTvDevice) {
+                showHud("Pressione Voltar novamente para sair", 2000);
+            } else {
+                Toast.makeText(this, "Pressione Voltar novamente para sair", Toast.LENGTH_SHORT).show();
+            }
+        }
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        if (webView != null) {
+            webView.saveState(outState);
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (webView != null) {
+            webView.onResume();
+        }
+        if (isTvDevice || customView != null) {
+            enterImmersiveMode();
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        stopCursorMovement();
+        handler.removeCallbacks(okLongPressRunnable);
+        if (webView != null) {
+            webView.onPause();
+        }
+        super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        stopCursorMovement();
+        handler.removeCallbacksAndMessages(null);
+        if (webView != null) {
+            webView.destroy();
+        }
+        super.onDestroy();
+    }
+}
