@@ -52,7 +52,7 @@ public class MainActivity extends Activity {
     private static final String GOOGLE_FALLBACK_URL = "https://www.google.com/search?q=redecanais";
     private static final long LONG_PRESS_OK_MS = 550L;
     private static final long CURSOR_TICK_MS = 16L;
-    private static final long PLAYER_CURSOR_AUTOHIDE_MS = 3200L;
+    private static final long PLAYER_CURSOR_AUTOHIDE_MS = 2500L;
 
     private static final String[] BLOCKED_URL_PATTERNS = {
         "rt-aviso.js",
@@ -624,10 +624,13 @@ public class MainActivity extends Activity {
                         boolean active = "true".equals(value);
                         if (active && !playerFullscreen) {
                             playerFullscreen = true;
+                            cursorMode = false;
+                            stopCursorMovement();
+                            if (cursorOverlay != null) cursorOverlay.setCursorVisible(false);
                             getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                             enterImmersiveMode();
                             if (isTvDevice) {
-                                showHud("Tela cheia • Setas movem o cursor no player • OK clica • Voltar sai", 3200);
+                                showHud("Tela cheia • OK pausa/reproduz • Setas usam cursor no player • Voltar sai", 3200);
                             }
                         } else if (!active) {
                             playerFullscreen = false;
@@ -715,6 +718,22 @@ public class MainActivity extends Activity {
     }
 
     private void toggleCursorMode() {
+        if (playerFullscreen || customView != null) {
+            // Inside video player, never lock permanent cursorMode — simply show/hide the auto-hiding cursor
+            cursorMode = false;
+            stopCursorMovement();
+            if (cursorOverlay != null) {
+                boolean next = !cursorOverlay.isCursorVisible();
+                cursorOverlay.setCursorVisible(next);
+                if (next) {
+                    dispatchSyntheticHover(cursorOverlay.getCursorX(), cursorOverlay.getCursorY());
+                    schedulePlayerCursorAutoHide();
+                } else {
+                    handler.removeCallbacks(playerCursorAutoHideRunnable);
+                }
+            }
+            return;
+        }
         cursorMode = !cursorMode;
         stopCursorMovement();
         cursorOverlay.setCursorVisible(cursorMode);
@@ -772,15 +791,40 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void togglePlayerPlayPauseOrTapCenter() {
+        if (webView == null) return;
+        webView.evaluateJavascript("window.__rcTvNav ? window.__rcTvNav.togglePlayPause() : 'no_video'",
+                new ValueCallback<String>() {
+                    @Override
+                    public void onReceiveValue(String raw) {
+                        if (raw != null && (raw.contains("paused") || raw.contains("played"))) {
+                            // Wake up player's native control bar gently on pause/play
+                            dispatchSyntheticHover(webView.getWidth() / 2f, webView.getHeight() * 0.85f);
+                        } else {
+                            View target = (customView != null) ? fullscreenContainer : webView;
+                            dispatchSyntheticTap(target.getWidth() / 2f, target.getHeight() / 2f);
+                        }
+                    }
+                });
+    }
+
     private void activateFocusedElement() {
         if (customView != null || playerFullscreen) {
             if (cursorOverlay != null && cursorOverlay.isCursorVisible()) {
-                cursorOverlay.showClickPulse();
-                dispatchSyntheticTap(cursorOverlay.getCursorX(), cursorOverlay.getCursorY());
-                schedulePlayerCursorAutoHide();
+                float h = cursorOverlay.getHeight();
+                float cy = cursorOverlay.getCursorY();
+                // If cursor is resting over the middle video canvas (not top/bottom control bars), OK toggles Play/Pause cleanly!
+                if (h > 0 && cy > h * 0.16f && cy < h * 0.76f) {
+                    cursorOverlay.setCursorVisible(false);
+                    handler.removeCallbacks(playerCursorAutoHideRunnable);
+                    togglePlayerPlayPauseOrTapCenter();
+                } else {
+                    cursorOverlay.showClickPulse();
+                    dispatchSyntheticTap(cursorOverlay.getCursorX(), cursorOverlay.getCursorY());
+                    schedulePlayerCursorAutoHide();
+                }
             } else {
-                View target = (customView != null) ? fullscreenContainer : webView;
-                dispatchSyntheticTap(target.getWidth() / 2f, target.getHeight() / 2f);
+                togglePlayerPlayPauseOrTapCenter();
             }
             return;
         }
@@ -889,6 +933,15 @@ public class MainActivity extends Activity {
         if (keyCode == KeyEvent.KEYCODE_CHANNEL_DOWN || keyCode == KeyEvent.KEYCODE_PAGE_DOWN) {
             if (action == KeyEvent.ACTION_DOWN) {
                 webView.evaluateJavascript("if (window.__rcTvNav) window.__rcTvNav.scrollPage(0.75);", null);
+            }
+            return true;
+        }
+
+        // Dedicated Play/Pause remote key always pauses/resumes video cleanly
+        if (keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE || keyCode == KeyEvent.KEYCODE_MEDIA_PLAY
+                || keyCode == KeyEvent.KEYCODE_MEDIA_PAUSE) {
+            if (action == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                togglePlayerPlayPauseOrTapCenter();
             }
             return true;
         }

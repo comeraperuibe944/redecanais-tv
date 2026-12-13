@@ -87,6 +87,33 @@ public final class TvNavigationJs {
         "    return false;" +
         "  }" +
 
+        "  function findVideoRecursive(doc, depth) {" +
+        "    if (!doc || depth > 4) return null;" +
+        "    try {" +
+        "      var v = doc.querySelector('video');" +
+        "      if (v) return v;" +
+        "      var frames = doc.querySelectorAll('iframe');" +
+        "      for (var i = 0; i < frames.length; i++) {" +
+        "        if (frames[i].id === 'chat-iframe') continue;" +
+        "        try {" +
+        "          var sub = frames[i].contentDocument || (frames[i].contentWindow && frames[i].contentWindow.document);" +
+        "          var found = findVideoRecursive(sub, depth + 1);" +
+        "          if (found) return found;" +
+        "        } catch (e2) {}" +
+        "      }" +
+        "    } catch (e) {}" +
+        "    return null;" +
+        "  }" +
+
+        "  function togglePlayPause() {" +
+        "    var v = findVideoRecursive(document, 0);" +
+        "    if (!v) return 'no_video';" +
+        "    try {" +
+        "      if (v.paused) { v.play(); return 'played'; }" +
+        "      else { v.pause(); return 'paused'; }" +
+        "    } catch (e) { return 'error'; }" +
+        "  }" +
+
         "  function cleanupDom() {" +
         "    try {" +
         "      var trash = document.querySelectorAll('#rcFitaInstant, [id^=\"rt-aviso\"], .rt-aviso, .swal2-container, .rc-modal-ui');" +
@@ -473,6 +500,7 @@ public final class TvNavigationJs {
         "    move: findNext," +
         "    activate: activate," +
         "    isPlayerFullscreen: function() { return applyAutoFullscreenIfPlayer(); }," +
+        "    togglePlayPause: togglePlayPause," +
         "    clearFocus: clearFocus," +
         "    focusFirst: focusInitial," +
         "    cleanup: cleanupDom," +
