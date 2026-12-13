@@ -16,6 +16,7 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.InputDevice;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
@@ -40,6 +41,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import java.io.ByteArrayInputStream;
+import java.util.ArrayList;
 
 import org.json.JSONObject;
 import org.json.JSONTokener;
@@ -50,6 +52,7 @@ public class MainActivity extends Activity {
     private static final String GOOGLE_FALLBACK_URL = "https://www.google.com/search?q=redecanais";
     private static final long LONG_PRESS_OK_MS = 550L;
     private static final long CURSOR_TICK_MS = 16L;
+    private static final long PLAYER_CURSOR_AUTOHIDE_MS = 3200L;
 
     private static final String[] BLOCKED_URL_PATTERNS = {
         "rt-aviso.js",
@@ -101,6 +104,8 @@ public class MainActivity extends Activity {
     private boolean cursorMode = false;
     private boolean playerFullscreen = false;
     private boolean dispatchingSyntheticTouch = false;
+    private final ArrayList<String> pageHistory = new ArrayList<String>();
+    private boolean navigatingBack = false;
 
     // Long-press OK handling to toggle Button Mode <-> Cursor Mode
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -116,7 +121,16 @@ public class MainActivity extends Activity {
         }
     };
 
-    // Smooth 60fps cursor movement when holding D-Pad in Cursor Mode
+    private final Runnable playerCursorAutoHideRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (playerFullscreen && !cursorMode && cursorOverlay != null) {
+                cursorOverlay.setCursorVisible(false);
+            }
+        }
+    };
+
+    // Smooth 60fps cursor movement when holding D-Pad in Cursor Mode or Player Fullscreen
     private int moveDirX = 0;
     private int moveDirY = 0;
     private float cursorSpeed = 0f;
@@ -124,7 +138,8 @@ public class MainActivity extends Activity {
     private final Runnable cursorMoveRunnable = new Runnable() {
         @Override
         public void run() {
-            if (!cursorMode || (moveDirX == 0 && moveDirY == 0)) {
+            boolean activeCursor = cursorMode || (playerFullscreen && cursorOverlay != null && cursorOverlay.isCursorVisible());
+            if (!activeCursor || (moveDirX == 0 && moveDirY == 0)) {
                 cursorSpeed = 0f;
                 return;
             }
@@ -134,8 +149,11 @@ public class MainActivity extends Activity {
 
             cursorOverlay.moveBy(moveDirX * cursorSpeed, moveDirY * cursorSpeed);
 
-            // Auto-scroll WebView when cursor reaches top/bottom edge
-            if (customView == null && webView != null) {
+            if (playerFullscreen) {
+                dispatchSyntheticHover(cursorOverlay.getCursorX(), cursorOverlay.getCursorY());
+                schedulePlayerCursorAutoHide();
+            } else if (customView == null && webView != null) {
+                // Auto-scroll WebView when cursor reaches top/bottom edge in catalog cursor mode
                 float h = cursorOverlay.getHeight();
                 float cy = cursorOverlay.getCursorY();
                 int scrollStep = Math.round(14f * density);
@@ -431,6 +449,12 @@ public class MainActivity extends Activity {
             public void onPageStarted(WebView view, String url, Bitmap favicon) {
                 super.onPageStarted(view, url, favicon);
                 playerFullscreen = false;
+                stopCursorMovement();
+                handler.removeCallbacks(playerCursorAutoHideRunnable);
+                if (!cursorMode && cursorOverlay != null) {
+                    cursorOverlay.setCursorVisible(false);
+                }
+                recordTopLevelUrl(url);
                 errorOverlay.setVisibility(View.GONE);
                 progressBar.setVisibility(View.VISIBLE);
             }
@@ -539,6 +563,58 @@ public class MainActivity extends Activity {
         }
     }
 
+    private String normalizeUrl(String url) {
+        if (url == null) return "";
+        String u = url.trim();
+        if (u.endsWith("/") && u.length() > 10) {
+            u = u.substring(0, u.length() - 1);
+        }
+        return u;
+    }
+
+    private void recordTopLevelUrl(String url) {
+        if (url == null || (!url.startsWith("http://") && !url.startsWith("https://"))) return;
+        String norm = normalizeUrl(url);
+        if (navigatingBack) {
+            navigatingBack = false;
+            if (pageHistory.isEmpty() || !normalizeUrl(pageHistory.get(pageHistory.size() - 1)).equals(norm)) {
+                // Keep stack aligned with current page
+                pageHistory.add(url);
+            }
+            return;
+        }
+        if (pageHistory.isEmpty() || !normalizeUrl(pageHistory.get(pageHistory.size() - 1)).equals(norm)) {
+            pageHistory.add(url);
+            if (pageHistory.size() > 60) {
+                pageHistory.remove(0);
+            }
+        }
+    }
+
+    private void schedulePlayerCursorAutoHide() {
+        handler.removeCallbacks(playerCursorAutoHideRunnable);
+        if (playerFullscreen && !cursorMode) {
+            handler.postDelayed(playerCursorAutoHideRunnable, PLAYER_CURSOR_AUTOHIDE_MS);
+        }
+    }
+
+    private void dispatchSyntheticHover(float x, float y) {
+        View target = (customView != null && fullscreenContainer.getVisibility() == View.VISIBLE)
+                ? fullscreenContainer
+                : webView;
+        if (target == null) return;
+        long now = SystemClock.uptimeMillis();
+        MotionEvent hover = MotionEvent.obtain(now, now, MotionEvent.ACTION_HOVER_MOVE, x, y, 0);
+        hover.setSource(InputDevice.SOURCE_MOUSE);
+        dispatchingSyntheticTouch = true;
+        try {
+            target.dispatchGenericMotionEvent(hover);
+        } finally {
+            dispatchingSyntheticTouch = false;
+            hover.recycle();
+        }
+    }
+
     private void checkPlayerFullscreen() {
         if (webView == null) return;
         webView.evaluateJavascript("window.__rcTvNav ? window.__rcTvNav.isPlayerFullscreen() : false",
@@ -551,7 +627,7 @@ public class MainActivity extends Activity {
                             getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                             enterImmersiveMode();
                             if (isTvDevice) {
-                                showHud("Tela cheia ativada • OK reproduz/pausa • Segure OK para Modo Mouse • Voltar sai", 3200);
+                                showHud("Tela cheia • Setas movem o cursor no player • OK clica • Voltar sai", 3200);
                             }
                         } else if (!active) {
                             playerFullscreen = false;
@@ -697,14 +773,15 @@ public class MainActivity extends Activity {
     }
 
     private void activateFocusedElement() {
-        if (customView != null) {
-            // In fullscreen video, OK taps center to play/pause or reveal controls
-            dispatchSyntheticTap(fullscreenContainer.getWidth() / 2f, fullscreenContainer.getHeight() / 2f);
-            return;
-        }
-        if (playerFullscreen) {
-            // In auto-fullscreen original player, OK taps center of the player
-            dispatchSyntheticTap(webView.getWidth() / 2f, webView.getHeight() / 2f);
+        if (customView != null || playerFullscreen) {
+            if (cursorOverlay != null && cursorOverlay.isCursorVisible()) {
+                cursorOverlay.showClickPulse();
+                dispatchSyntheticTap(cursorOverlay.getCursorX(), cursorOverlay.getCursorY());
+                schedulePlayerCursorAutoHide();
+            } else {
+                View target = (customView != null) ? fullscreenContainer : webView;
+                dispatchSyntheticTap(target.getWidth() / 2f, target.getHeight() / 2f);
+            }
             return;
         }
         injectTvNavigationScript();
@@ -850,8 +927,14 @@ public class MainActivity extends Activity {
             if (cursorMode) {
                 return handleCursorDpad(keyCode, action);
             }
-            if (customView != null || playerFullscreen) {
-                return super.dispatchKeyEvent(event);
+            if (playerFullscreen || customView != null) {
+                // Inside video player: arrows move ONLY the auto-hiding mouse cursor (zero UI+seek conflict!)
+                if (action == KeyEvent.ACTION_DOWN && cursorOverlay != null && !cursorOverlay.isCursorVisible()) {
+                    cursorOverlay.setCursorVisible(true);
+                    dispatchSyntheticHover(cursorOverlay.getCursorX(), cursorOverlay.getCursorY());
+                }
+                schedulePlayerCursorAutoHide();
+                return handleCursorDpad(keyCode, action);
             }
             if (action == KeyEvent.ACTION_DOWN) {
                 final String dir;
@@ -907,13 +990,25 @@ public class MainActivity extends Activity {
     }
 
     private void handleBackNavigation() {
+        stopCursorMovement();
+        handler.removeCallbacks(playerCursorAutoHideRunnable);
         if (customView != null) {
             exitFullscreenVideo();
+            if (!playerFullscreen) {
+                return;
+            }
+        }
+        if (playerFullscreen) {
+            // Exit fullscreen watch page immediately via clean top-level history (never stuck in iframe redirects!)
+            playerFullscreen = false;
+            cursorMode = false;
+            if (cursorOverlay != null) cursorOverlay.setCursorVisible(false);
+            performBackOrExit();
             return;
         }
-        if (errorOverlay != null && errorOverlay.getVisibility() == View.VISIBLE && webView.canGoBack()) {
+        if (errorOverlay != null && errorOverlay.getVisibility() == View.VISIBLE) {
             errorOverlay.setVisibility(View.GONE);
-            webView.goBack();
+            performBackOrExit();
             return;
         }
         if (webView != null) {
@@ -942,7 +1037,15 @@ public class MainActivity extends Activity {
     }
 
     private void performBackOrExit() {
-        if (webView != null && webView.canGoBack()) {
+        if (webView == null) return;
+        if (pageHistory.size() > 1) {
+            pageHistory.remove(pageHistory.size() - 1);
+            String prevUrl = pageHistory.get(pageHistory.size() - 1);
+            navigatingBack = true;
+            webView.loadUrl(prevUrl);
+            return;
+        }
+        if (webView.canGoBack()) {
             webView.goBack();
         }
     }
