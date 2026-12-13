@@ -118,6 +118,18 @@ public class MainActivity extends Activity {
     private final ArrayList<String> pageHistory = new ArrayList<String>();
     private boolean navigatingBack = false;
     private String cachedUserAgent = "";
+    private volatile String lastInterceptedMediaUrl = null;
+    private int compatLaunchSeq = 0;
+    private boolean compatLaunching = false;
+    private static final Pattern DIRECT_MEDIA_URL_PATTERN = Pattern.compile(
+            "https?://[^\\s\"'<>\\\\]+\\.(?:mp4|m3u8)(?:[^\\s\"'<>\\\\]*)",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern ESCAPED_MEDIA_URL_PATTERN = Pattern.compile(
+            "https?:\\\\/\\\\/[^\\s\"'<>]+\\.(?:mp4|m3u8)(?:[^\\s\"'<>]*)",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern IFRAME_SRC_PATTERN = Pattern.compile(
+            "<iframe[^>]+src=[\"']([^\"']+)[\"']",
+            Pattern.CASE_INSENSITIVE);
 
     // Long-press OK handling to toggle Button Mode <-> Cursor Mode
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -338,11 +350,13 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
 
-        // 4b. Native hardware compatibility video player overlay (auto-activates if WebView codec fails)
+        // 4b. Native hardware compatibility video player overlay (always used as primary player)
         nativeVideoOverlay = new NativeVideoOverlay(this);
         nativeVideoOverlay.setListener(new NativeVideoOverlay.Listener() {
             @Override
             public void onCompatPlayerClosed() {
+                compatLaunchSeq++;
+                compatLaunching = false;
                 playerFullscreen = false;
                 performBackOrExit();
             }
@@ -434,9 +448,11 @@ public class MainActivity extends Activity {
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP && request != null && request.getUrl() != null) {
-                    if (isBlockedUrl(request.getUrl().toString())) {
+                    String reqUrl = request.getUrl().toString();
+                    if (isBlockedUrl(reqUrl)) {
                         return new WebResourceResponse("text/plain", "utf-8", new ByteArrayInputStream(new byte[0]));
                     }
+                    maybeCaptureDirectMediaUrl(reqUrl);
                 }
                 return super.shouldInterceptRequest(view, request);
             }
@@ -478,6 +494,9 @@ public class MainActivity extends Activity {
             public void onPageStarted(WebView view, String url, Bitmap favicon) {
                 super.onPageStarted(view, url, favicon);
                 playerFullscreen = false;
+                lastInterceptedMediaUrl = null;
+                compatLaunching = false;
+                compatLaunchSeq++;
                 stopCursorMovement();
                 handler.removeCallbacks(playerCursorAutoHideRunnable);
                 if (!cursorMode && cursorOverlay != null) {
@@ -586,55 +605,142 @@ public class MainActivity extends Activity {
         });
     }
 
+    private boolean isValidDirectVideoSrc(String url) {
+        if (url == null || url.isEmpty()) return false;
+        String lower = url.toLowerCase();
+        if (!lower.startsWith("http://") && !lower.startsWith("https://")) return false;
+        if (lower.contains("/x/s/") || lower.startsWith("blob:")) return false;
+        if (lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".png")
+                || lower.endsWith(".webp") || lower.endsWith(".gif") || lower.endsWith(".vtt")
+                || lower.endsWith(".srt") || lower.endsWith(".js") || lower.endsWith(".css")) {
+            return false;
+        }
+        return true;
+    }
+
+    private void maybeCaptureDirectMediaUrl(final String reqUrl) {
+        if (!isValidDirectVideoSrc(reqUrl)) return;
+        String lower = reqUrl.toLowerCase();
+        int q = lower.indexOf('?');
+        String pathPart = (q >= 0) ? lower.substring(0, q) : lower;
+        if (!pathPart.endsWith(".mp4") && !pathPart.endsWith(".m3u8")) return;
+
+        lastInterceptedMediaUrl = reqUrl;
+        handler.post(new Runnable() {
+            @Override
+            public void run() {
+                if (isFinishing() || nativeVideoOverlay == null) return;
+                if (!playerFullscreen || compatLaunching || nativeVideoOverlay.isActive()) return;
+                String pageUrl = (webView != null && webView.getUrl() != null) ? webView.getUrl() : START_URL;
+                String title = (webView != null && webView.getTitle() != null) ? webView.getTitle() : "";
+                String cookies = CookieManager.getInstance().getCookie(pageUrl);
+                startResolvedCompatPlayback(reqUrl, null, pageUrl, title, cachedUserAgent, cookies);
+            }
+        });
+    }
+
     private class CompatBridge {
         @JavascriptInterface
         public void launchCompatPlayer(final String videoSrc, final String dataAntigoPath,
-                                       final String pageUrl, final String title) {
+                                       final String iframeSrc, final String pageUrl, final String title) {
             final String ua = cachedUserAgent;
             final String cookies = CookieManager.getInstance().getCookie(pageUrl != null ? pageUrl : START_URL);
-            new Thread(new Runnable() {
+            handler.post(new Runnable() {
                 @Override
                 public void run() {
-                    resolveAndStartNativeCompat(videoSrc, dataAntigoPath, pageUrl, title, ua, cookies);
+                    if (isFinishing() || nativeVideoOverlay == null) return;
+                    if (nativeVideoOverlay.isActive() && !compatLaunching) return;
+                    final int seq = ++compatLaunchSeq;
+                    compatLaunching = true;
+                    stopCursorMovement();
+                    handler.removeCallbacks(playerCursorAutoHideRunnable);
+                    if (cursorOverlay != null) cursorOverlay.setCursorVisible(false);
+                    getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                    enterImmersiveMode();
+                    boolean hasFastSource = (dataAntigoPath != null && !dataAntigoPath.isEmpty())
+                            || isValidDirectVideoSrc(videoSrc)
+                            || isValidDirectVideoSrc(lastInterceptedMediaUrl);
+                    if (hasFastSource) {
+                        nativeVideoOverlay.beginLoading(title);
+                    }
+                    new Thread(new Runnable() {
+                        @Override
+                        public void run() {
+                            resolveAndStartNativeCompat(seq, videoSrc, dataAntigoPath, iframeSrc, pageUrl, title, ua, cookies);
+                        }
+                    }).start();
                 }
-            }).start();
+            });
         }
     }
 
-    private void resolveAndStartNativeCompat(String videoSrc, String dataAntigoPath,
-                                             String pageUrl, String title, String ua, String cookies) {
-        String resolvedDirect = null;
+    private void resolveAndStartNativeCompat(final int seq, String videoSrc, String dataAntigoPath,
+                                             String iframeSrc, final String pageUrl, final String title,
+                                             final String ua, final String cookies) {
+        ArrayList<String> candidates = new ArrayList<String>();
+
         if (dataAntigoPath != null && !dataAntigoPath.isEmpty()) {
             try {
                 String fullAntigo = dataAntigoPath.startsWith("http")
                         ? dataAntigoPath
                         : resolveAbsoluteUrl(pageUrl, dataAntigoPath);
-                resolvedDirect = fetchDirectMediaUrlFromPlayerPage(fullAntigo, pageUrl, ua, cookies);
+                String direct = fetchDirectMediaUrlFromPlayerPage(fullAntigo, pageUrl, ua, cookies, 1);
+                if (isValidDirectVideoSrc(direct)) {
+                    candidates.add(direct);
+                }
             } catch (Exception e) {
                 Log.w("RedeCanaisCompat", "data-antigo fetch failed", e);
             }
         }
 
-        String cleanVideoSrc = null;
-        if (videoSrc != null && (videoSrc.startsWith("http://") || videoSrc.startsWith("https://"))
-                && !videoSrc.contains("/x/s/") && !videoSrc.contains("blob:")) {
-            cleanVideoSrc = videoSrc;
-        }
-
-        final String primary = (resolvedDirect != null && !resolvedDirect.isEmpty()) ? resolvedDirect : cleanVideoSrc;
-        final String backup = (resolvedDirect != null && !resolvedDirect.isEmpty()) ? cleanVideoSrc : null;
-
-        if (primary == null || primary.isEmpty()) {
-            handler.post(new Runnable() {
-                @Override
-                public void run() {
-                    showHud("Não foi possível obter link direto para o modo compatibilidade", 3000);
+        if (iframeSrc != null && !iframeSrc.isEmpty() && !"about:blank".equalsIgnoreCase(iframeSrc)
+                && !iframeSrc.equals(dataAntigoPath)) {
+            try {
+                String fullIframe = iframeSrc.startsWith("http")
+                        ? iframeSrc
+                        : resolveAbsoluteUrl(pageUrl, iframeSrc);
+                String directIframe = fetchDirectMediaUrlFromPlayerPage(fullIframe, pageUrl, ua, cookies, 1);
+                if (isValidDirectVideoSrc(directIframe) && !candidates.contains(directIframe)) {
+                    candidates.add(directIframe);
                 }
-            });
-            return;
+            } catch (Exception e) {
+                Log.w("RedeCanaisCompat", "iframeSrc fetch failed", e);
+            }
         }
 
-        final Map<String, String> headers = new HashMap<String, String>();
+        if (isValidDirectVideoSrc(videoSrc) && !candidates.contains(videoSrc)) {
+            candidates.add(videoSrc);
+        }
+
+        String intercepted = lastInterceptedMediaUrl;
+        if (isValidDirectVideoSrc(intercepted) && !candidates.contains(intercepted)) {
+            candidates.add(intercepted);
+        }
+
+        final String primary = candidates.size() > 0 ? candidates.get(0) : null;
+        final String backup = candidates.size() > 1 ? candidates.get(1) : null;
+
+        handler.post(new Runnable() {
+            @Override
+            public void run() {
+                if (isFinishing() || nativeVideoOverlay == null || seq != compatLaunchSeq) return;
+                compatLaunching = false;
+                if (primary == null || primary.isEmpty()) {
+                    nativeVideoOverlay.cancelWithoutClosingPage();
+                    if (webView != null) {
+                        webView.evaluateJavascript("if (window.__rcTvNav && window.__rcTvNav.onCompatAttemptFailed) window.__rcTvNav.onCompatAttemptFailed();", null);
+                    }
+                    return;
+                }
+                startResolvedCompatPlayback(primary, backup, pageUrl, title, ua, cookies);
+            }
+        });
+    }
+
+    private void startResolvedCompatPlayback(String primary, String backup, String pageUrl,
+                                             String title, String ua, String cookies) {
+        if (isFinishing() || nativeVideoOverlay == null) return;
+        Map<String, String> headers = new HashMap<String, String>();
         if (ua != null && !ua.isEmpty()) headers.put("User-Agent", ua);
         String originRef = "https://www.redecanais.bi/";
         try {
@@ -646,23 +752,23 @@ public class MainActivity extends Activity {
         headers.put("Referer", originRef);
         if (cookies != null && !cookies.isEmpty()) headers.put("Cookie", cookies);
 
-        handler.post(new Runnable() {
-            @Override
-            public void run() {
-                if (isFinishing() || nativeVideoOverlay == null) return;
-                stopCursorMovement();
-                handler.removeCallbacks(playerCursorAutoHideRunnable);
-                if (cursorOverlay != null) cursorOverlay.setCursorVisible(false);
-                getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-                enterImmersiveMode();
-                nativeVideoOverlay.startPlayback(primary, backup, title, headers);
-            }
-        });
+        stopCursorMovement();
+        handler.removeCallbacks(playerCursorAutoHideRunnable);
+        if (cursorOverlay != null) cursorOverlay.setCursorVisible(false);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        enterImmersiveMode();
+        if (webView != null) {
+            webView.evaluateJavascript("if (window.__rcTvNav && window.__rcTvNav.stopWebPlayer) window.__rcTvNav.stopWebPlayer();", null);
+        }
+        nativeVideoOverlay.startPlayback(primary, backup, title, headers);
     }
 
     private String resolveAbsoluteUrl(String baseUrl, String relPath) {
         try {
             Uri base = Uri.parse(baseUrl != null ? baseUrl : START_URL);
+            if (relPath.startsWith("//")) {
+                return base.getScheme() + ":" + relPath;
+            }
             String origin = base.getScheme() + "://" + base.getAuthority();
             return relPath.startsWith("/") ? (origin + relPath) : (origin + "/" + relPath);
         } catch (Exception e) {
@@ -670,7 +776,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private String fetchDirectMediaUrlFromPlayerPage(String targetUrl, String referer, String ua, String cookies) {
+    private String fetchDirectMediaUrlFromPlayerPage(String targetUrl, String referer, String ua, String cookies, int depth) {
         HttpURLConnection conn = null;
         try {
             URL url = new URL(targetUrl);
@@ -691,10 +797,37 @@ public class MainActivity extends Activity {
             reader.close();
             String html = sb.toString();
 
-            Pattern p = Pattern.compile("https?://[^\\s\"'<>\\\\]+\\.(?:mp4|m3u8)[^\\s\"'<>\\\\]*", Pattern.CASE_INSENSITIVE);
-            Matcher m = p.matcher(html);
-            if (m.find()) {
-                return m.group(0).replace("&amp;", "&");
+            Matcher m = DIRECT_MEDIA_URL_PATTERN.matcher(html);
+            while (m.find()) {
+                String candidate = m.group(0).replace("&amp;", "&");
+                if (isValidDirectVideoSrc(candidate)) {
+                    return candidate;
+                }
+            }
+
+            Matcher mEsc = ESCAPED_MEDIA_URL_PATTERN.matcher(html);
+            while (mEsc.find()) {
+                String candidate = mEsc.group(0).replace("\\/", "/").replace("&amp;", "&");
+                if (isValidDirectVideoSrc(candidate)) {
+                    return candidate;
+                }
+            }
+
+            if (depth > 0) {
+                Matcher mFrame = IFRAME_SRC_PATTERN.matcher(html);
+                while (mFrame.find()) {
+                    String inner = mFrame.group(1);
+                    if (inner == null || inner.isEmpty() || inner.startsWith("about:") || inner.startsWith("javascript:")) {
+                        continue;
+                    }
+                    String innerAbs = inner.startsWith("http") ? inner : resolveAbsoluteUrl(targetUrl, inner);
+                    if (!innerAbs.equals(targetUrl)) {
+                        String nested = fetchDirectMediaUrlFromPlayerPage(innerAbs, targetUrl, ua, cookies, depth - 1);
+                        if (isValidDirectVideoSrc(nested)) {
+                            return nested;
+                        }
+                    }
+                }
             }
         } catch (Exception e) {
             Log.w("RedeCanaisCompat", "Error resolving player page: " + targetUrl, e);
@@ -776,8 +909,8 @@ public class MainActivity extends Activity {
                             if (cursorOverlay != null) cursorOverlay.setCursorVisible(false);
                             getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                             enterImmersiveMode();
-                            if (isTvDevice) {
-                                showHud("Tela cheia • OK pausa/reproduz • Setas usam cursor no player • Voltar sai", 3200);
+                            if (isTvDevice && !compatLaunching && (nativeVideoOverlay == null || !nativeVideoOverlay.isActive())) {
+                                showHud("Abrindo no Player Compatibilidade...", 2200);
                             }
                         } else if (!active) {
                             playerFullscreen = false;

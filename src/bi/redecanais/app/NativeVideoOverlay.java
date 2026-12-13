@@ -30,8 +30,7 @@ import java.util.Map;
 
 /**
  * Hardware-accelerated native Android TV video player overlay (SurfaceView + MediaPlayer)
- * used automatically as a compatibility layer whenever WebView/Chromium fails to decode a video
- * (e.g. HEVC/H.265, AC-3/E-AC-3/DTS, multi-audio MP4s, or hardware decoder quirks).
+ * used as the primary compatibility player with live aspect ratio & crop controls.
  */
 public class NativeVideoOverlay extends FrameLayout implements
         SurfaceHolder.Callback,
@@ -43,16 +42,92 @@ public class NativeVideoOverlay extends FrameLayout implements
 
     private static final String TAG = "NativeVideoOverlay";
     private static final long SEEK_STEP_MS = 10000L;
-    private static final long HUD_AUTOHIDE_MS = 3200L;
+    private static final long HUD_AUTOHIDE_MS = 3500L;
+    private static final long MENU_HUD_AUTOHIDE_MS = 6500L;
+
+    public enum AspectMode {
+        ORIGINAL("Original", "Proporção real do vídeo"),
+        FILL_CROP("Preencher (Corte)", "Preenche a tela recortando bordas"),
+        ZOOM_CROP("Zoom (Sem Tarjas)", "Recorta tarjas pretas do vídeo"),
+        RATIO_16_9("16:9", "Forçar proporção 16:9"),
+        RATIO_21_9("21:9 (Cinema)", "Corrige vídeo esticado na vertical"),
+        RATIO_4_3("4:3", "Corrige vídeo esticado na horizontal"),
+        STRETCH("Esticar", "Preenche toda a tela");
+
+        public final String label;
+        public final String description;
+
+        AspectMode(String label, String description) {
+            this.label = label;
+            this.description = description;
+        }
+
+        public AspectMode next() {
+            AspectMode[] values = values();
+            return values[(ordinal() + 1) % values.length];
+        }
+    }
 
     public interface Listener {
         void onCompatPlayerClosed();
+    }
+
+    /**
+     * Centers the SurfaceView at exact target pixel dimensions, allowing clean symmetric
+     * overflow/cropping when dimensions exceed the display viewport (FILL_CROP / ZOOM_CROP).
+     */
+    private static class VideoSurfaceContainer extends FrameLayout {
+        private int targetW = 0;
+        private int targetH = 0;
+
+        VideoSurfaceContainer(Context context) {
+            super(context);
+            setClipChildren(true);
+            setClipToPadding(true);
+        }
+
+        void setTargetSize(int w, int h) {
+            if (targetW != w || targetH != h) {
+                targetW = w;
+                targetH = h;
+                requestLayout();
+            }
+        }
+
+        @Override
+        protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+            int pw = MeasureSpec.getSize(widthMeasureSpec);
+            int ph = MeasureSpec.getSize(heightMeasureSpec);
+            setMeasuredDimension(pw, ph);
+            int cw = (targetW > 0) ? targetW : pw;
+            int ch = (targetH > 0) ? targetH : ph;
+            int childWSpec = MeasureSpec.makeMeasureSpec(cw, MeasureSpec.EXACTLY);
+            int childHSpec = MeasureSpec.makeMeasureSpec(ch, MeasureSpec.EXACTLY);
+            for (int i = 0; i < getChildCount(); i++) {
+                getChildAt(i).measure(childWSpec, childHSpec);
+            }
+        }
+
+        @Override
+        protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
+            int pw = right - left;
+            int ph = bottom - top;
+            for (int i = 0; i < getChildCount(); i++) {
+                View child = getChildAt(i);
+                int cw = child.getMeasuredWidth();
+                int ch = child.getMeasuredHeight();
+                int l = (pw - cw) / 2;
+                int t = (ph - ch) / 2;
+                child.layout(l, t, l + cw, t + ch);
+            }
+        }
     }
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final float density;
     private Listener listener;
 
+    private VideoSurfaceContainer videoContainer;
     private SurfaceView surfaceView;
     private SurfaceHolder surfaceHolder;
     private boolean surfaceReady = false;
@@ -60,17 +135,27 @@ public class NativeVideoOverlay extends FrameLayout implements
     private ProgressBar loadingSpinner;
     private LinearLayout topBar;
     private TextView titleView;
+    private TextView aspectBadgeView;
     private TextView badgeView;
     private TextView centerToast;
     private LinearLayout bottomBar;
     private View trackBg;
     private View trackFill;
     private TextView timeView;
+    private TextView aspectBtn;
+    private TextView audioBtn;
     private TextView hintView;
 
     private MediaPlayer mediaPlayer;
     private boolean isPrepared = false;
     private boolean isActive = false;
+
+    private int videoWidth = 0;
+    private int videoHeight = 0;
+    private AspectMode currentAspectMode = AspectMode.ORIGINAL;
+
+    private boolean controlsMenuFocused = false;
+    private int focusedControlIndex = 0; // 0 = aspectBtn, 1 = audioBtn
 
     private String primaryUrl;
     private String fallbackUrl;
@@ -96,6 +181,8 @@ public class NativeVideoOverlay extends FrameLayout implements
             if (isPrepared && mediaPlayer != null) {
                 try {
                     if (mediaPlayer.isPlaying()) {
+                        controlsMenuFocused = false;
+                        updateOptionButtonsUi();
                         setHudVisible(false);
                     }
                 } catch (Exception ignored) {}
@@ -106,7 +193,7 @@ public class NativeVideoOverlay extends FrameLayout implements
     private final Runnable hideCenterToastRunnable = new Runnable() {
         @Override
         public void run() {
-            centerToast.animate().alpha(0f).setDuration(200).withEndAction(new Runnable() {
+            centerToast.animate().alpha(0f).setDuration(220).withEndAction(new Runnable() {
                 @Override
                 public void run() {
                     centerToast.setVisibility(View.GONE);
@@ -119,6 +206,8 @@ public class NativeVideoOverlay extends FrameLayout implements
         super(context);
         this.density = context.getResources().getDisplayMetrics().density;
         setBackgroundColor(Color.BLACK);
+        setClipChildren(true);
+        setClipToPadding(true);
         setVisibility(View.GONE);
         setClickable(true);
         setFocusable(true);
@@ -134,12 +223,27 @@ public class NativeVideoOverlay extends FrameLayout implements
     }
 
     private void buildUi(Context ctx) {
-        surfaceView = new SurfaceView(ctx);
-        FrameLayout.LayoutParams svParams = new FrameLayout.LayoutParams(
+        videoContainer = new VideoSurfaceContainer(ctx);
+        videoContainer.setBackgroundColor(Color.BLACK);
+        videoContainer.setOnClickListener(new OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (!isActive) return;
+                boolean show = bottomBar.getVisibility() != View.VISIBLE;
+                controlsMenuFocused = false;
+                updateOptionButtonsUi();
+                setHudVisible(show);
+                if (show) scheduleHudAutoHide(HUD_AUTOHIDE_MS);
+            }
+        });
+        addView(videoContainer, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT);
-        svParams.gravity = Gravity.CENTER;
-        addView(surfaceView, svParams);
+                ViewGroup.LayoutParams.MATCH_PARENT));
+
+        surfaceView = new SurfaceView(ctx);
+        videoContainer.addView(surfaceView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
         surfaceHolder = surfaceView.getHolder();
         surfaceHolder.addCallback(this);
 
@@ -151,13 +255,13 @@ public class NativeVideoOverlay extends FrameLayout implements
         spParams.gravity = Gravity.CENTER;
         addView(loadingSpinner, spParams);
 
-        // Top bar (title + compatibility mode badge)
+        // Top bar (title + aspect ratio badge + compatibility badge)
         topBar = new LinearLayout(ctx);
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
         GradientDrawable topGrad = new GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{Color.argb(220, 0, 0, 0), Color.TRANSPARENT});
+                new int[]{Color.argb(225, 0, 0, 0), Color.TRANSPARENT});
         topBar.setBackground(topGrad);
         int hPad = Math.round(32 * density);
         int vPad = Math.round(20 * density);
@@ -169,10 +273,32 @@ public class NativeVideoOverlay extends FrameLayout implements
         titleView.setSingleLine(true);
         LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        titleParams.rightMargin = Math.round(14 * density);
         topBar.addView(titleView, titleParams);
 
+        aspectBadgeView = new TextView(ctx);
+        aspectBadgeView.setTextColor(Color.WHITE);
+        aspectBadgeView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        GradientDrawable aspectBadgeBg = new GradientDrawable();
+        aspectBadgeBg.setColor(Color.argb(200, 32, 36, 46));
+        aspectBadgeBg.setCornerRadius(14 * density);
+        aspectBadgeBg.setStroke(Math.round(1.2f * density), Color.argb(140, 255, 255, 255));
+        aspectBadgeView.setBackground(aspectBadgeBg);
+        aspectBadgeView.setPadding(Math.round(12 * density), Math.round(5 * density),
+                Math.round(12 * density), Math.round(5 * density));
+        aspectBadgeView.setOnClickListener(new OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                cycleAspectMode(false);
+            }
+        });
+        LinearLayout.LayoutParams abParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        abParams.rightMargin = Math.round(10 * density);
+        topBar.addView(aspectBadgeView, abParams);
+
         badgeView = new TextView(ctx);
-        badgeView.setText("Player TV Compatibilidade");
+        badgeView.setText("Player Compatibilidade");
         badgeView.setTextColor(Color.WHITE);
         badgeView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         GradientDrawable badgeBg = new GradientDrawable();
@@ -188,14 +314,14 @@ public class NativeVideoOverlay extends FrameLayout implements
         topParams.gravity = Gravity.TOP;
         addView(topBar, topParams);
 
-        // Center toast pill (Play/Pause, +10s, -10s, Audio)
+        // Center toast pill (Play/Pause, +10s, -10s, Aspect Ratio, Audio)
         centerToast = new TextView(ctx);
         centerToast.setTextColor(Color.WHITE);
-        centerToast.setTextSize(TypedValue.COMPLEX_UNIT_SP, 26);
+        centerToast.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
         centerToast.setGravity(Gravity.CENTER);
         GradientDrawable toastBg = new GradientDrawable();
-        toastBg.setColor(Color.argb(210, 12, 14, 18));
-        toastBg.setCornerRadius(32 * density);
+        toastBg.setColor(Color.argb(220, 12, 14, 18));
+        toastBg.setCornerRadius(28 * density);
         toastBg.setStroke(Math.round(2 * density), Color.parseColor("#1E90FF"));
         centerToast.setBackground(toastBg);
         centerToast.setPadding(Math.round(28 * density), Math.round(14 * density),
@@ -211,9 +337,9 @@ public class NativeVideoOverlay extends FrameLayout implements
         bottomBar.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable botGrad = new GradientDrawable(
                 GradientDrawable.Orientation.BOTTOM_TOP,
-                new int[]{Color.argb(230, 0, 0, 0), Color.TRANSPARENT});
+                new int[]{Color.argb(235, 0, 0, 0), Color.TRANSPARENT});
         bottomBar.setBackground(botGrad);
-        bottomBar.setPadding(hPad, vPad, hPad, Math.round(24 * density));
+        bottomBar.setPadding(hPad, vPad, hPad, Math.round(22 * density));
 
         FrameLayout trackContainer = new FrameLayout(ctx);
         trackBg = new View(ctx);
@@ -233,7 +359,7 @@ public class NativeVideoOverlay extends FrameLayout implements
 
         LinearLayout.LayoutParams tcParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, Math.round(10 * density));
-        tcParams.bottomMargin = Math.round(10 * density);
+        tcParams.bottomMargin = Math.round(12 * density);
         bottomBar.addView(trackContainer, tcParams);
 
         LinearLayout metaRow = new LinearLayout(ctx);
@@ -247,48 +373,143 @@ public class NativeVideoOverlay extends FrameLayout implements
         metaRow.addView(timeView, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        hintView = new TextView(ctx);
-        hintView.setText("◀ -10s  •  OK Pausar  •  +10s ▶  •  Voltar Sair");
-        hintView.setTextColor(Color.argb(210, 255, 255, 255));
-        hintView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        metaRow.addView(hintView);
+        aspectBtn = new TextView(ctx);
+        aspectBtn.setTextColor(Color.WHITE);
+        aspectBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        aspectBtn.setPadding(Math.round(14 * density), Math.round(7 * density),
+                Math.round(14 * density), Math.round(7 * density));
+        aspectBtn.setOnClickListener(new OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                cycleAspectMode(false);
+            }
+        });
+        metaRow.addView(aspectBtn);
 
-        bottomBar.addView(metaRow);
+        audioBtn = new TextView(ctx);
+        audioBtn.setTextColor(Color.WHITE);
+        audioBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        audioBtn.setPadding(Math.round(14 * density), Math.round(7 * density),
+                Math.round(14 * density), Math.round(7 * density));
+        audioBtn.setVisibility(View.GONE);
+        audioBtn.setOnClickListener(new OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                cycleAudioTrack(false);
+            }
+        });
+        LinearLayout.LayoutParams audioBtnParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        audioBtnParams.leftMargin = Math.round(10 * density);
+        metaRow.addView(audioBtn, audioBtnParams);
+
+        LinearLayout.LayoutParams mrParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        mrParams.bottomMargin = Math.round(8 * density);
+        bottomBar.addView(metaRow, mrParams);
+
+        hintView = new TextView(ctx);
+        hintView.setTextColor(Color.argb(200, 255, 255, 255));
+        hintView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        hintView.setGravity(Gravity.END);
+        bottomBar.addView(hintView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         FrameLayout.LayoutParams botParams = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         botParams.gravity = Gravity.BOTTOM;
         addView(bottomBar, botParams);
+
+        updateOptionButtonsUi();
+        updateHintsText();
+    }
+
+    @Override
+    protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+        super.onSizeChanged(w, h, oldw, oldh);
+        if (w > 0 && h > 0) {
+            applyAspectModeLayout();
+        }
+    }
+
+    public void beginLoading(String title) {
+        releasePlayer();
+        handler.removeCallbacks(progressTick);
+        handler.removeCallbacks(hideHudRunnable);
+        handler.removeCallbacks(hideCenterToastRunnable);
+        this.primaryUrl = null;
+        this.fallbackUrl = null;
+        this.triedFallback = false;
+        this.isActive = true;
+        this.isPrepared = false;
+        this.videoWidth = 0;
+        this.videoHeight = 0;
+        this.currentAspectMode = AspectMode.ORIGINAL;
+        this.controlsMenuFocused = false;
+        this.focusedControlIndex = 0;
+        this.audioTrackIndices.clear();
+        this.audioTrackLabels.clear();
+        this.currentAudioListPos = 0;
+
+        String cleanTitle = cleanTitle(title);
+        titleView.setText(cleanTitle);
+        timeView.setText("Carregando...");
+        loadingSpinner.setVisibility(View.VISIBLE);
+        updateOptionButtonsUi();
+        updateHintsText();
+        setVisibility(View.VISIBLE);
+        setHudVisible(true);
+        showCenterToast("Player Compatibilidade TV", false);
     }
 
     public void startPlayback(String primaryUrl, String fallbackUrl, String title, Map<String, String> headers) {
         releasePlayer();
+        handler.removeCallbacks(progressTick);
+        handler.removeCallbacks(hideHudRunnable);
         this.primaryUrl = primaryUrl;
         this.fallbackUrl = fallbackUrl;
         this.triedFallback = false;
         this.requestHeaders = (headers != null) ? new HashMap<String, String>(headers) : new HashMap<String, String>();
         this.isActive = true;
         this.isPrepared = false;
+        this.videoWidth = 0;
+        this.videoHeight = 0;
+        this.currentAspectMode = AspectMode.ORIGINAL;
+        this.controlsMenuFocused = false;
+        this.focusedControlIndex = 0;
         this.audioTrackIndices.clear();
         this.audioTrackLabels.clear();
         this.currentAudioListPos = 0;
 
-        String cleanTitle = (title != null && !title.isEmpty()) ? title.replace(" - RedeCanais", "").trim() : "Reproduzindo...";
-        titleView.setText(cleanTitle);
+        titleView.setText(cleanTitle(title));
         timeView.setText("Carregando...");
         loadingSpinner.setVisibility(View.VISIBLE);
+        updateOptionButtonsUi();
+        updateHintsText();
         setVisibility(View.VISIBLE);
         setHudVisible(true);
-        showCenterToast("Modo Compatibilidade TV", false);
+        showCenterToast("Player Compatibilidade TV", false);
 
         if (surfaceReady) {
             openStream(this.primaryUrl);
         }
     }
 
+    public void cancelWithoutClosingPage() {
+        if (!isActive) return;
+        isActive = false;
+        controlsMenuFocused = false;
+        handler.removeCallbacks(progressTick);
+        handler.removeCallbacks(hideHudRunnable);
+        handler.removeCallbacks(hideCenterToastRunnable);
+        releasePlayer();
+        setVisibility(View.GONE);
+    }
+
     public void stopAndClose() {
         if (!isActive) return;
         isActive = false;
+        controlsMenuFocused = false;
         handler.removeCallbacks(progressTick);
         handler.removeCallbacks(hideHudRunnable);
         handler.removeCallbacks(hideCenterToastRunnable);
@@ -299,6 +520,11 @@ public class NativeVideoOverlay extends FrameLayout implements
         }
     }
 
+    private String cleanTitle(String title) {
+        if (title == null || title.trim().isEmpty()) return "Reproduzindo...";
+        return title.replace(" - RedeCanais", "").replace(" | RedeCanais", "").trim();
+    }
+
     private void openStream(String url) {
         if (url == null || url.isEmpty()) {
             showCenterToast("Erro ao carregar vídeo", false);
@@ -306,6 +532,8 @@ public class NativeVideoOverlay extends FrameLayout implements
         }
         releasePlayer();
         isPrepared = false;
+        videoWidth = 0;
+        videoHeight = 0;
         loadingSpinner.setVisibility(View.VISIBLE);
         Log.i(TAG, "Opening native MediaPlayer stream: " + url);
 
@@ -367,7 +595,7 @@ public class NativeVideoOverlay extends FrameLayout implements
 
     @Override
     public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
-        adjustSurfaceAspectRatio();
+        applyAspectModeLayout();
     }
 
     @Override
@@ -383,13 +611,27 @@ public class NativeVideoOverlay extends FrameLayout implements
         if (!isActive) return;
         isPrepared = true;
         loadingSpinner.setVisibility(View.GONE);
-        adjustSurfaceAspectRatio();
+        try {
+            int w = mp.getVideoWidth();
+            int h = mp.getVideoHeight();
+            if (w > 0 && h > 0) {
+                videoWidth = w;
+                videoHeight = h;
+            }
+        } catch (Exception ignored) {}
+        applyAspectModeLayout();
+        post(new Runnable() {
+            @Override
+            public void run() {
+                applyAspectModeLayout();
+            }
+        });
         discoverAndSelectPortugueseAudio(mp);
         mp.start();
         updateProgressUi();
         handler.removeCallbacks(progressTick);
         handler.post(progressTick);
-        scheduleHudAutoHide();
+        scheduleHudAutoHide(HUD_AUTOHIDE_MS);
     }
 
     private void discoverAndSelectPortugueseAudio(MediaPlayer mp) {
@@ -419,33 +661,96 @@ public class NativeVideoOverlay extends FrameLayout implements
                 currentAudioListPos = ptListIdx;
                 mp.selectTrack(audioTrackIndices.get(ptListIdx));
             }
+            updateOptionButtonsUi();
             updateHintsText();
         } catch (Exception e) {
             Log.w(TAG, "Audio track enumeration failed", e);
         }
     }
 
-    private void updateHintsText() {
-        if (audioTrackIndices.size() > 1) {
-            hintView.setText("◀ -10s  •  OK Pausar  •  +10s ▶  •  ▲ Áudio (" + audioTrackLabels.get(currentAudioListPos) + ")  •  Voltar Sair");
-        } else {
-            hintView.setText("◀ -10s  •  OK Pausar  •  +10s ▶  •  Voltar Sair");
+    private void updateOptionButtonsUi() {
+        if (aspectBadgeView != null) {
+            aspectBadgeView.setText("Tela: " + currentAspectMode.label);
+        }
+        if (aspectBtn != null) {
+            aspectBtn.setText("Tela: " + currentAspectMode.label);
+            stylePillButton(aspectBtn, controlsMenuFocused && focusedControlIndex == 0);
+        }
+        if (audioBtn != null) {
+            if (audioTrackIndices.size() > 1) {
+                audioBtn.setVisibility(View.VISIBLE);
+                audioBtn.setText("Áudio: " + audioTrackLabels.get(currentAudioListPos));
+                stylePillButton(audioBtn, controlsMenuFocused && focusedControlIndex == 1);
+            } else {
+                audioBtn.setVisibility(View.GONE);
+                if (focusedControlIndex > 0) focusedControlIndex = 0;
+            }
         }
     }
 
-    private void cycleAudioTrack() {
+    private void stylePillButton(TextView btn, boolean focused) {
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(16 * density);
+        if (focused) {
+            bg.setColor(Color.parseColor("#1E90FF"));
+            bg.setStroke(Math.round(2.5f * density), Color.WHITE);
+            btn.setScaleX(1.06f);
+            btn.setScaleY(1.06f);
+        } else {
+            bg.setColor(Color.argb(170, 34, 38, 48));
+            bg.setStroke(Math.round(1.2f * density), Color.argb(120, 255, 255, 255));
+            btn.setScaleX(1.0f);
+            btn.setScaleY(1.0f);
+        }
+        btn.setBackground(bg);
+    }
+
+    private void updateHintsText() {
+        if (controlsMenuFocused) {
+            if (audioTrackIndices.size() > 1) {
+                hintView.setText("◀ ▶ Escolher opção  •  OK Alterar  •  ▼ ou Voltar Fechar barra");
+            } else {
+                hintView.setText("OK Alterar proporção/corte  •  ▼ ou Voltar Fechar barra");
+            }
+            return;
+        }
+        if (audioTrackIndices.size() > 1) {
+            hintView.setText("◀ -10s  •  OK Pausar  •  +10s ▶  •  ▲ Tela / Corte  •  ▼ Opções / Áudio  •  Voltar Sair");
+        } else {
+            hintView.setText("◀ -10s  •  OK Pausar  •  +10s ▶  •  ▲ Tela / Corte  •  ▼ Barra  •  Voltar Sair");
+        }
+    }
+
+    private void cycleAspectMode(boolean keepMenuFocused) {
+        currentAspectMode = currentAspectMode.next();
+        applyAspectModeLayout();
+        if (!keepMenuFocused) {
+            controlsMenuFocused = false;
+        }
+        updateOptionButtonsUi();
+        updateHintsText();
+        showCenterToast("Tela: " + currentAspectMode.label + "\n" + currentAspectMode.description, false);
+        setHudVisible(true);
+        scheduleHudAutoHide(keepMenuFocused ? MENU_HUD_AUTOHIDE_MS : HUD_AUTOHIDE_MS);
+    }
+
+    private void cycleAudioTrack(boolean keepMenuFocused) {
         if (!isPrepared || mediaPlayer == null || audioTrackIndices.size() <= 1) {
             setHudVisible(true);
-            scheduleHudAutoHide();
+            scheduleHudAutoHide(HUD_AUTOHIDE_MS);
             return;
         }
         try {
             currentAudioListPos = (currentAudioListPos + 1) % audioTrackIndices.size();
             mediaPlayer.selectTrack(audioTrackIndices.get(currentAudioListPos));
+            if (!keepMenuFocused) {
+                controlsMenuFocused = false;
+            }
+            updateOptionButtonsUi();
             updateHintsText();
             showCenterToast("Áudio: " + audioTrackLabels.get(currentAudioListPos), false);
             setHudVisible(true);
-            scheduleHudAutoHide();
+            scheduleHudAutoHide(keepMenuFocused ? MENU_HUD_AUTOHIDE_MS : HUD_AUTOHIDE_MS);
         } catch (Exception e) {
             Log.w(TAG, "Failed to switch audio track", e);
         }
@@ -453,33 +758,139 @@ public class NativeVideoOverlay extends FrameLayout implements
 
     @Override
     public void onVideoSizeChanged(MediaPlayer mp, int width, int height) {
-        adjustSurfaceAspectRatio();
+        if (width > 0 && height > 0) {
+            videoWidth = width;
+            videoHeight = height;
+        }
+        applyAspectModeLayout();
     }
 
-    private void adjustSurfaceAspectRatio() {
-        if (mediaPlayer == null || !isPrepared) return;
-        int vw = mediaPlayer.getVideoWidth();
-        int vh = mediaPlayer.getVideoHeight();
+    private void applyAspectModeLayout() {
         int pw = getWidth();
         int ph = getHeight();
-        if (vw <= 0 || vh <= 0 || pw <= 0 || ph <= 0) return;
+        if (pw <= 0 || ph <= 0) return;
 
-        float videoRatio = (float) vw / (float) vh;
+        int vw = videoWidth;
+        int vh = videoHeight;
+        if ((vw <= 0 || vh <= 0) && mediaPlayer != null && isPrepared) {
+            try {
+                vw = mediaPlayer.getVideoWidth();
+                vh = mediaPlayer.getVideoHeight();
+            } catch (Exception ignored) {}
+        }
+
         float screenRatio = (float) pw / (float) ph;
+        float videoRatio = (vw > 0 && vh > 0) ? ((float) vw / (float) vh) : screenRatio;
+
         int targetW = pw;
         int targetH = ph;
-        if (videoRatio > screenRatio) {
-            targetH = Math.round(pw / videoRatio);
-        } else {
-            targetW = Math.round(ph * videoRatio);
+
+        switch (currentAspectMode) {
+            case ORIGINAL:
+                if (videoRatio > screenRatio) {
+                    targetW = pw;
+                    targetH = Math.max(1, Math.round(pw / videoRatio));
+                } else {
+                    targetW = Math.max(1, Math.round(ph * videoRatio));
+                    targetH = ph;
+                }
+                break;
+
+            case FILL_CROP:
+                if (videoRatio > screenRatio) {
+                    targetH = ph;
+                    targetW = Math.max(pw, Math.round(ph * videoRatio));
+                } else {
+                    targetW = pw;
+                    targetH = Math.max(ph, Math.round(pw / videoRatio));
+                }
+                break;
+
+            case ZOOM_CROP: {
+                int fitW, fitH;
+                if (videoRatio > screenRatio) {
+                    fitW = pw;
+                    fitH = Math.max(1, Math.round(pw / videoRatio));
+                } else {
+                    fitW = Math.max(1, Math.round(ph * videoRatio));
+                    fitH = ph;
+                }
+                int fillW, fillH;
+                if (videoRatio > screenRatio) {
+                    fillH = ph;
+                    fillW = Math.max(pw, Math.round(ph * videoRatio));
+                } else {
+                    fillW = pw;
+                    fillH = Math.max(ph, Math.round(pw / videoRatio));
+                }
+                float fillScale = (fitW > 0) ? ((float) fillW / (float) fitW) : 1f;
+                if (fillScale >= 1.22f) {
+                    targetW = Math.round(fillW * 1.15f);
+                    targetH = Math.round(fillH * 1.15f);
+                } else {
+                    targetW = Math.round(fitW * 1.33f);
+                    targetH = Math.round(fitH * 1.33f);
+                }
+                break;
+            }
+
+            case RATIO_16_9: {
+                float r = 16f / 9f;
+                if (r > screenRatio) {
+                    targetW = pw;
+                    targetH = Math.max(1, Math.round(pw / r));
+                } else {
+                    targetW = Math.max(1, Math.round(ph * r));
+                    targetH = ph;
+                }
+                break;
+            }
+
+            case RATIO_21_9: {
+                float r = 2.35f;
+                if (r > screenRatio) {
+                    targetW = pw;
+                    targetH = Math.max(1, Math.round(pw / r));
+                } else {
+                    targetW = Math.max(1, Math.round(ph * r));
+                    targetH = ph;
+                }
+                break;
+            }
+
+            case RATIO_4_3: {
+                float r = 4f / 3f;
+                if (r > screenRatio) {
+                    targetW = pw;
+                    targetH = Math.max(1, Math.round(pw / r));
+                } else {
+                    targetW = Math.max(1, Math.round(ph * r));
+                    targetH = ph;
+                }
+                break;
+            }
+
+            case STRETCH:
+                targetW = pw;
+                targetH = ph;
+                break;
         }
-        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) surfaceView.getLayoutParams();
-        if (lp.width != targetW || lp.height != targetH) {
-            lp.width = targetW;
-            lp.height = targetH;
-            lp.gravity = Gravity.CENTER;
-            surfaceView.setLayoutParams(lp);
+
+        int maxW = Math.max(pw * 2, 3840);
+        int maxH = Math.max(ph * 2, 2160);
+        if (targetW > maxW || targetH > maxH) {
+            float down = Math.min((float) maxW / targetW, (float) maxH / targetH);
+            targetW = Math.max(1, Math.round(targetW * down));
+            targetH = Math.max(1, Math.round(targetH * down));
         }
+
+        if (mediaPlayer != null && isPrepared) {
+            try {
+                mediaPlayer.setVideoScalingMode(MediaPlayer.VIDEO_SCALING_MODE_SCALE_TO_FIT);
+            } catch (Exception ignored) {}
+        }
+
+        videoContainer.setTargetSize(targetW, targetH);
     }
 
     @Override
@@ -501,6 +912,8 @@ public class NativeVideoOverlay extends FrameLayout implements
 
     @Override
     public void onCompletion(MediaPlayer mp) {
+        controlsMenuFocused = false;
+        updateOptionButtonsUi();
         setHudVisible(true);
         showCenterToast("Fim do vídeo", true);
     }
@@ -512,46 +925,130 @@ public class NativeVideoOverlay extends FrameLayout implements
 
         if (keyCode == KeyEvent.KEYCODE_BACK) {
             if (action == KeyEvent.ACTION_UP) {
-                stopAndClose();
+                if (controlsMenuFocused) {
+                    controlsMenuFocused = false;
+                    updateOptionButtonsUi();
+                    updateHintsText();
+                    setHudVisible(false);
+                } else {
+                    stopAndClose();
+                }
             }
             return true;
         }
 
-        if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER
-                || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER || keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
-                || keyCode == KeyEvent.KEYCODE_MEDIA_PLAY || keyCode == KeyEvent.KEYCODE_MEDIA_PAUSE) {
+        if (keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE || keyCode == KeyEvent.KEYCODE_MEDIA_PLAY
+                || keyCode == KeyEvent.KEYCODE_MEDIA_PAUSE) {
             if (action == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
                 togglePlayPause();
             }
             return true;
         }
 
-        if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_MEDIA_REWIND) {
+        if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER
+                || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER) {
+            if (action == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                if (controlsMenuFocused) {
+                    if (focusedControlIndex == 1 && audioTrackIndices.size() > 1) {
+                        cycleAudioTrack(true);
+                    } else {
+                        cycleAspectMode(true);
+                    }
+                } else {
+                    togglePlayPause();
+                }
+            }
+            return true;
+        }
+
+        if (keyCode == KeyEvent.KEYCODE_MEDIA_REWIND) {
             if (action == KeyEvent.ACTION_DOWN) {
                 seekBy(-SEEK_STEP_MS);
             }
             return true;
         }
 
-        if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT || keyCode == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD) {
+        if (keyCode == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD) {
             if (action == KeyEvent.ACTION_DOWN) {
                 seekBy(SEEK_STEP_MS);
             }
             return true;
         }
 
-        if (keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_MENU) {
-            if (action == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
-                cycleAudioTrack();
+        if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
+            if (action == KeyEvent.ACTION_DOWN) {
+                if (controlsMenuFocused) {
+                    if (audioTrackIndices.size() > 1) {
+                        focusedControlIndex = (focusedControlIndex == 0) ? 1 : 0;
+                        updateOptionButtonsUi();
+                    }
+                    scheduleHudAutoHide(MENU_HUD_AUTOHIDE_MS);
+                } else {
+                    seekBy(-SEEK_STEP_MS);
+                }
             }
             return true;
         }
 
-        if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN || keyCode == KeyEvent.KEYCODE_INFO) {
+        if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+            if (action == KeyEvent.ACTION_DOWN) {
+                if (controlsMenuFocused) {
+                    if (audioTrackIndices.size() > 1) {
+                        focusedControlIndex = (focusedControlIndex == 1) ? 0 : 1;
+                        updateOptionButtonsUi();
+                    }
+                    scheduleHudAutoHide(MENU_HUD_AUTOHIDE_MS);
+                } else {
+                    seekBy(SEEK_STEP_MS);
+                }
+            }
+            return true;
+        }
+
+        // Direct 1-click Aspect Ratio / Crop shortcut (DPAD_UP or dedicated TV zoom/info/color keys)
+        if (keyCode == KeyEvent.KEYCODE_DPAD_UP
+                || keyCode == KeyEvent.KEYCODE_TV_ZOOM_MODE
+                || keyCode == KeyEvent.KEYCODE_ZOOM_IN
+                || keyCode == KeyEvent.KEYCODE_INFO
+                || keyCode == KeyEvent.KEYCODE_PROG_YELLOW
+                || keyCode == KeyEvent.KEYCODE_PROG_BLUE) {
             if (action == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
-                boolean show = bottomBar.getVisibility() != View.VISIBLE;
-                setHudVisible(show);
-                if (show) scheduleHudAutoHide();
+                cycleAspectMode(false);
+            }
+            return true;
+        }
+
+        // Direct Audio track shortcut
+        if (keyCode == KeyEvent.KEYCODE_MENU
+                || keyCode == KeyEvent.KEYCODE_MEDIA_AUDIO_TRACK
+                || keyCode == KeyEvent.KEYCODE_PROG_GREEN) {
+            if (action == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                cycleAudioTrack(false);
+            }
+            return true;
+        }
+
+        // DPAD_DOWN: show HUD -> focus option pills (Tela / Áudio) -> hide HUD
+        if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
+            if (action == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                if (bottomBar.getVisibility() != View.VISIBLE) {
+                    controlsMenuFocused = false;
+                    updateOptionButtonsUi();
+                    updateHintsText();
+                    setHudVisible(true);
+                    scheduleHudAutoHide(HUD_AUTOHIDE_MS);
+                } else if (!controlsMenuFocused) {
+                    controlsMenuFocused = true;
+                    focusedControlIndex = (audioTrackIndices.size() > 1) ? 1 : 0;
+                    updateOptionButtonsUi();
+                    updateHintsText();
+                    scheduleHudAutoHide(MENU_HUD_AUTOHIDE_MS);
+                } else {
+                    controlsMenuFocused = false;
+                    updateOptionButtonsUi();
+                    updateHintsText();
+                    setHudVisible(false);
+                }
             }
             return true;
         }
@@ -571,7 +1068,7 @@ public class NativeVideoOverlay extends FrameLayout implements
                 mediaPlayer.start();
                 showCenterToast("▶  Continuando", false);
                 setHudVisible(true);
-                scheduleHudAutoHide();
+                scheduleHudAutoHide(HUD_AUTOHIDE_MS);
             }
             updateProgressUi();
         } catch (Exception ignored) {}
@@ -591,7 +1088,7 @@ public class NativeVideoOverlay extends FrameLayout implements
             showCenterToast(deltaMs < 0 ? "↺  -10s" : "+10s  ↻", false);
             setHudVisible(true);
             updateProgressUi();
-            scheduleHudAutoHide();
+            scheduleHudAutoHide(HUD_AUTOHIDE_MS);
         } catch (Exception ignored) {}
     }
 
@@ -601,9 +1098,9 @@ public class NativeVideoOverlay extends FrameLayout implements
         bottomBar.setVisibility(vis);
     }
 
-    private void scheduleHudAutoHide() {
+    private void scheduleHudAutoHide(long delayMs) {
         handler.removeCallbacks(hideHudRunnable);
-        handler.postDelayed(hideHudRunnable, HUD_AUTOHIDE_MS);
+        handler.postDelayed(hideHudRunnable, delayMs);
     }
 
     private void showCenterToast(String msg, boolean keepVisible) {
@@ -613,7 +1110,7 @@ public class NativeVideoOverlay extends FrameLayout implements
         centerToast.setAlpha(1f);
         centerToast.setVisibility(View.VISIBLE);
         if (!keepVisible) {
-            handler.postDelayed(hideCenterToastRunnable, 1100);
+            handler.postDelayed(hideCenterToastRunnable, 1600);
         }
     }
 
