@@ -72,6 +72,87 @@ public final class TvNavigationJs {
         "  var currentEl = null;" +
         "  var slidingCarousel = false;" +
         "  var playerFullscreenActive = false;" +
+        "  var compatTriggered = false;" +
+
+        "  function triggerCompatFallback(reason) {" +
+        "    if (compatTriggered) return false;" +
+        "    if (!window.AndroidCompat || !window.AndroidCompat.launchCompatPlayer) return false;" +
+        "    var player = document.getElementById('rcPlayer') || document.querySelector('iframe[name=\"Player\"]');" +
+        "    if (!player) return false;" +
+        "    compatTriggered = true;" +
+        "    var v = findVideoRecursive(document, 0);" +
+        "    var vSrc = '';" +
+        "    if (v) {" +
+        "      try { vSrc = v.currentSrc || v.src || ''; } catch (e) {}" +
+        "      try { v.pause(); v.muted = true; v.removeAttribute('src'); v.load(); } catch (e) {}" +
+        "    }" +
+        "    var antigo = player.getAttribute('data-antigo') || '';" +
+        "    try {" +
+        "      window.AndroidCompat.launchCompatPlayer(vSrc, antigo, location.href, document.title || '');" +
+        "      return true;" +
+        "    } catch (e) {" +
+        "      compatTriggered = false;" +
+        "      return false;" +
+        "    }" +
+        "  }" +
+
+        "  function attachCompatWatchers() {" +
+        "    if (window.__rcCompatPoll) return;" +
+        "    var ticks = 0;" +
+        "    var stalledTicks = 0;" +
+        "    var hookedVideo = null;" +
+        "    window.__rcCompatPoll = setInterval(function() {" +
+        "      if (compatTriggered || !playerFullscreenActive) { clearInterval(window.__rcCompatPoll); window.__rcCompatPoll = null; return; }" +
+        "      ticks++;" +
+        "      var player = document.getElementById('rcPlayer') || document.querySelector('iframe[name=\"Player\"]');" +
+        "      if (!player) return;" +
+        "      try {" +
+        "        var doc = player.contentDocument || (player.contentWindow && player.contentWindow.document);" +
+        "        if (doc) {" +
+        "          if (doc.body && doc.body.classList && doc.body.classList.contains('bp-has-error')) {" +
+        "            triggerCompatFallback('bp-has-error');" +
+        "            return;" +
+        "          }" +
+        "          var avisoEl = doc.querySelector('.bp-aviso, .bp-toast, .vjs-error-display');" +
+        "          if (avisoEl && avisoEl.textContent && /n[aã]o abriu neste aparelho|erro ao reproduzir|formato n[aã]o suportado|MEDIA_ERR/i.test(avisoEl.textContent)) {" +
+        "            triggerCompatFallback('aviso-erro');" +
+        "            return;" +
+        "          }" +
+        "        }" +
+        "      } catch (e) {}" +
+        "      var v = findVideoRecursive(document, 0);" +
+        "      if (v) {" +
+        "        if (hookedVideo !== v) {" +
+        "          hookedVideo = v;" +
+        "          v.addEventListener('error', function(ev) {" +
+        "            var code = (v.error && v.error.code) ? v.error.code : 0;" +
+        "            if (code === 3 || code === 4 || code === 2) {" +
+        "              try { ev.stopImmediatePropagation(); } catch (e) {}" +
+        "              triggerCompatFallback('media-err-' + code);" +
+        "            }" +
+        "          }, true);" +
+        "        }" +
+        "        if (v.error && (v.error.code === 3 || v.error.code === 4)) {" +
+        "          triggerCompatFallback('video-error-' + v.error.code);" +
+        "          return;" +
+        "        }" +
+        "        if (v.currentTime > 1.5 && v.videoWidth === 0) {" +
+        "          triggerCompatFallback('no-video-track');" +
+        "          return;" +
+        "        }" +
+        "        if (!v.paused && v.readyState <= 1 && v.currentSrc) {" +
+        "          stalledTicks++;" +
+        "          if (stalledTicks >= 16) {" +
+        "            triggerCompatFallback('decode-stall');" +
+        "            return;" +
+        "          }" +
+        "        } else {" +
+        "          stalledTicks = 0;" +
+        "        }" +
+        "      }" +
+        "      if (ticks > 240) { clearInterval(window.__rcCompatPoll); window.__rcCompatPoll = null; }" +
+        "    }, 500);" +
+        "  }" +
 
         "  function applyAutoFullscreenIfPlayer() {" +
         "    var player = document.getElementById('rcPlayer') || document.querySelector('iframe[name=\"Player\"]');" +
@@ -81,6 +162,7 @@ public final class TvNavigationJs {
         "        document.documentElement.classList.add('rc-tv-fullscreen');" +
         "        clearFocus();" +
         "        try { player.focus(); } catch (e) {}" +
+        "        attachCompatWatchers();" +
         "      }" +
         "      return true;" +
         "    }" +
@@ -501,6 +583,7 @@ public final class TvNavigationJs {
         "    activate: activate," +
         "    isPlayerFullscreen: function() { return applyAutoFullscreenIfPlayer(); }," +
         "    togglePlayPause: togglePlayPause," +
+        "    forceCompatPlayer: function() { return triggerCompatFallback('manual'); }," +
         "    clearFocus: clearFocus," +
         "    focusFirst: focusInitial," +
         "    cleanup: cleanupDom," +

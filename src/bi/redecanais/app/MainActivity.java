@@ -14,6 +14,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.InputDevice;
@@ -25,6 +26,7 @@ import android.view.Window;
 import android.view.WindowManager;
 import android.view.inputmethod.InputMethodManager;
 import android.webkit.CookieManager;
+import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
@@ -40,8 +42,16 @@ import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
+import java.io.InputStreamReader;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import org.json.JSONObject;
 import org.json.JSONTokener;
@@ -89,6 +99,7 @@ public class MainActivity extends Activity {
     private WebView webView;
     private ProgressBar progressBar;
     private FrameLayout fullscreenContainer;
+    private NativeVideoOverlay nativeVideoOverlay;
     private LinearLayout errorOverlay;
     private TextView errorMessageView;
     private Button retryBtn;
@@ -106,6 +117,7 @@ public class MainActivity extends Activity {
     private boolean dispatchingSyntheticTouch = false;
     private final ArrayList<String> pageHistory = new ArrayList<String>();
     private boolean navigatingBack = false;
+    private String cachedUserAgent = "";
 
     // Long-press OK handling to toggle Button Mode <-> Cursor Mode
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -200,7 +212,8 @@ public class MainActivity extends Activity {
         if (savedInstanceState != null) {
             webView.restoreState(savedInstanceState);
         } else {
-            webView.loadUrl(START_URL);
+            String initialUrl = (getIntent() != null) ? getIntent().getStringExtra("url") : null;
+            webView.loadUrl((initialUrl != null && !initialUrl.isEmpty()) ? initialUrl : START_URL);
         }
 
         if (isTvDevice) {
@@ -325,6 +338,19 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
 
+        // 4b. Native hardware compatibility video player overlay (auto-activates if WebView codec fails)
+        nativeVideoOverlay = new NativeVideoOverlay(this);
+        nativeVideoOverlay.setListener(new NativeVideoOverlay.Listener() {
+            @Override
+            public void onCompatPlayerClosed() {
+                playerFullscreen = false;
+                performBackOrExit();
+            }
+        });
+        rootLayout.addView(nativeVideoOverlay, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+
         // 5. Virtual mouse cursor overlay (always on top, even over fullscreen video)
         cursorOverlay = new CursorOverlayView(this);
         rootLayout.addView(cursorOverlay, new FrameLayout.LayoutParams(
@@ -384,6 +410,7 @@ public class MainActivity extends Activity {
                 cleanUa = cleanUa.replace(" Mobile", "");
             }
             settings.setUserAgentString(cleanUa);
+            cachedUserAgent = cleanUa;
         }
 
         CookieManager cookieManager = CookieManager.getInstance();
@@ -391,6 +418,8 @@ public class MainActivity extends Activity {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
             cookieManager.setAcceptThirdPartyCookies(webView, true);
         }
+
+        webView.addJavascriptInterface(new CompatBridge(), "AndroidCompat");
 
         webView.setWebViewClient(new WebViewClient() {
             private boolean isBlockedUrl(String url) {
@@ -555,6 +584,124 @@ public class MainActivity extends Activity {
                 return Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888);
             }
         });
+    }
+
+    private class CompatBridge {
+        @JavascriptInterface
+        public void launchCompatPlayer(final String videoSrc, final String dataAntigoPath,
+                                       final String pageUrl, final String title) {
+            final String ua = cachedUserAgent;
+            final String cookies = CookieManager.getInstance().getCookie(pageUrl != null ? pageUrl : START_URL);
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    resolveAndStartNativeCompat(videoSrc, dataAntigoPath, pageUrl, title, ua, cookies);
+                }
+            }).start();
+        }
+    }
+
+    private void resolveAndStartNativeCompat(String videoSrc, String dataAntigoPath,
+                                             String pageUrl, String title, String ua, String cookies) {
+        String resolvedDirect = null;
+        if (dataAntigoPath != null && !dataAntigoPath.isEmpty()) {
+            try {
+                String fullAntigo = dataAntigoPath.startsWith("http")
+                        ? dataAntigoPath
+                        : resolveAbsoluteUrl(pageUrl, dataAntigoPath);
+                resolvedDirect = fetchDirectMediaUrlFromPlayerPage(fullAntigo, pageUrl, ua, cookies);
+            } catch (Exception e) {
+                Log.w("RedeCanaisCompat", "data-antigo fetch failed", e);
+            }
+        }
+
+        String cleanVideoSrc = null;
+        if (videoSrc != null && (videoSrc.startsWith("http://") || videoSrc.startsWith("https://"))
+                && !videoSrc.contains("/x/s/") && !videoSrc.contains("blob:")) {
+            cleanVideoSrc = videoSrc;
+        }
+
+        final String primary = (resolvedDirect != null && !resolvedDirect.isEmpty()) ? resolvedDirect : cleanVideoSrc;
+        final String backup = (resolvedDirect != null && !resolvedDirect.isEmpty()) ? cleanVideoSrc : null;
+
+        if (primary == null || primary.isEmpty()) {
+            handler.post(new Runnable() {
+                @Override
+                public void run() {
+                    showHud("Não foi possível obter link direto para o modo compatibilidade", 3000);
+                }
+            });
+            return;
+        }
+
+        final Map<String, String> headers = new HashMap<String, String>();
+        if (ua != null && !ua.isEmpty()) headers.put("User-Agent", ua);
+        String originRef = "https://www.redecanais.bi/";
+        try {
+            Uri u = Uri.parse(pageUrl);
+            if (u.getScheme() != null && u.getHost() != null) {
+                originRef = u.getScheme() + "://" + u.getHost() + "/";
+            }
+        } catch (Exception ignored) {}
+        headers.put("Referer", originRef);
+        if (cookies != null && !cookies.isEmpty()) headers.put("Cookie", cookies);
+
+        handler.post(new Runnable() {
+            @Override
+            public void run() {
+                if (isFinishing() || nativeVideoOverlay == null) return;
+                stopCursorMovement();
+                handler.removeCallbacks(playerCursorAutoHideRunnable);
+                if (cursorOverlay != null) cursorOverlay.setCursorVisible(false);
+                getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                enterImmersiveMode();
+                nativeVideoOverlay.startPlayback(primary, backup, title, headers);
+            }
+        });
+    }
+
+    private String resolveAbsoluteUrl(String baseUrl, String relPath) {
+        try {
+            Uri base = Uri.parse(baseUrl != null ? baseUrl : START_URL);
+            String origin = base.getScheme() + "://" + base.getAuthority();
+            return relPath.startsWith("/") ? (origin + relPath) : (origin + "/" + relPath);
+        } catch (Exception e) {
+            return START_URL + (relPath.startsWith("/") ? relPath : ("/" + relPath));
+        }
+    }
+
+    private String fetchDirectMediaUrlFromPlayerPage(String targetUrl, String referer, String ua, String cookies) {
+        HttpURLConnection conn = null;
+        try {
+            URL url = new URL(targetUrl);
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setConnectTimeout(8000);
+            conn.setReadTimeout(8000);
+            conn.setInstanceFollowRedirects(true);
+            if (ua != null && !ua.isEmpty()) conn.setRequestProperty("User-Agent", ua);
+            if (referer != null && !referer.isEmpty()) conn.setRequestProperty("Referer", referer);
+            if (cookies != null && !cookies.isEmpty()) conn.setRequestProperty("Cookie", cookies);
+
+            BufferedReader reader = new BufferedReader(new InputStreamReader(conn.getInputStream()));
+            StringBuilder sb = new StringBuilder();
+            String line;
+            while ((line = reader.readLine()) != null) {
+                sb.append(line).append('\n');
+            }
+            reader.close();
+            String html = sb.toString();
+
+            Pattern p = Pattern.compile("https?://[^\\s\"'<>\\\\]+\\.(?:mp4|m3u8)[^\\s\"'<>\\\\]*", Pattern.CASE_INSENSITIVE);
+            Matcher m = p.matcher(html);
+            if (m.find()) {
+                return m.group(0).replace("&amp;", "&");
+            }
+        } catch (Exception e) {
+            Log.w("RedeCanaisCompat", "Error resolving player page: " + targetUrl, e);
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+        return null;
     }
 
     private void injectTvNavigationScript() {
@@ -883,6 +1030,10 @@ public class MainActivity extends Activity {
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
+        if (nativeVideoOverlay != null && nativeVideoOverlay.isActive()) {
+            return nativeVideoOverlay.handleKeyEvent(event);
+        }
+
         int keyCode = event.getKeyCode();
         int action = event.getAction();
 
@@ -912,6 +1063,15 @@ public class MainActivity extends Activity {
                 return true;
             }
             return super.dispatchKeyEvent(event);
+        }
+
+        // Inside fullscreen web player, INFO / Yellow key switches to Native Compatibility Player on demand
+        if ((playerFullscreen || customView != null)
+                && (keyCode == KeyEvent.KEYCODE_INFO || keyCode == KeyEvent.KEYCODE_PROG_YELLOW)) {
+            if (action == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                webView.evaluateJavascript("if (window.__rcTvNav) window.__rcTvNav.forceCompatPlayer();", null);
+            }
+            return true;
         }
 
         // Toggle Cursor Mode via Menu / Info / Yellow remote key
@@ -1126,6 +1286,9 @@ public class MainActivity extends Activity {
     protected void onPause() {
         stopCursorMovement();
         handler.removeCallbacks(okLongPressRunnable);
+        if (nativeVideoOverlay != null && nativeVideoOverlay.isActive()) {
+            nativeVideoOverlay.stopAndClose();
+        }
         if (webView != null) {
             webView.onPause();
         }
