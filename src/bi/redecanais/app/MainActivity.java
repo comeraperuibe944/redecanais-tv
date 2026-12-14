@@ -183,6 +183,9 @@ public class MainActivity extends Activity {
     private boolean userNavigatedOnCurrentPage = false;
     private boolean pageFinishedOnce = false;
     private boolean tvNavInstalledOnCurrentPage = false;
+    private String tvViewportContent = "width=1280";
+    private boolean earlyViewportApplied = false;
+    private long lastEarlyViewportTryMs = 0L;
     private long lastMissingInjectMs = 0L;
     private long lastDpadVertKeyMs = 0L;
     private long pageLoadStartMs = 0L;
@@ -651,6 +654,9 @@ public class MainActivity extends Activity {
 
         if (isTvDevice) {
             int screenW = getResources().getDisplayMetrics().widthPixels;
+            float dipW = (density > 0f) ? (screenW / density) : screenW;
+            float tvScale = Math.max(0.4f, Math.min(1.5f, dipW / 1280f));
+            tvViewportContent = String.format(java.util.Locale.US, "width=1280, initial-scale=%.4f", tvScale);
             int initialScalePct = Math.max(50, Math.min(150, Math.round((screenW * 100f) / 1280f)));
             webView.setInitialScale(initialScalePct);
         }
@@ -756,6 +762,8 @@ public class MainActivity extends Activity {
                 userNavigatedOnCurrentPage = false;
                 pageFinishedOnce = false;
                 tvNavInstalledOnCurrentPage = false;
+                earlyViewportApplied = false;
+                lastEarlyViewportTryMs = 0L;
                 cancelNativeSmoothScroll();
                 pageLoadStartMs = SystemClock.uptimeMillis();
                 Log.d("RcPerf", "pageStarted url=" + url);
@@ -786,6 +794,9 @@ public class MainActivity extends Activity {
             public void onPageCommitVisible(WebView view, String url) {
                 super.onPageCommitVisible(view, url);
                 Log.d("RcPerf", "pageCommitVisible +" + (SystemClock.uptimeMillis() - pageLoadStartMs) + "ms url=" + url);
+                earlyViewportApplied = false;
+                lastEarlyViewportTryMs = 0L;
+                applyEarlyTvViewport(view, url);
                 inspectPageAndSetupNavigation(view, url, false);
             }
 
@@ -874,6 +885,9 @@ public class MainActivity extends Activity {
         webView.setWebChromeClient(new WebChromeClient() {
             @Override
             public void onProgressChanged(WebView view, int newProgress) {
+                if (newProgress >= 10 && !earlyViewportApplied) {
+                    applyEarlyTvViewport(view, view != null ? view.getUrl() : null);
+                }
                 if (newProgress >= 100 || pageFinishedOnce
                         || (tvZapCurtain != null && tvZapCurtain.getVisibility() == View.VISIBLE)) {
                     progressBar.setVisibility(View.GONE);
@@ -1282,10 +1296,52 @@ public class MainActivity extends Activity {
         });
     }
 
+    private void applyEarlyTvViewport(final WebView view, String url) {
+        if (!isTvDevice || view == null || earlyViewportApplied
+                || httpChallengeDetected || verificationChallengeActive
+                || isCloudflareChallengeUrl(url)) {
+            return;
+        }
+        long now = SystemClock.uptimeMillis();
+        if ((now - lastEarlyViewportTryMs) < 50L) {
+            return;
+        }
+        lastEarlyViewportTryMs = now;
+        final int seq = pageInspectSeq;
+        String vpVal = tvViewportContent;
+        view.evaluateJavascript(
+                "(function(){try{"
+                + "var t=(document.title||'').toLowerCase();"
+                + "if(t.indexOf('just a moment')!==-1||t.indexOf('um momento')!==-1||t.indexOf('attention required')!==-1)return 'cf';"
+                + "if(document.querySelector('#challenge-form,#challenge-stage,#cf-wrapper,#turnstile-wrapper'))return 'cf';"
+                + "window.__rcTvViewport='" + vpVal + "';"
+                + "var vps=document.querySelectorAll('meta[name=\"viewport\"]');"
+                + "if(vps.length>0){"
+                + "  for(var i=1;i<vps.length;i++)vps[i].remove();"
+                + "  vps[0].setAttribute('content',window.__rcTvViewport);"
+                + "  return 'applied';"
+                + "}"
+                + "if(document.head){"
+                + "  var m=document.createElement('meta');m.name='viewport';m.content=window.__rcTvViewport;"
+                + "  document.head.appendChild(m);return 'created';"
+                + "}"
+                + "return 'wait';"
+                + "}catch(e){return 'wait';}})()",
+                new ValueCallback<String>() {
+                    @Override
+                    public void onReceiveValue(String value) {
+                        if (seq != pageInspectSeq || value == null) return;
+                        if (value.contains("applied") || value.contains("cf")) {
+                            earlyViewportApplied = true;
+                        }
+                    }
+                });
+    }
+
     private void injectTvNavigationScript() {
         if (webView != null) {
             tvNavInstalledOnCurrentPage = true;
-            webView.evaluateJavascript(TvNavigationJs.INJECT_SCRIPT, null);
+            webView.evaluateJavascript("window.__rcTvViewport='" + tvViewportContent + "';" + TvNavigationJs.INJECT_SCRIPT, null);
         }
     }
 

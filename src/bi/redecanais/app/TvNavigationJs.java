@@ -13,13 +13,16 @@ public final class TvNavigationJs {
         "  if (window.__rcTvNavInstalled) return;" +
         "  window.__rcTvNavInstalled = true;" +
         "  try {" +
-        "    var vp = document.querySelector('meta[name=\"viewport\"]');" +
+        "    var vpContent = window.__rcTvViewport || 'width=1280';" +
+        "    var vps = document.querySelectorAll('meta[name=\"viewport\"]');" +
+        "    var vp = vps.length > 0 ? vps[0] : null;" +
+        "    for (var vi = 1; vi < vps.length; vi++) { vps[vi].remove(); }" +
         "    if (!vp) {" +
         "      vp = document.createElement('meta');" +
         "      vp.name = 'viewport';" +
         "      (document.head || document.documentElement).appendChild(vp);" +
         "    }" +
-        "    vp.setAttribute('content', 'width=1280');" +
+        "    vp.setAttribute('content', vpContent);" +
         "  } catch (e) {}" +
 
         "  try { window.open = function() { return null; }; } catch(e) {}" +
