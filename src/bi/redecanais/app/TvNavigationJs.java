@@ -10,11 +10,17 @@ public final class TvNavigationJs {
 
     public static final String INJECT_SCRIPT =
         "(function() {" +
-        "  if (window.__rcTvNavInstalled) {" +
-        "    if (window.__rcTvNav && window.__rcTvNav.cleanup) window.__rcTvNav.cleanup();" +
-        "    return;" +
-        "  }" +
+        "  if (window.__rcTvNavInstalled) return;" +
         "  window.__rcTvNavInstalled = true;" +
+        "  try {" +
+        "    var vp = document.querySelector('meta[name=\"viewport\"]');" +
+        "    if (!vp) {" +
+        "      vp = document.createElement('meta');" +
+        "      vp.name = 'viewport';" +
+        "      (document.head || document.documentElement).appendChild(vp);" +
+        "    }" +
+        "    vp.setAttribute('content', 'width=1360');" +
+        "  } catch (e) {}" +
 
         "  try { window.open = function() { return null; }; } catch(e) {}" +
 
@@ -33,13 +39,15 @@ public final class TvNavigationJs {
         "      'header.pm-top-head, .pm-top-head, .scroll-to-fixed-fixed {' +" +
         "        'position: relative !important; top: 0 !important; left: 0 !important; width: 100% !important; z-index: 40 !important;' +" +
         "      '}' +" +
-        "      'body { padding-top: 0 !important; padding-bottom: 48px !important; background-color: #141414 !important; overflow-x: hidden !important; }' +" +
+        "      'body { padding-top: 0 !important; padding-bottom: 48px !important; background-color: #141414 !important; overflow-x: hidden; overflow-x: clip !important; }' +" +
         "      '.pm-section-highlighted:not(:has(#rcPlayer)):not(:has(iframe[name=\"Player\"])) { display: none !important; }' +" +
 
         "      '.slick-list { padding: 18px 16px !important; overflow-y: visible !important; }' +" +
         "      '.pm-ul-carousel-videos { padding: 8px 0 !important; }' +" +
         "      '.thumbnail { transition: transform 0.14s ease, box-shadow 0.14s ease, border-color 0.14s ease !important; border-radius: 8px !important; overflow: hidden !important; background: #1c1c1c !important; border: 3px solid transparent !important; }' +" +
-        "      '.thumbnail .caption h3 { font-size: 13px !important; margin: 6px 4px !important; }' +" +
+        "      '.thumbnail .caption { padding: 6px 8px 8px !important; height: auto !important; max-height: none !important; overflow: visible !important; }' +" +
+        "      '.thumbnail .caption h3 { font-size: 14px !important; line-height: 1.3 !important; margin: 4px 0 !important; height: auto !important; max-height: none !important; overflow: visible !important; }' +" +
+        "      '.thumbnail .caption h3 a, .thumbnail .caption a.ellipsis { white-space: normal !important; display: -webkit-box !important; -webkit-line-clamp: 2 !important; -webkit-box-orient: vertical !important; overflow: hidden !important; text-overflow: ellipsis !important; color: #f2f2f2 !important; }' +" +
 
         "      '.thumbnail[data-rc-focus=\"1\"] {' +" +
         "        'transform: scale(1.045) !important;' +" +
@@ -70,6 +78,8 @@ public final class TvNavigationJs {
         "  }" +
 
         "  var currentEl = null;" +
+        "  var lastMoveTs = 0;" +
+        "  var lastCleanupTs = 0;" +
         "  var slidingCarousel = false;" +
         "  var playerFullscreenActive = false;" +
         "  var compatTriggered = false;" +
@@ -203,13 +213,19 @@ public final class TvNavigationJs {
         "    } catch (e) { return 'error'; }" +
         "  }" +
 
-        "  function cleanupDom() {" +
+        "  function cleanupDom(force) {" +
+        "    if (!force && (Date.now() - lastCleanupTs) < 800) {" +
+        "      applyAutoFullscreenIfPlayer();" +
+        "      return;" +
+        "    }" +
+        "    lastCleanupTs = Date.now();" +
         "    try {" +
-        "      var trash = document.querySelectorAll('#rcFitaInstant, [id^=\"rt-aviso\"], .rt-aviso, .swal2-container, .rc-modal-ui');" +
+        "      var trash = document.querySelectorAll('#chat-iframe, #rcFitaInstant, [id^=\"rt-aviso\"], .rt-aviso, .swal2-container, .rc-modal-ui');" +
         "      for (var i = 0; i < trash.length; i++) { trash[i].remove(); }" +
         "      var fixed = document.querySelectorAll('.scroll-to-fixed-fixed');" +
         "      for (var j = 0; j < fixed.length; j++) { fixed[j].classList.remove('scroll-to-fixed-fixed'); fixed[j].style.position = 'relative'; fixed[j].style.top = '0'; }" +
         "      var bodyChildren = document.body ? document.body.children : [];" +
+        "      var toHide = [];" +
         "      for (var k = 0; k < bodyChildren.length; k++) {" +
         "        var ch = bodyChildren[k];" +
         "        if (ch.id === 'myNavmenu' || ch.id === 'content' || ch.id === 'rcPw' || ch.tagName === 'HEADER' || ch.tagName === 'SCRIPT' || ch.tagName === 'STYLE') continue;" +
@@ -218,19 +234,19 @@ public final class TvNavigationJs {
         "          var r = ch.getBoundingClientRect();" +
         "          if ((r.width >= window.innerWidth * 0.7 && r.height >= window.innerHeight * 0.7) || r.bottom >= window.innerHeight - 10) {" +
         "            if (!ch.querySelector('video') && !ch.querySelector('#rcPlayer') && !ch.classList.contains('modal')) {" +
-        "              ch.style.display = 'none';" +
+        "              toHide.push(ch);" +
         "            }" +
         "          }" +
         "        }" +
         "      }" +
+        "      for (var h = 0; h < toHide.length; h++) { toHide[h].style.display = 'none'; }" +
         "    } catch (e) {}" +
         "    applyAutoFullscreenIfPlayer();" +
         "  }" +
 
-        "  cleanupDom();" +
-        "  setTimeout(function() { cleanupDom(); if (!playerFullscreenActive && !currentEl) focusInitial(); }, 350);" +
-        "  setTimeout(function() { cleanupDom(); if (!playerFullscreenActive && !currentEl) focusInitial(); }, 1200);" +
-        "  setTimeout(cleanupDom, 2600);" +
+        "  cleanupDom(true);" +
+        "  setTimeout(function() { cleanupDom(false); if (!playerFullscreenActive && !currentEl) focusInitial(); }, 450);" +
+        "  setTimeout(function() { cleanupDom(true); if (!playerFullscreenActive && !currentEl) focusInitial(); }, 1300);" +
 
         "  function isMenuOpen() {" +
         "    var nav = document.getElementById('myNavmenu');" +
@@ -261,12 +277,12 @@ public final class TvNavigationJs {
         "  function isVisible(el) {" +
         "    if (!el || !el.isConnected) return false;" +
         "    if (el.closest('.slick-cloned, .container-footer, footer, #rcFitaInstant, [id^=\"rt-aviso\"], .pm-watch-later-add, .modal:not(.in):not(.show)')) return false;" +
-        "    var cs = window.getComputedStyle(el);" +
-        "    if (!cs || cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) < 0.1) return false;" +
         "    var r = el.getBoundingClientRect();" +
         "    if (r.width < 12 || r.height < 12) return false;" +
         "    var vw = window.innerWidth || document.documentElement.clientWidth;" +
         "    if (r.right < 12 || r.left > vw - 12) return false;" +
+        "    var cs = window.getComputedStyle(el);" +
+        "    if (!cs || cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) < 0.1) return false;" +
         "    return true;" +
         "  }" +
 
@@ -358,25 +374,158 @@ public final class TvNavigationJs {
         "    currentEl = null;" +
         "  }" +
 
-        "  function scrollElementComfortably(el) {" +
+        "  function getViewportHeight() {" +
+        "    return (window.visualViewport && window.visualViewport.height) || window.innerHeight || document.documentElement.clientHeight || 720;" +
+        "  }" +
+
+        "  function getDocScrollTop() {" +
+        "    var se = document.scrollingElement || document.documentElement || document.body;" +
+        "    return Math.max(" +
+        "      window.scrollY || 0," +
+        "      window.pageYOffset || 0," +
+        "      se ? (se.scrollTop || 0) : 0," +
+        "      document.documentElement ? (document.documentElement.scrollTop || 0) : 0," +
+        "      document.body ? (document.body.scrollTop || 0) : 0" +
+        "    );" +
+        "  }" +
+
+        "  function findScrollParent(el) {" +
+        "    var p = el ? el.parentElement : null;" +
+        "    while (p && p !== document.body && p !== document.documentElement) {" +
+        "      try {" +
+        "        var cs = window.getComputedStyle(p);" +
+        "        var oy = cs ? (cs.overflowY || '') : '';" +
+        "        if ((oy === 'auto' || oy === 'scroll' || oy === 'overlay') && p.scrollHeight > p.clientHeight + 8) {" +
+        "          return p;" +
+        "        }" +
+        "      } catch (e) {}" +
+        "      p = p.parentElement;" +
+        "    }" +
+        "    return null;" +
+        "  }" +
+
+        "  function applyDocScroll(y, instant) {" +
+        "    var se = document.scrollingElement || document.documentElement || document.body;" +
+        "    var vh = getViewportHeight();" +
+        "    var sh = Math.max(" +
+        "      se ? (se.scrollHeight || 0) : 0," +
+        "      document.documentElement ? (document.documentElement.scrollHeight || 0) : 0," +
+        "      document.body ? (document.body.scrollHeight || 0) : 0" +
+        "    );" +
+        "    var maxScroll = Math.max(0, sh - vh);" +
+        "    var clamped = Math.max(0, Math.min(maxScroll, Math.round(y)));" +
+        "    if (instant) {" +
+        "      try { window.scrollTo(0, clamped); } catch (e) {}" +
+        "      try { if (se) se.scrollTop = clamped; } catch (e) {}" +
+        "      try { if (document.documentElement) document.documentElement.scrollTop = clamped; } catch (e) {}" +
+        "      try {" +
+        "        if (document.body && document.body.scrollHeight > document.body.clientHeight + 8) {" +
+        "          document.body.scrollTop = clamped;" +
+        "        }" +
+        "      } catch (e) {}" +
+        "    } else {" +
+        "      try { window.scrollTo({ top: clamped, left: 0, behavior: 'smooth' }); }" +
+        "      catch (e) { try { window.scrollTo(0, clamped); } catch (e2) {} }" +
+        "    }" +
+        "  }" +
+
+        "  function ensureElementInView(el, instant) {" +
+        "    if (!el) return;" +
         "    try {" +
         "      var nav = el.closest('#myNavmenu');" +
         "      if (nav) {" +
-        "        el.scrollIntoView({ behavior: 'smooth', block: 'center' });" +
+        "        if (nav.scrollHeight > nav.clientHeight + 8) {" +
+        "          var nr = nav.getBoundingClientRect();" +
+        "          var er = el.getBoundingClientRect();" +
+        "          var navTarget = nav.scrollTop + (er.top - nr.top) - (nr.height - er.height) / 2;" +
+        "          navTarget = Math.max(0, Math.min(nav.scrollHeight - nav.clientHeight, Math.round(navTarget)));" +
+        "          if (instant) nav.scrollTop = navTarget;" +
+        "          else {" +
+        "            try { nav.scrollTo({ top: navTarget, behavior: 'smooth' }); }" +
+        "            catch (eNav) { nav.scrollTop = navTarget; }" +
+        "          }" +
+        "        }" +
         "        return;" +
         "      }" +
+        "      var sp = findScrollParent(el);" +
+        "      if (sp) {" +
+        "        var sr = sp.getBoundingClientRect();" +
+        "        var er2 = el.getBoundingClientRect();" +
+        "        var spTarget = sp.scrollTop + (er2.top - sr.top) - (sr.height - er2.height) / 2;" +
+        "        spTarget = Math.max(0, Math.min(sp.scrollHeight - sp.clientHeight, Math.round(spTarget)));" +
+        "        if (instant) sp.scrollTop = spTarget;" +
+        "        else {" +
+        "          try { sp.scrollTo({ top: spTarget, behavior: 'smooth' }); }" +
+        "          catch (eSp) { sp.scrollTop = spTarget; }" +
+        "        }" +
+        "        return;" +
+        "      }" +
+        "      if (el.closest('header.pm-top-head, header')) {" +
+        "        applyDocScroll(0, instant);" +
+        "        return;" +
+        "      }" +
+        "      var vh = getViewportHeight();" +
         "      var r = el.getBoundingClientRect();" +
-        "      var vh = window.innerHeight || document.documentElement.clientHeight;" +
-        "      if (el.closest('header.pm-top-head')) {" +
-        "        window.scrollTo({ top: 0, behavior: 'smooth' });" +
-        "        return;" +
-        "      }" +
-        "      var targetY = window.scrollY + r.top - (vh - r.height) / 2;" +
-        "      if (targetY < 0) targetY = 0;" +
-        "      if (r.top < 40 || r.bottom > vh - 40) {" +
-        "        window.scrollTo({ top: Math.round(targetY), behavior: 'smooth' });" +
+        "      var margin = Math.min(140, vh * 0.22);" +
+        "      if (r.top < margin || r.bottom > vh - margin) {" +
+        "        var targetY = getDocScrollTop() + r.top - (vh - r.height) / 2;" +
+        "        applyDocScroll(targetY, instant);" +
+        "        if (instant) {" +
+        "          var rAfter = el.getBoundingClientRect();" +
+        "          if (rAfter.top < 0 || rAfter.bottom > vh) {" +
+        "            try { el.scrollIntoView({ behavior: 'auto', block: 'center', inline: 'nearest' }); }" +
+        "            catch (eSiv) { try { el.scrollIntoView(true); } catch (eSiv2) {} }" +
+        "          }" +
+        "        }" +
         "      }" +
         "    } catch (e) {}" +
+        "  }" +
+
+        "  function scrollElementComfortably(el) {" +
+        "    if (!el) return;" +
+        "    var now = Date.now();" +
+        "    var isRapid = (now - lastMoveTs) < 280;" +
+        "    lastMoveTs = now;" +
+        "    ensureElementInView(el, isRapid);" +
+        "    if (window.__rcScrollGuardTimer) {" +
+        "      clearTimeout(window.__rcScrollGuardTimer);" +
+        "      window.__rcScrollGuardTimer = null;" +
+        "    }" +
+        "    window.__rcScrollGuardTimer = setTimeout(function() {" +
+        "      window.__rcScrollGuardTimer = null;" +
+        "      if (!currentEl || !currentEl.isConnected) return;" +
+        "      try {" +
+        "        var nav = currentEl.closest('#myNavmenu');" +
+        "        if (nav) {" +
+        "          var nr2 = nav.getBoundingClientRect();" +
+        "          var er3 = currentEl.getBoundingClientRect();" +
+        "          if (er3.top < nr2.top + 8 || er3.bottom > nr2.bottom - 8) {" +
+        "            ensureElementInView(currentEl, true);" +
+        "          }" +
+        "          return;" +
+        "        }" +
+        "        var sp2 = findScrollParent(currentEl);" +
+        "        if (sp2) {" +
+        "          var sr2 = sp2.getBoundingClientRect();" +
+        "          var er4 = currentEl.getBoundingClientRect();" +
+        "          if (er4.top < sr2.top + 8 || er4.bottom > sr2.bottom - 8) {" +
+        "            ensureElementInView(currentEl, true);" +
+        "          }" +
+        "          return;" +
+        "        }" +
+        "        var vh2 = getViewportHeight();" +
+        "        var r2 = currentEl.getBoundingClientRect();" +
+        "        if (currentEl.closest('header.pm-top-head, header')) {" +
+        "          if (getDocScrollTop() > 4 || r2.top < 0) {" +
+        "            ensureElementInView(currentEl, true);" +
+        "          }" +
+        "          return;" +
+        "        }" +
+        "        if (r2.top < 24 || r2.bottom > vh2 - 24) {" +
+        "          ensureElementInView(currentEl, true);" +
+        "        }" +
+        "      } catch (e) {}" +
+        "    }, 200);" +
         "  }" +
 
         "  function setFocus(el) {" +
@@ -532,8 +681,11 @@ public final class TvNavigationJs {
         "      return 'moved';" +
         "    }" +
 
-        "    var step = Math.round((window.innerHeight || 720) * 0.5);" +
-        "    window.scrollBy({ top: dir === 'down' ? step : -step, behavior: 'smooth' });" +
+        "    var nowFallback = Date.now();" +
+        "    var rapidFallback = (nowFallback - lastMoveTs) < 280;" +
+        "    lastMoveTs = nowFallback;" +
+        "    var step = Math.round(getViewportHeight() * 0.5);" +
+        "    applyDocScroll(getDocScrollTop() + (dir === 'down' ? step : -step), rapidFallback);" +
         "    return 'scrolled';" +
         "  }" +
 
@@ -595,11 +747,17 @@ public final class TvNavigationJs {
         "    onCompatAttemptFailed: onCompatAttemptFailed," +
         "    clearFocus: clearFocus," +
         "    focusFirst: focusInitial," +
+        "    focusIfNone: function() {" +
+        "      if (!playerFullscreenActive && (!currentEl || !currentEl.isConnected)) {" +
+        "        return focusInitial();" +
+        "      }" +
+        "      return false;" +
+        "    }," +
         "    cleanup: cleanupDom," +
         "    closeOverlay: closeOpenOverlays," +
         "    scrollPage: function(factor) {" +
         "      if (playerFullscreenActive) return;" +
-        "      window.scrollBy({ top: Math.round((window.innerHeight || 720) * factor), behavior: 'smooth' });" +
+        "      applyDocScroll(getDocScrollTop() + Math.round(getViewportHeight() * factor), false);" +
         "    }" +
         "  };" +
         "})();";

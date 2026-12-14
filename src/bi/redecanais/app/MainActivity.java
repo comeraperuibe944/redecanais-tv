@@ -92,7 +92,25 @@ public class MainActivity extends Activity {
         "tsyndicate.com",
         "adtng.com",
         "mc.yandex.ru",
-        "t.me/"
+        "t.me/",
+        "chatbro.com",
+        "cbox.ws",
+        "tlk.io",
+        "disqus.com",
+        "disquscdn.com",
+        "connect.facebook.net",
+        "googletagmanager.com",
+        "google-analytics.com",
+        "histats.com",
+        "onesignal.com",
+        "crisp.chat",
+        "tawk.to",
+        "clarity.ms",
+        "hotjar.com",
+        "chatango.com",
+        "addthis.com",
+        "sharethis.com",
+        "platform.twitter.com"
     };
 
     private FrameLayout rootLayout;
@@ -118,6 +136,8 @@ public class MainActivity extends Activity {
     private boolean verificationChallengeActive = false;
     private boolean httpChallengeDetected = false;
     private int pageInspectSeq = 0;
+    private boolean userNavigatedOnCurrentPage = false;
+    private boolean pageFinishedOnce = false;
     private final ArrayList<String> pageHistory = new ArrayList<String>();
     private boolean navigatingBack = false;
     private String cachedUserAgent = "";
@@ -410,12 +430,19 @@ public class MainActivity extends Activity {
         settings.setAllowFileAccess(false);
         settings.setLoadWithOverviewMode(true);
         settings.setUseWideViewPort(true);
+        settings.setTextZoom(100);
         settings.setBuiltInZoomControls(true);
         settings.setDisplayZoomControls(false);
         settings.setMediaPlaybackRequiresUserGesture(false);
         settings.setJavaScriptCanOpenWindowsAutomatically(false);
         settings.setSupportMultipleWindows(false);
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
+
+        if (isTvDevice) {
+            int screenW = getResources().getDisplayMetrics().widthPixels;
+            int initialScalePct = Math.max(50, Math.min(150, Math.round((screenW * 100f) / 1360f)));
+            webView.setInitialScale(initialScalePct);
+        }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
             settings.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
@@ -499,6 +526,8 @@ public class MainActivity extends Activity {
                 compatLaunchSeq++;
                 pageInspectSeq++;
                 httpChallengeDetected = false;
+                userNavigatedOnCurrentPage = false;
+                pageFinishedOnce = false;
                 verificationChallengeActive = isCloudflareChallengeUrl(url);
                 stopCursorMovement();
                 handler.removeCallbacks(playerCursorAutoHideRunnable);
@@ -523,8 +552,14 @@ public class MainActivity extends Activity {
             @Override
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
+                pageFinishedOnce = true;
                 progressBar.setVisibility(View.GONE);
-                flushCookies();
+                handler.postDelayed(new Runnable() {
+                    @Override
+                    public void run() {
+                        flushCookies();
+                    }
+                }, 600L);
                 inspectPageAndSetupNavigation(view, url, true);
             }
 
@@ -583,7 +618,7 @@ public class MainActivity extends Activity {
         webView.setWebChromeClient(new WebChromeClient() {
             @Override
             public void onProgressChanged(WebView view, int newProgress) {
-                if (newProgress >= 100) {
+                if (newProgress >= 100 || pageFinishedOnce) {
                     progressBar.setVisibility(View.GONE);
                 } else {
                     progressBar.setVisibility(View.VISIBLE);
@@ -928,23 +963,41 @@ public class MainActivity extends Activity {
                             return;
                         }
                         exitVerificationModeIfNeeded();
-                        injectTvNavigationScript();
-                        checkPlayerFullscreen();
-                        if (isFinished && isTvDevice && !cursorMode) {
+                        if (!isFinished) {
+                            injectTvNavigationScript();
+                            checkPlayerFullscreen();
+                        } else {
+                            ensureTvNavInstalledAndCheck();
+                        }
+                        if (isFinished && isTvDevice && !cursorMode && !userNavigatedOnCurrentPage) {
                             handler.postDelayed(new Runnable() {
                                 @Override
                                 public void run() {
-                                    if (webView != null && !cursorMode && !verificationChallengeActive
-                                            && !httpChallengeDetected && seq == pageInspectSeq) {
-                                        injectTvNavigationScript();
+                                    if (webView != null && !userNavigatedOnCurrentPage && !cursorMode
+                                            && !verificationChallengeActive && !httpChallengeDetected
+                                            && seq == pageInspectSeq) {
                                         checkPlayerFullscreen();
-                                        webView.evaluateJavascript("if (window.__rcTvNav) window.__rcTvNav.focusFirst();", null);
+                                        webView.evaluateJavascript("if (window.__rcTvNav) window.__rcTvNav.focusIfNone();", null);
                                     }
                                 }
                             }, 350);
                         }
                     }
                 });
+    }
+
+    private void ensureTvNavInstalledAndCheck() {
+        if (webView == null) return;
+        webView.evaluateJavascript("window.__rcTvNavInstalled ? 'yes' : 'no'", new ValueCallback<String>() {
+            @Override
+            public void onReceiveValue(String value) {
+                if (isFinishing() || webView == null || verificationChallengeActive || httpChallengeDetected) return;
+                if (value == null || !value.contains("yes")) {
+                    injectTvNavigationScript();
+                }
+                checkPlayerFullscreen();
+            }
+        });
     }
 
     private void injectTvNavigationScript() {
@@ -1414,16 +1467,26 @@ public class MainActivity extends Activity {
                 return handleCursorDpad(keyCode, action);
             }
             if (action == KeyEvent.ACTION_DOWN) {
+                userNavigatedOnCurrentPage = true;
                 final String dir;
                 if (keyCode == KeyEvent.KEYCODE_DPAD_UP) dir = "up";
                 else if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) dir = "down";
                 else if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) dir = "left";
                 else dir = "right";
 
-                injectTvNavigationScript();
                 webView.evaluateJavascript(
-                        "window.__rcTvNav ? window.__rcTvNav.move('" + dir + "') : 'none'",
-                        null);
+                        "window.__rcTvNav ? window.__rcTvNav.move('" + dir + "') : 'missing'",
+                        new ValueCallback<String>() {
+                            @Override
+                            public void onReceiveValue(String value) {
+                                if (value != null && value.contains("missing") && !verificationChallengeActive && webView != null) {
+                                    injectTvNavigationScript();
+                                    webView.evaluateJavascript(
+                                            "window.__rcTvNav ? window.__rcTvNav.move('" + dir + "') : 'none'",
+                                            null);
+                                }
+                            }
+                        });
             }
             return true;
         }
