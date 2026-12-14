@@ -82,6 +82,7 @@ public final class TvNavigationJs {
         "  var scrollInFlight = false;" +
         "  var scrollFlightTimer = 0;" +
         "  var scrollActiveTarget = null;" +
+        "  var queuedVertDir = null;" +
         "  var currentTvChannelIdx = -1;" +
         "  var candCache = null;" +
         "  var candCacheTs = 0;" +
@@ -639,6 +640,7 @@ public final class TvNavigationJs {
         "    }" +
         "    scrollInFlight = false;" +
         "    scrollActiveTarget = null;" +
+        "    queuedVertDir = null;" +
         "    pendingScrollY = null;" +
         "    pendingScrollContainer = null;" +
         "  }" +
@@ -660,6 +662,12 @@ public final class TvNavigationJs {
         "    }" +
         "    scrollInFlight = false;" +
         "    scrollActiveTarget = null;" +
+        "    if (queuedVertDir && !playerFullscreenActive) {" +
+        "      var nextDir = queuedVertDir;" +
+        "      queuedVertDir = null;" +
+        "      findNext(nextDir);" +
+        "      return;" +
+        "    }" +
         "    if (pendingScrollY !== null && !playerFullscreenActive) {" +
         "      var nextC = pendingScrollContainer;" +
         "      var nextY = pendingScrollY;" +
@@ -678,7 +686,8 @@ public final class TvNavigationJs {
         "    var maxS = container ? Math.max(0, container.scrollHeight - container.clientHeight) : getDocMaxScroll();" +
         "    var clamped = Math.max(0, Math.min(maxS, Math.round(y)));" +
         "    var curPos = container ? container.scrollTop : getDocScrollTop();" +
-        "    if (Math.abs(clamped - curPos) <= 4) {" +
+        "    var dist = Math.abs(clamped - curPos);" +
+        "    if (dist <= 4) {" +
         "      scrollInFlight = false;" +
         "      scrollActiveTarget = null;" +
         "      return;" +
@@ -686,8 +695,10 @@ public final class TvNavigationJs {
         "    scrollInFlight = true;" +
         "    scrollActiveTarget = clamped;" +
         "    if (scrollFlightTimer) { clearTimeout(scrollFlightTimer); }" +
-        "    scrollFlightTimer = setTimeout(onScrollFlightDone, 360);" +
+        "    var safeMs = Math.min(600, Math.max(260, Math.round(dist * 0.5 + 220)));" +
+        "    scrollFlightTimer = setTimeout(onScrollFlightDone, safeMs);" +
         "    if (container) {" +
+        "      try { container.addEventListener('scrollend', onScrollFlightDone, { once: true, passive: true }); } catch (eEv) {}" +
         "      try { container.scrollTo({ top: clamped, behavior: 'smooth' }); }" +
         "      catch (eC) { container.scrollTop = clamped; onScrollFlightDone(); }" +
         "      return;" +
@@ -851,6 +862,13 @@ public final class TvNavigationJs {
 
         "  function findNext(dir) {" +
         "    if (slidingCarousel) return 'sliding';" +
+        "    if ((dir === 'up' || dir === 'down') && scrollInFlight) {" +
+        "      queuedVertDir = dir;" +
+        "      return 'queued';" +
+        "    }" +
+        "    if (dir === 'left' || dir === 'right') {" +
+        "      queuedVertDir = null;" +
+        "    }" +
         "    var active = document.activeElement;" +
         "    if (isTextEditable(active) && active === currentEl && (dir === 'left' || dir === 'right')) {" +
         "      return 'input';" +

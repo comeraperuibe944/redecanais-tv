@@ -179,6 +179,7 @@ public class MainActivity extends Activity {
     private boolean pageFinishedOnce = false;
     private boolean tvNavInstalledOnCurrentPage = false;
     private long lastMissingInjectMs = 0L;
+    private long lastDpadVertKeyMs = 0L;
     private long pageLoadStartMs = 0L;
     private final ArrayList<String> pageHistory = new ArrayList<String>();
     private boolean navigatingBack = false;
@@ -1612,6 +1613,13 @@ public class MainActivity extends Activity {
             }
             if (action == KeyEvent.ACTION_DOWN) {
                 userNavigatedOnCurrentPage = true;
+                if (keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
+                    long nowKey = SystemClock.uptimeMillis();
+                    if (event.getRepeatCount() > 0 && (nowKey - lastDpadVertKeyMs) < 160L) {
+                        return true;
+                    }
+                    lastDpadVertKeyMs = nowKey;
+                }
                 final String dir;
                 if (keyCode == KeyEvent.KEYCODE_DPAD_UP) dir = "up";
                 else if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) dir = "down";
