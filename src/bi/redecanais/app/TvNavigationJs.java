@@ -221,6 +221,7 @@ public final class TvNavigationJs {
         "        clearFocus();" +
         "        try { player.focus(); } catch (e) {}" +
         "        attachCompatWatchers();" +
+        "        syncTvChannelsToNative();" +
         "      }" +
         "      return true;" +
         "    }" +
@@ -452,6 +453,39 @@ public final class TvNavigationJs {
         "    return list;" +
         "  }" +
 
+        "  function syncTvChannelsToNative() {" +
+        "    if (!window.AndroidCompat || !window.AndroidCompat.syncTvChannels) return 0;" +
+        "    if (!isTvChannelsListPage() && !playerFullscreenActive) return 0;" +
+        "    var channels = collectTvChannels();" +
+        "    if (!channels || channels.length < 2) return 0;" +
+        "    var payload = [];" +
+        "    for (var i = 0; i < channels.length; i++) {" +
+        "      var c = channels[i];" +
+        "      if (!c || c.type === 'select' || c.targetPlayer || c.dataUrl) continue;" +
+        "      var h = c.href || '';" +
+        "      if (h.indexOf('http://') !== 0 && h.indexOf('https://') !== 0) continue;" +
+        "      payload.push({ href: h, name: c.name || '' });" +
+        "    }" +
+        "    if (payload.length < 2) return 0;" +
+        "    var curIdx = -1;" +
+        "    var locNorm = normChUrl(location.href);" +
+        "    for (var j = 0; j < payload.length; j++) {" +
+        "      if (normChUrl(payload[j].href) === locNorm) { curIdx = j; break; }" +
+        "    }" +
+        "    if (curIdx < 0 && currentTvChannelIdx >= 0 && currentTvChannelIdx < payload.length) {" +
+        "      curIdx = currentTvChannelIdx;" +
+        "    }" +
+        "    if (curIdx < 0) {" +
+        "      try {" +
+        "        var saved = parseInt(sessionStorage.getItem('__rcTvChIdx') || '-1', 10);" +
+        "        if (!isNaN(saved) && saved >= 0 && saved < payload.length) curIdx = saved;" +
+        "      } catch (e) {}" +
+        "    }" +
+        "    if (curIdx < 0) curIdx = 0;" +
+        "    try { window.AndroidCompat.syncTvChannels(JSON.stringify(payload), curIdx); } catch (e) {}" +
+        "    return payload.length;" +
+        "  }" +
+
         "  function clearFocus() {" +
         "    if (currentEl) {" +
         "      currentEl.removeAttribute('data-rc-focus');" +
@@ -497,6 +531,8 @@ public final class TvNavigationJs {
         "    try {" +
         "      raw = el.getAttribute('title') || el.getAttribute('data-title') || el.getAttribute('data-name') || el.textContent || '';" +
         "      raw = raw.replace(/\\s+/g, ' ').trim();" +
+        "      var cleaned = raw.replace(/^\\d+\\s*assistindo\\s*/i, '').replace(/^assistindo\\s*/i, '').trim();" +
+        "      if (cleaned) raw = cleaned;" +
         "      if (!raw) {" +
         "        var img = el.querySelector('img[alt], img[title]');" +
         "        if (img) raw = (img.getAttribute('alt') || img.getAttribute('title') || '').replace(/\\s+/g, ' ').trim();" +
@@ -657,6 +693,39 @@ public final class TvNavigationJs {
         "      } catch (e) {}" +
         "    }" +
         "    return list;" +
+        "  }" +
+
+        "  function syncTvChannelsToNative() {" +
+        "    if (!window.AndroidCompat || !window.AndroidCompat.syncTvChannels) return 0;" +
+        "    if (!isTvChannelsListPage() && !playerFullscreenActive) return 0;" +
+        "    var channels = collectTvChannels();" +
+        "    if (!channels || channels.length < 2) return 0;" +
+        "    var payload = [];" +
+        "    for (var i = 0; i < channels.length; i++) {" +
+        "      var c = channels[i];" +
+        "      if (!c || c.type === 'select' || c.targetPlayer || c.dataUrl) continue;" +
+        "      var h = c.href || '';" +
+        "      if (h.indexOf('http://') !== 0 && h.indexOf('https://') !== 0) continue;" +
+        "      payload.push({ href: h, name: c.name || '' });" +
+        "    }" +
+        "    if (payload.length < 2) return 0;" +
+        "    var curIdx = -1;" +
+        "    var locNorm = normChUrl(location.href);" +
+        "    for (var j = 0; j < payload.length; j++) {" +
+        "      if (normChUrl(payload[j].href) === locNorm) { curIdx = j; break; }" +
+        "    }" +
+        "    if (curIdx < 0 && currentTvChannelIdx >= 0 && currentTvChannelIdx < payload.length) {" +
+        "      curIdx = currentTvChannelIdx;" +
+        "    }" +
+        "    if (curIdx < 0) {" +
+        "      try {" +
+        "        var saved = parseInt(sessionStorage.getItem('__rcTvChIdx') || '-1', 10);" +
+        "        if (!isNaN(saved) && saved >= 0 && saved < payload.length) curIdx = saved;" +
+        "      } catch (e) {}" +
+        "    }" +
+        "    if (curIdx < 0) curIdx = 0;" +
+        "    try { window.AndroidCompat.syncTvChannels(JSON.stringify(payload), curIdx); } catch (e) {}" +
+        "    return payload.length;" +
         "  }" +
 
         "  function switchTvChannel(delta) {" +
@@ -1138,6 +1207,7 @@ public final class TvNavigationJs {
         "    cleanup: cleanupDom," +
         "    closeOverlay: closeOpenOverlays," +
         "    switchChannel: switchTvChannel," +
+        "    syncChannels: syncTvChannelsToNative," +
         "    isTvChannelsPage: isTvChannelsListPage," +
         "    scrollPage: function(factor) {" +
         "      if (playerFullscreenActive) return;" +
@@ -1145,5 +1215,11 @@ public final class TvNavigationJs {
         "      animateCameraTo(null, baseY + Math.round(getViewportHeight() * factor));" +
         "    }" +
         "  };" +
+        "  if (isTvChannelsListPage()) {" +
+        "    if (syncTvChannelsToNative() < 2) {" +
+        "      setTimeout(syncTvChannelsToNative, 350);" +
+        "      setTimeout(syncTvChannelsToNative, 900);" +
+        "    }" +
+        "  }" +
         "})();";
 }

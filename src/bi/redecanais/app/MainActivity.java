@@ -51,10 +51,12 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 import org.json.JSONTokener;
 
@@ -189,9 +191,27 @@ public class MainActivity extends Activity {
     private long lastMissingInjectMs = 0L;
     private long lastDpadVertKeyMs = 0L;
     private long pageLoadStartMs = 0L;
+    private static final class TvChannelItem {
+        final String url;
+        final String name;
+
+        TvChannelItem(String url, String name) {
+            this.url = url;
+            this.name = name;
+        }
+    }
+
     private final ArrayList<String> pageHistory = new ArrayList<String>();
     private boolean navigatingBack = false;
     private boolean zappingTvChannel = false;
+    private final List<TvChannelItem> tvChannelList = new ArrayList<>();
+    private int currentTvChannelIndex = -1;
+    private boolean tvZapModeActive = false;
+    private boolean tvZapDebouncePending = false;
+    private int tvZapSeq = 0;
+    private int pendingFallbackZapDelta = 0;
+    private long lastZapRepeatMs = 0L;
+    private static final long TV_ZAP_DEBOUNCE_MS = 350L;
     private String cachedUserAgent = "";
     private volatile String lastInterceptedMediaUrl = null;
     private int compatLaunchSeq = 0;
@@ -391,6 +411,10 @@ public class MainActivity extends Activity {
     private final Runnable tvZapCurtainTimeoutRunnable = new Runnable() {
         @Override
         public void run() {
+            if (tvZapDebouncePending) {
+                handler.postDelayed(this, 9000L);
+                return;
+            }
             hideTvZapCurtain(true);
         }
     };
@@ -399,10 +423,39 @@ public class MainActivity extends Activity {
         @Override
         public void run() {
             String curUrl = (webView != null) ? webView.getUrl() : null;
-            if (isTvChannelsUrl(curUrl) && playerFullscreen && !compatLaunching
+            if (!tvZapDebouncePending && !zappingTvChannel && pendingFallbackZapDelta == 0
+                    && (isTvChannelsUrl(curUrl) || tvZapModeActive)
+                    && playerFullscreen && !compatLaunching
                     && (nativeVideoOverlay == null || !nativeVideoOverlay.isActive())) {
                 hideTvZapCurtain(true);
             }
+        }
+    };
+
+    private final Runnable tvZapNavigateRunnable = new Runnable() {
+        @Override
+        public void run() {
+            tvZapDebouncePending = false;
+            if (isFinishing() || webView == null
+                    || currentTvChannelIndex < 0 || currentTvChannelIndex >= tvChannelList.size()) {
+                return;
+            }
+            TvChannelItem target = tvChannelList.get(currentTvChannelIndex);
+            if (target.url == null || target.url.isEmpty()) {
+                return;
+            }
+            if (nativeVideoOverlay != null && nativeVideoOverlay.isActive()) {
+                nativeVideoOverlay.cancelWithoutClosingPage();
+            }
+            zappingTvChannel = true;
+            tvZapModeActive = true;
+            compatLaunching = false;
+            compatLaunchSeq++;
+            lastInterceptedMediaUrl = null;
+            Log.d("RcPerf", "zapNav idx=" + (currentTvChannelIndex + 1) + "/" + tvChannelList.size()
+                    + " url=" + target.url + " name=" + target.name);
+            webView.stopLoading();
+            webView.loadUrl(target.url);
         }
     };
 
@@ -565,7 +618,9 @@ public class MainActivity extends Activity {
 
             @Override
             public void onVideoReadyToShow() {
-                hideTvZapCurtain(true);
+                if (!tvZapDebouncePending && !zappingTvChannel && pendingFallbackZapDelta == 0) {
+                    hideTvZapCurtain(true);
+                }
             }
         });
         rootLayout.addView(nativeVideoOverlay, new FrameLayout.LayoutParams(
@@ -777,14 +832,44 @@ public class MainActivity extends Activity {
                         cursorOverlay.setCursorVisible(false);
                     }
                 }
+                boolean wasZapping = zappingTvChannel;
+                handler.removeCallbacks(tvZapWebRevealRunnable);
                 recordTopLevelUrl(url);
                 errorOverlay.setVisibility(View.GONE);
-                if (isTvDevice && isTvChannelsUrl(url)) {
+                boolean isTvPage = isTvChannelsUrl(url) || wasZapping || tvZapDebouncePending;
+                if (isTvDevice && isTvPage) {
+                    tvZapModeActive = true;
                     if (tvZapCurtain != null && tvZapCurtain.getVisibility() != View.VISIBLE) {
-                        showTvZapCurtain("", extractChannelNameFromUrl(url));
+                        String counter = "";
+                        String name = extractChannelNameFromUrl(url);
+                        if (!tvChannelList.isEmpty()) {
+                            int matchIdx = -1;
+                            String normUrl = normalizeUrl(url);
+                            if (currentTvChannelIndex >= 0 && currentTvChannelIndex < tvChannelList.size()
+                                    && normalizeUrl(tvChannelList.get(currentTvChannelIndex).url).equals(normUrl)) {
+                                matchIdx = currentTvChannelIndex;
+                            } else {
+                                matchIdx = findTvChannelIndexByUrl(url);
+                            }
+                            if (matchIdx >= 0) {
+                                TvChannelItem matched = tvChannelList.get(matchIdx);
+                                counter = (matchIdx + 1) + "/" + tvChannelList.size();
+                                if (matched.name != null && !matched.name.isEmpty()) {
+                                    name = matched.name;
+                                }
+                            }
+                        }
+                        showTvZapCurtain(counter, name);
+                    } else if (tvZapCurtain != null) {
+                        handler.removeCallbacks(tvZapCurtainTimeoutRunnable);
+                        handler.postDelayed(tvZapCurtainTimeoutRunnable, 9000L);
                     }
                     progressBar.setVisibility(View.GONE);
                 } else {
+                    tvZapModeActive = false;
+                    tvZapDebouncePending = false;
+                    pendingFallbackZapDelta = 0;
+                    handler.removeCallbacks(tvZapNavigateRunnable);
                     hideTvZapCurtain(false);
                     progressBar.setVisibility(View.VISIBLE);
                 }
@@ -827,6 +912,9 @@ public class MainActivity extends Activity {
                             }
                         }
                     }, 300L);
+                }
+                if (isTvDevice && (isTvChannelsUrl(url) || tvZapModeActive)) {
+                    view.evaluateJavascript("if (window.__rcTvNav && window.__rcTvNav.syncChannels) window.__rcTvNav.syncChannels();", null);
                 }
             }
 
@@ -889,6 +977,7 @@ public class MainActivity extends Activity {
                     applyEarlyTvViewport(view, view != null ? view.getUrl() : null);
                 }
                 if (newProgress >= 100 || pageFinishedOnce
+                        || tvZapModeActive
                         || (tvZapCurtain != null && tvZapCurtain.getVisibility() == View.VISIBLE)) {
                     progressBar.setVisibility(View.GONE);
                 } else {
@@ -903,7 +992,9 @@ public class MainActivity extends Activity {
                     callback.onCustomViewHidden();
                     return;
                 }
-                hideTvZapCurtain(true);
+                if (!tvZapDebouncePending) {
+                    hideTvZapCurtain(true);
+                }
                 customView = view;
                 customViewCallback = callback;
                 fullscreenContainer.removeAllViews();
@@ -985,6 +1076,52 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public void syncTvChannels(final String jsonList, final int currentIdx) {
+            if (jsonList == null || jsonList.isEmpty()) return;
+            final ArrayList<TvChannelItem> parsed = new ArrayList<>();
+            try {
+                JSONArray arr = new JSONArray(jsonList);
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject obj = arr.optJSONObject(i);
+                    if (obj == null) continue;
+                    String href = obj.optString("href", "").trim();
+                    if (!href.startsWith("http://") && !href.startsWith("https://")) continue;
+                    String name = obj.optString("name", "").trim();
+                    parsed.add(new TvChannelItem(href, name));
+                }
+            } catch (Exception e) {
+                return;
+            }
+            if (parsed.size() < 2) return;
+            handler.post(new Runnable() {
+                @Override
+                public void run() {
+                    if (isFinishing()) return;
+                    if (tvChannelList.isEmpty() || parsed.size() >= tvChannelList.size()) {
+                        tvChannelList.clear();
+                        tvChannelList.addAll(parsed);
+                    }
+                    if (!tvZapDebouncePending && !zappingTvChannel) {
+                        int resolvedIdx = -1;
+                        if (currentIdx >= 0 && currentIdx < tvChannelList.size()) {
+                            resolvedIdx = currentIdx;
+                        } else if (webView != null) {
+                            resolvedIdx = findTvChannelIndexByUrl(webView.getUrl());
+                        }
+                        if (resolvedIdx >= 0) {
+                            currentTvChannelIndex = resolvedIdx;
+                        }
+                    }
+                    if (pendingFallbackZapDelta != 0 && tvChannelList.size() >= 2) {
+                        int delta = pendingFallbackZapDelta;
+                        pendingFallbackZapDelta = 0;
+                        zapTvChannel(delta);
+                    }
+                }
+            });
+        }
+
+        @JavascriptInterface
         public void launchCompatPlayer(final String videoSrc, final String dataAntigoPath,
                                        final String iframeSrc, final String pageUrl, final String title) {
             final String ua = cachedUserAgent;
@@ -992,7 +1129,7 @@ public class MainActivity extends Activity {
             handler.post(new Runnable() {
                 @Override
                 public void run() {
-                    if (isFinishing() || nativeVideoOverlay == null) return;
+                    if (isFinishing() || nativeVideoOverlay == null || tvZapDebouncePending) return;
                     if (nativeVideoOverlay.isActive() && !compatLaunching) return;
                     handler.removeCallbacks(tvZapWebRevealRunnable);
                     cancelNativeSmoothScroll();
@@ -1420,10 +1557,15 @@ public class MainActivity extends Activity {
 
     private void checkPlayerFullscreen() {
         if (webView == null) return;
+        final int seq = pageInspectSeq;
+        final int zSeq = tvZapSeq;
         webView.evaluateJavascript("window.__rcTvNav ? window.__rcTvNav.isPlayerFullscreen() : false",
                 new ValueCallback<String>() {
                     @Override
                     public void onReceiveValue(String value) {
+                        if (isFinishing() || seq != pageInspectSeq || zSeq != tvZapSeq || tvZapDebouncePending) {
+                            return;
+                        }
                         boolean active = "true".equals(value);
                         if (active && !playerFullscreen) {
                             playerFullscreen = true;
@@ -1444,7 +1586,8 @@ public class MainActivity extends Activity {
                             }
                         } else if (!active) {
                             playerFullscreen = false;
-                            if (pageFinishedOnce && !compatLaunching
+                            if (pageFinishedOnce && !compatLaunching && !tvZapDebouncePending
+                                    && !zappingTvChannel && pendingFallbackZapDelta == 0
                                     && (nativeVideoOverlay == null || !nativeVideoOverlay.isActive())) {
                                 hideTvZapCurtain(true);
                             }
@@ -1800,6 +1943,17 @@ public class MainActivity extends Activity {
         }
     }
 
+    private int findTvChannelIndexByUrl(String url) {
+        if (url == null || url.isEmpty() || tvChannelList.isEmpty()) return -1;
+        String norm = normalizeUrl(url);
+        for (int i = 0; i < tvChannelList.size(); i++) {
+            if (normalizeUrl(tvChannelList.get(i).url).equals(norm)) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
     private void zapTvChannel(final int delta) {
         cancelNativeSmoothScroll();
         if (customView != null) {
@@ -1812,43 +1966,86 @@ public class MainActivity extends Activity {
         compatLaunchSeq++;
         lastInterceptedMediaUrl = null;
         if (webView == null) return;
-        if (tvZapCurtain == null || tvZapCurtain.getVisibility() != View.VISIBLE) {
-            showTvZapCurtain("", "");
+        final int zSeq = ++tvZapSeq;
+        handler.removeCallbacks(tvZapCurtainTimeoutRunnable);
+        handler.removeCallbacks(tvZapWebRevealRunnable);
+        handler.removeCallbacks(tvZapNavigateRunnable);
+
+        final String curUrl = webView.getUrl();
+        boolean curtainVisible = (tvZapCurtain != null && tvZapCurtain.getVisibility() == View.VISIBLE);
+        boolean inTvContext = tvZapModeActive || isTvChannelsUrl(curUrl) || curtainVisible;
+
+        if (tvChannelList.size() >= 2 && inTvContext) {
+            int size = tvChannelList.size();
+            int baseIdx = currentTvChannelIndex;
+            if (baseIdx < 0 || baseIdx >= size) {
+                baseIdx = findTvChannelIndexByUrl(curUrl);
+            }
+            if (baseIdx < 0) baseIdx = 0;
+            currentTvChannelIndex = ((baseIdx + delta) % size + size) % size;
+            TvChannelItem target = tvChannelList.get(currentTvChannelIndex);
+            tvZapModeActive = true;
+            tvZapDebouncePending = true;
+            zappingTvChannel = true;
+            showTvZapCurtain((currentTvChannelIndex + 1) + "/" + size, target.name);
+            handler.postDelayed(tvZapNavigateRunnable, TV_ZAP_DEBOUNCE_MS);
+            return;
+        }
+
+        if (!curtainVisible) {
+            showTvZapCurtain("", isTvChannelsUrl(curUrl) ? extractChannelNameFromUrl(curUrl) : "");
         } else {
-            handler.removeCallbacks(tvZapCurtainTimeoutRunnable);
-            handler.removeCallbacks(tvZapWebRevealRunnable);
             handler.postDelayed(tvZapCurtainTimeoutRunnable, 9000L);
         }
         zappingTvChannel = true;
         webView.evaluateJavascript(
-                "window.__rcTvNav ? window.__rcTvNav.switchChannel(" + delta + ") : '{\"ok\":false}'",
+                "window.__rcTvNav ? window.__rcTvNav.switchChannel(" + delta + ") : '{\"ok\":false,\"reason\":\"not_ready\"}'",
                 new ValueCallback<String>() {
                     @Override
                     public void onReceiveValue(String raw) {
                         Log.d("RcPerf", "zap delta=" + delta + " url="
                                 + (webView != null ? webView.getUrl() : "") + " raw=" + raw);
-                        if (isFinishing() || raw == null || "null".equals(raw)) {
-                            zappingTvChannel = false;
-                            hideTvZapCurtain(false);
+                        if (isFinishing() || zSeq != tvZapSeq || tvZapDebouncePending) {
                             return;
                         }
-                        try {
-                            Object parsed = new JSONTokener(raw).nextValue();
-                            JSONObject obj = (parsed instanceof String)
-                                    ? new JSONObject((String) parsed)
-                                    : (JSONObject) parsed;
-                            if (obj.optBoolean("ok", false)) {
-                                int idx = obj.optInt("index", 1);
-                                int total = obj.optInt("total", 1);
-                                String name = obj.optString("name", "");
-                                showTvZapCurtain(idx + "/" + total, name);
+                        boolean handled = false;
+                        if (raw != null && !"null".equals(raw)) {
+                            try {
+                                Object parsed = new JSONTokener(raw).nextValue();
+                                JSONObject obj = (parsed instanceof String)
+                                        ? new JSONObject((String) parsed)
+                                        : (JSONObject) parsed;
+                                if (obj.optBoolean("ok", false)) {
+                                    int idx = obj.optInt("index", 1);
+                                    int total = obj.optInt("total", 1);
+                                    String name = obj.optString("name", "");
+                                    showTvZapCurtain(idx + "/" + total, name);
+                                    handled = true;
+                                }
+                            } catch (Exception ignored) {
+                            }
+                        }
+                        if (!handled) {
+                            boolean stillInTv = tvZapModeActive
+                                    || isTvChannelsUrl(webView != null ? webView.getUrl() : null);
+                            if (stillInTv) {
+                                pendingFallbackZapDelta += delta;
+                                if (webView != null && tvNavInstalledOnCurrentPage) {
+                                    handler.postDelayed(new Runnable() {
+                                        @Override
+                                        public void run() {
+                                            if (!isFinishing() && webView != null && pendingFallbackZapDelta != 0) {
+                                                webView.evaluateJavascript(
+                                                        "if (window.__rcTvNav && window.__rcTvNav.syncChannels) window.__rcTvNav.syncChannels();",
+                                                        null);
+                                            }
+                                        }
+                                    }, 300L);
+                                }
                             } else {
                                 zappingTvChannel = false;
                                 hideTvZapCurtain(false);
                             }
-                        } catch (Exception ignored) {
-                            zappingTvChannel = false;
-                            hideTvZapCurtain(false);
                         }
                     }
                 });
@@ -1858,20 +2055,37 @@ public class MainActivity extends Activity {
     public boolean dispatchKeyEvent(KeyEvent event) {
         int keyCode = event.getKeyCode();
         int action = event.getAction();
+        boolean curtainVisible = (tvZapCurtain != null && tvZapCurtain.getVisibility() == View.VISIBLE);
         boolean inPlayerOrTvChannels = playerFullscreen || customView != null
                 || (nativeVideoOverlay != null && nativeVideoOverlay.isActive())
+                || tvZapModeActive || curtainVisible
                 || isTvChannelsUrl(webView != null ? webView.getUrl() : null);
 
         if (inPlayerOrTvChannels && (keyCode == KeyEvent.KEYCODE_CHANNEL_UP || keyCode == KeyEvent.KEYCODE_PAGE_UP)) {
-            if (action == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
-                zapTvChannel(1);
+            if (action == KeyEvent.ACTION_DOWN) {
+                long now = SystemClock.uptimeMillis();
+                if (event.getRepeatCount() == 0 || (now - lastZapRepeatMs) >= 180L) {
+                    lastZapRepeatMs = now;
+                    zapTvChannel(1);
+                }
             }
             return true;
         }
         if (inPlayerOrTvChannels && (keyCode == KeyEvent.KEYCODE_CHANNEL_DOWN || keyCode == KeyEvent.KEYCODE_PAGE_DOWN)) {
-            if (action == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
-                zapTvChannel(-1);
+            if (action == KeyEvent.ACTION_DOWN) {
+                long now = SystemClock.uptimeMillis();
+                if (event.getRepeatCount() == 0 || (now - lastZapRepeatMs) >= 180L) {
+                    lastZapRepeatMs = now;
+                    zapTvChannel(-1);
+                }
             }
+            return true;
+        }
+
+        if (curtainVisible && (keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_DPAD_DOWN
+                || keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT
+                || keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER
+                || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER)) {
             return true;
         }
 
@@ -2079,8 +2293,14 @@ public class MainActivity extends Activity {
                 return;
             }
         }
-        if (playerFullscreen) {
+        if (playerFullscreen || tvZapModeActive || (tvZapCurtain != null && tvZapCurtain.getVisibility() == View.VISIBLE)) {
             // Exit fullscreen watch page immediately via clean top-level history (never stuck in iframe redirects!)
+            handler.removeCallbacks(tvZapNavigateRunnable);
+            tvZapModeActive = false;
+            tvZapDebouncePending = false;
+            zappingTvChannel = false;
+            pendingFallbackZapDelta = 0;
+            tvZapSeq++;
             playerFullscreen = false;
             cursorMode = false;
             hideTvZapCurtain(false);
@@ -2153,6 +2373,9 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onPause() {
+        handler.removeCallbacks(tvZapNavigateRunnable);
+        tvZapDebouncePending = false;
+        pendingFallbackZapDelta = 0;
         hideTvZapCurtain(false);
         cancelNativeSmoothScroll();
         stopCursorMovement();
