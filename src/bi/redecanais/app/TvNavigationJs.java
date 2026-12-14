@@ -33,9 +33,17 @@ public final class TvNavigationJs {
         ".pm-ul-carousel-videos { padding: 8px 0 !important; }" +
         ".thumbnail { border-radius: 6px !important; overflow: hidden !important; background: #1c1c1c !important; border: 3px solid transparent !important; padding: 0 !important; height: auto !important; min-height: 0 !important; max-height: none !important; }" +
         ".thumbnail .pm-video-thumb { overflow: hidden !important; border-radius: 4px 4px 0 0 !important; }" +
-        ".thumbnail .caption { padding: 8px 8px 10px !important; margin: 0 !important; height: auto !important; min-height: 48px !important; max-height: none !important; overflow: visible !important; }" +
-        ".thumbnail .caption h3 { font-size: 13px !important; line-height: 1.35 !important; margin: 0 !important; padding: 0 !important; height: auto !important; min-height: 36px !important; max-height: none !important; overflow: visible !important; }" +
-        ".thumbnail .caption h3 a, .thumbnail .caption a.ellipsis { white-space: normal !important; display: -webkit-box !important; -webkit-line-clamp: 2 !important; -webkit-box-orient: vertical !important; overflow: hidden !important; text-overflow: ellipsis !important; color: #f2f2f2 !important; height: auto !important; max-height: none !important; line-height: 1.35 !important; }" +
+        "body { font-size: 17px !important; }" +
+        "#content p, #content li:not(.slick-slide):not([class*=\"col-\"]) { font-size: 17px !important; line-height: 1.45 !important; }" +
+        "#content a:not(.btn) { font-size: 17px !important; line-height: 1.4 !important; }" +
+        ".thumbnail .caption { padding: 10px 10px 12px !important; margin: 0 !important; height: auto !important; min-height: 58px !important; max-height: none !important; overflow: visible !important; }" +
+        ".thumbnail .caption h3 { font-size: 17px !important; font-weight: 600 !important; line-height: 1.3 !important; margin: 0 !important; padding: 0 !important; height: auto !important; min-height: 44px !important; max-height: none !important; overflow: visible !important; }" +
+        "#content .thumbnail .caption h3 a, .thumbnail .caption h3 a, .thumbnail .caption a.ellipsis { font-size: 17px !important; font-weight: 600 !important; white-space: normal !important; display: -webkit-box !important; -webkit-line-clamp: 2 !important; -webkit-box-orient: vertical !important; overflow: hidden !important; text-overflow: ellipsis !important; color: #ffffff !important; height: auto !important; max-height: none !important; line-height: 1.3 !important; }" +
+        "#content .pm-section-head h2, #content .pm-section-head h3, #content .pm-section-head h4, #content .pm-section-head h2 a, #content .pm-section-head h3 a, #content .pm-section-head h4 a, .pm-section-head h2, .pm-section-head h3, .pm-section-head h4, .pm-section-head h2 a, .pm-section-head h3 a, .pm-section-head h4 a { font-size: 22px !important; font-weight: 700 !important; color: #ffffff !important; line-height: 1.3 !important; }" +
+        ".pm-video-attr, .pm-video-attr span, .pm-video-attr time, .pm-label-duration { font-size: 13px !important; }" +
+        "#content .pagination > li > a, .pagination > li > a, .pagination > li > span { font-size: 16px !important; padding: 8px 14px !important; }" +
+        "#pm-search, header input, .pm-top-head input { font-size: 17px !important; }" +
+        "#content .pm-section-head .btn, .pm-section-head .btn, #content .dropdown-menu > li > a, .dropdown-menu > li > a { font-size: 16px !important; }" +
 
         ".thumbnail[data-rc-focus=\"1\"] {" +
           "border: 3px solid #ffffff !important;" +
@@ -56,7 +64,7 @@ public final class TvNavigationJs {
         "[data-rc-click=\"1\"] { outline: 5px solid #ffffff !important; }" +
 
         "#myNavmenu { z-index: 2000 !important; background: #181818 !important; }" +
-        "#myNavmenu a { color: #f0f0f0 !important; font-size: 16px !important; padding: 10px 16px !important; display: block !important; }" +
+        "#myNavmenu a { color: #f5f5f5 !important; font-size: 20px !important; padding: 12px 18px !important; display: block !important; }" +
         "#myNavmenu a[data-rc-focus=\"1\"] { background: #1e90ff !important; color: #ffffff !important; }" +
         "html.rc-tv-fullscreen, html.rc-tv-fullscreen body { overflow: hidden !important; background: #000 !important; margin: 0 !important; padding: 0 !important; width: 100vw !important; height: 100vh !important; }" +
         "html.rc-tv-fullscreen #rcPw { position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important; max-width: none !important; max-height: none !important; z-index: 2147483600 !important; background: #000 !important; margin: 0 !important; padding: 0 !important; }" +
