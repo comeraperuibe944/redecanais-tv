@@ -1,5 +1,7 @@
 package bi.redecanais.app;
 
+import org.json.JSONObject;
+
 /**
  * Streaming-app style (Netflix / Prime Video) TV remote navigation & ad/overlay cleaner
  * keeping the site's original video player intact.
@@ -7,6 +9,53 @@ package bi.redecanais.app;
 public final class TvNavigationJs {
 
     private TvNavigationJs() {}
+
+    public static final String TV_STYLE_CSS =
+        "#rcFitaInstant, [id^=\"rt-aviso\"], .rt-aviso, [class*=\"rt-aviso\"], " +
+        ".pm-watch-later-add, .swal2-container, .rc-modal-ui, " +
+        ".container-footer, footer, #chat-iframe, .btn-car-prev, .btn-car-next, " +
+        ".slick-prev, .slick-next, a[href*=\"t.me/\"], a[href*=\"/iptv\"] {" +
+          "display: none !important; visibility: hidden !important; pointer-events: none !important;" +
+        "}" +
+
+        "header.pm-top-head, .pm-top-head, .scroll-to-fixed-fixed {" +
+          "position: relative !important; top: 0 !important; left: 0 !important; width: 100% !important; z-index: 40 !important;" +
+        "}" +
+        "body { padding-top: 0 !important; padding-bottom: 48px !important; background-color: #141414 !important; overflow-x: hidden; overflow-x: clip !important; }" +
+        ".pm-section-highlighted:not(:has(#rcPlayer)):not(:has(iframe[name=\"Player\"])) { display: none !important; }" +
+
+        ".slick-list { padding: 18px 16px !important; overflow-y: visible !important; }" +
+        ".pm-ul-carousel-videos { padding: 8px 0 !important; }" +
+        ".thumbnail { border-radius: 6px !important; overflow: hidden !important; background: #1c1c1c !important; border: 3px solid transparent !important; padding: 0 !important; height: auto !important; min-height: 0 !important; max-height: none !important; }" +
+        ".thumbnail .pm-video-thumb { overflow: hidden !important; border-radius: 4px 4px 0 0 !important; }" +
+        ".thumbnail .caption { padding: 8px 8px 10px !important; margin: 0 !important; height: auto !important; min-height: 48px !important; max-height: none !important; overflow: visible !important; }" +
+        ".thumbnail .caption h3 { font-size: 13px !important; line-height: 1.35 !important; margin: 0 !important; padding: 0 !important; height: auto !important; min-height: 36px !important; max-height: none !important; overflow: visible !important; }" +
+        ".thumbnail .caption h3 a, .thumbnail .caption a.ellipsis { white-space: normal !important; display: -webkit-box !important; -webkit-line-clamp: 2 !important; -webkit-box-orient: vertical !important; overflow: hidden !important; text-overflow: ellipsis !important; color: #f2f2f2 !important; height: auto !important; max-height: none !important; line-height: 1.35 !important; }" +
+
+        ".thumbnail[data-rc-focus=\"1\"] {" +
+          "border: 3px solid #ffffff !important;" +
+          "outline: 4px solid #1e90ff !important;" +
+          "outline-offset: 1px !important;" +
+          "position: relative !important;" +
+          "z-index: 900 !important;" +
+        "}" +
+
+        "[data-rc-focus=\"1\"]:not(.thumbnail) {" +
+          "outline: 4px solid #1e90ff !important;" +
+          "outline-offset: 2px !important;" +
+          "border-radius: 6px !important;" +
+          "position: relative !important;" +
+          "z-index: 900 !important;" +
+        "}" +
+
+        "[data-rc-click=\"1\"] { outline: 5px solid #ffffff !important; }" +
+
+        "#myNavmenu { z-index: 2000 !important; background: #181818 !important; }" +
+        "#myNavmenu a { color: #f0f0f0 !important; font-size: 16px !important; padding: 10px 16px !important; display: block !important; }" +
+        "#myNavmenu a[data-rc-focus=\"1\"] { background: #1e90ff !important; color: #ffffff !important; }" +
+        "html.rc-tv-fullscreen, html.rc-tv-fullscreen body { overflow: hidden !important; background: #000 !important; margin: 0 !important; padding: 0 !important; width: 100vw !important; height: 100vh !important; }" +
+        "html.rc-tv-fullscreen #rcPw { position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important; max-width: none !important; max-height: none !important; z-index: 2147483600 !important; background: #000 !important; margin: 0 !important; padding: 0 !important; }" +
+        "html.rc-tv-fullscreen iframe#rcPlayer, html.rc-tv-fullscreen iframe[name=\"Player\"] { position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important; max-width: none !important; max-height: none !important; border: 0 !important; z-index: 2147483605 !important; background: #000 !important; display: block !important; visibility: visible !important; }";
 
     public static final String INJECT_SCRIPT =
         "(function() {" +
@@ -31,51 +80,7 @@ public final class TvNavigationJs {
         "  if (!document.getElementById(styleId)) {" +
         "    var style = document.createElement('style');" +
         "    style.id = styleId;" +
-        "    style.textContent = " +
-        "      '#rcFitaInstant, [id^=\"rt-aviso\"], .rt-aviso, [class*=\"rt-aviso\"], ' +" +
-        "      '.pm-watch-later-add, .swal2-container, .rc-modal-ui, ' +" +
-        "      '.container-footer, footer, #chat-iframe, .btn-car-prev, .btn-car-next, ' +" +
-        "      '.slick-prev, .slick-next, a[href*=\"t.me/\"], a[href*=\"/iptv\"] {' +" +
-        "        'display: none !important; visibility: hidden !important; pointer-events: none !important;' +" +
-        "      '}' +" +
-
-        "      'header.pm-top-head, .pm-top-head, .scroll-to-fixed-fixed {' +" +
-        "        'position: relative !important; top: 0 !important; left: 0 !important; width: 100% !important; z-index: 40 !important;' +" +
-        "      '}' +" +
-        "      'body { padding-top: 0 !important; padding-bottom: 48px !important; background-color: #141414 !important; overflow-x: hidden; overflow-x: clip !important; }' +" +
-        "      '.pm-section-highlighted:not(:has(#rcPlayer)):not(:has(iframe[name=\"Player\"])) { display: none !important; }' +" +
-
-        "      '.slick-list { padding: 18px 16px !important; overflow-y: visible !important; }' +" +
-        "      '.pm-ul-carousel-videos { padding: 8px 0 !important; }' +" +
-        "      '.thumbnail { border-radius: 6px !important; overflow: hidden !important; background: #1c1c1c !important; border: 3px solid transparent !important; }' +" +
-        "      '.thumbnail .caption { padding: 6px 8px 8px !important; height: auto !important; max-height: none !important; overflow: visible !important; }' +" +
-        "      '.thumbnail .caption h3 { font-size: 14px !important; line-height: 1.3 !important; margin: 4px 0 !important; height: auto !important; max-height: none !important; overflow: visible !important; }' +" +
-        "      '.thumbnail .caption h3 a, .thumbnail .caption a.ellipsis { white-space: normal !important; display: -webkit-box !important; -webkit-line-clamp: 2 !important; -webkit-box-orient: vertical !important; overflow: hidden !important; text-overflow: ellipsis !important; color: #f2f2f2 !important; }' +" +
-
-        "      '.thumbnail[data-rc-focus=\"1\"] {' +" +
-        "        'border: 3px solid #ffffff !important;' +" +
-        "        'outline: 4px solid #1e90ff !important;' +" +
-        "        'outline-offset: 1px !important;' +" +
-        "        'position: relative !important;' +" +
-        "        'z-index: 900 !important;' +" +
-        "      '}' +" +
-
-        "      '[data-rc-focus=\"1\"]:not(.thumbnail) {' +" +
-        "        'outline: 4px solid #1e90ff !important;' +" +
-        "        'outline-offset: 2px !important;' +" +
-        "        'border-radius: 6px !important;' +" +
-        "        'position: relative !important;' +" +
-        "        'z-index: 900 !important;' +" +
-        "      '}' +" +
-
-        "      '[data-rc-click=\"1\"] { outline: 5px solid #ffffff !important; }' +" +
-
-        "      '#myNavmenu { z-index: 2000 !important; background: #181818 !important; }' +" +
-        "      '#myNavmenu a { color: #f0f0f0 !important; font-size: 16px !important; padding: 10px 16px !important; display: block !important; }' +" +
-        "      '#myNavmenu a[data-rc-focus=\"1\"] { background: #1e90ff !important; color: #ffffff !important; }' +" +
-        "      'html.rc-tv-fullscreen, html.rc-tv-fullscreen body { overflow: hidden !important; background: #000 !important; margin: 0 !important; padding: 0 !important; width: 100vw !important; height: 100vh !important; }' +" +
-        "      'html.rc-tv-fullscreen #rcPw { position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important; max-width: none !important; max-height: none !important; z-index: 2147483600 !important; background: #000 !important; margin: 0 !important; padding: 0 !important; }' +" +
-        "      'html.rc-tv-fullscreen iframe#rcPlayer, html.rc-tv-fullscreen iframe[name=\"Player\"] { position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important; max-width: none !important; max-height: none !important; border: 0 !important; z-index: 2147483605 !important; background: #000 !important; display: block !important; visibility: visible !important; }' ;" +
+        "    style.textContent = " + JSONObject.quote(TV_STYLE_CSS) + ";" +
         "    (document.head || document.documentElement).appendChild(style);" +
         "  }" +
 
@@ -863,7 +868,11 @@ public final class TvNavigationJs {
         "        var curY = getDocScrollTop();" +
         "        var r = el.getBoundingClientRect();" +
         "        var elDocTop = curY + r.top;" +
-        "        if (moveDir === 'up' || moveDir === 'down') {" +
+        "        if (moveDir === 'init') {" +
+        "          if (r.top < 0 || r.bottom > vh) {" +
+        "            animateCameraTo(null, elDocTop - (vh - r.height) / 2);" +
+        "          }" +
+        "        } else if (moveDir === 'up' || moveDir === 'down') {" +
         "          animateCameraTo(null, elDocTop - (vh - r.height) / 2);" +
         "        } else {" +
         "          var refY = (nativeTargetY !== null && (Date.now() - nativeTargetTs) < 600) ? nativeTargetY : ((pendingScrollY !== null && pendingScrollContainer === null) ? pendingScrollY : ((scrollInFlight && scrollActiveTarget !== null) ? scrollActiveTarget : curY));" +
@@ -913,7 +922,7 @@ public final class TvNavigationJs {
         "    if (list.length === 0) return false;" +
         "    var vh = window.innerHeight || 720;" +
         "    var player = document.getElementById('rcPlayer') || document.querySelector('iframe[name=\"Player\"]');" +
-        "    if (player && isVisible(player)) { setFocus(player); return true; }" +
+        "    if (player && isVisible(player)) { setFocus(player, 'init'); return true; }" +
         "    var bestCard = null;" +
         "    var bestCardScore = Infinity;" +
         "    for (var i = 0; i < list.length; i++) {" +
@@ -924,7 +933,7 @@ public final class TvNavigationJs {
         "        if (s < bestCardScore) { bestCardScore = s; bestCard = it.el; }" +
         "      }" +
         "    }" +
-        "    if (bestCard) { setFocus(bestCard); return true; }" +
+        "    if (bestCard) { setFocus(bestCard, 'init'); return true; }" +
         "    var best = null;" +
         "    var bestScore = Infinity;" +
         "    for (var j = 0; j < list.length; j++) {" +
@@ -933,7 +942,7 @@ public final class TvNavigationJs {
         "      var s2 = Math.max(0, it2.rect.top) * 2 + Math.max(0, it2.rect.left);" +
         "      if (s2 < bestScore) { bestScore = s2; best = it2.el; }" +
         "    }" +
-        "    setFocus(best || list[0].el);" +
+        "    setFocus(best || list[0].el, 'init');" +
         "    return true;" +
         "  }" +
 

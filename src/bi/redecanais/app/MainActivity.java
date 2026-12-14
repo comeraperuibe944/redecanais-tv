@@ -1309,22 +1309,33 @@ public class MainActivity extends Activity {
         lastEarlyViewportTryMs = now;
         final int seq = pageInspectSeq;
         String vpVal = tvViewportContent;
+        String cssLiteral = JSONObject.quote(TvNavigationJs.TV_STYLE_CSS);
         view.evaluateJavascript(
                 "(function(){try{"
                 + "var t=(document.title||'').toLowerCase();"
                 + "if(t.indexOf('just a moment')!==-1||t.indexOf('um momento')!==-1||t.indexOf('attention required')!==-1)return 'cf';"
                 + "if(document.querySelector('#challenge-form,#challenge-stage,#cf-wrapper,#turnstile-wrapper'))return 'cf';"
                 + "window.__rcTvViewport='" + vpVal + "';"
+                + "var hasVp=false;"
                 + "var vps=document.querySelectorAll('meta[name=\"viewport\"]');"
                 + "if(vps.length>0){"
                 + "  for(var i=1;i<vps.length;i++)vps[i].remove();"
                 + "  vps[0].setAttribute('content',window.__rcTvViewport);"
-                + "  return 'applied';"
-                + "}"
-                + "if(document.head){"
+                + "  hasVp=true;"
+                + "}else if(document.head){"
                 + "  var m=document.createElement('meta');m.name='viewport';m.content=window.__rcTvViewport;"
-                + "  document.head.appendChild(m);return 'created';"
+                + "  document.head.appendChild(m);hasVp=true;"
                 + "}"
+                + "var hasStyle=!!document.getElementById('rc-tv-nav-style');"
+                + "if(!hasStyle){"
+                + "  var target=document.head||document.documentElement;"
+                + "  if(target){"
+                + "    var st=document.createElement('style');st.id='rc-tv-nav-style';"
+                + "    st.textContent=" + cssLiteral + ";"
+                + "    target.appendChild(st);hasStyle=true;"
+                + "  }"
+                + "}"
+                + "if(hasVp&&hasStyle)return (vps.length>0)?'applied':'created';"
                 + "return 'wait';"
                 + "}catch(e){return 'wait';}})()",
                 new ValueCallback<String>() {
