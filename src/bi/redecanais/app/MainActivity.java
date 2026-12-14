@@ -110,7 +110,43 @@ public class MainActivity extends Activity {
         "chatango.com",
         "addthis.com",
         "sharethis.com",
-        "platform.twitter.com"
+        "platform.twitter.com",
+        "adskeeper",
+        "mgid.com",
+        "taboola.com",
+        "outbrain.com",
+        "revcontent.com",
+        "clickadu",
+        "trafficjunky",
+        "trafficstars",
+        "adcash",
+        "onclickalgo",
+        "onclkds",
+        "pushame",
+        "pushwhy",
+        "notifpush",
+        "webpush",
+        "pubfuture",
+        "admaven",
+        "betteradsystem",
+        "bidgear",
+        "galaksion",
+        "richpush",
+        "evadav",
+        "rollerads",
+        "alwingulla",
+        "dolohen",
+        "pemsrv",
+        "magsrv",
+        "realsrv",
+        "dtscout",
+        "acint.net",
+        "statcounter.com",
+        "liveinternet.ru",
+        "hotlog.ru",
+        "facebook.com/tr",
+        "fbevents.js",
+        "mc.yandex.com"
     };
 
     private FrameLayout rootLayout;
@@ -138,6 +174,8 @@ public class MainActivity extends Activity {
     private int pageInspectSeq = 0;
     private boolean userNavigatedOnCurrentPage = false;
     private boolean pageFinishedOnce = false;
+    private long lastMissingInjectMs = 0L;
+    private long pageLoadStartMs = 0L;
     private final ArrayList<String> pageHistory = new ArrayList<String>();
     private boolean navigatingBack = false;
     private String cachedUserAgent = "";
@@ -479,6 +517,21 @@ public class MainActivity extends Activity {
                     if (isBlockedUrl(reqUrl)) {
                         return new WebResourceResponse("text/plain", "utf-8", new ByteArrayInputStream(new byte[0]));
                     }
+                    if (!pageFinishedOnce) {
+                        String host = request.getUrl().getHost();
+                        String path = request.getUrl().getPath();
+                        String lowerHost = host != null ? host.toLowerCase() : "";
+                        String lowerPath = path != null ? path.toLowerCase() : "";
+                        if (!lowerHost.contains("redecanais")
+                                && !lowerPath.endsWith(".jpg") && !lowerPath.endsWith(".jpeg")
+                                && !lowerPath.endsWith(".png") && !lowerPath.endsWith(".webp")
+                                && !lowerPath.endsWith(".gif") && !lowerPath.endsWith(".svg")
+                                && !lowerPath.endsWith(".woff") && !lowerPath.endsWith(".woff2")
+                                && !lowerPath.endsWith(".mp4") && !lowerPath.endsWith(".m3u8")
+                                && !lowerPath.endsWith(".ts")) {
+                            Log.d("RcPerf", "3p +" + (SystemClock.uptimeMillis() - pageLoadStartMs) + "ms " + reqUrl);
+                        }
+                    }
                     maybeCaptureDirectMediaUrl(reqUrl);
                 }
                 return super.shouldInterceptRequest(view, request);
@@ -528,6 +581,8 @@ public class MainActivity extends Activity {
                 httpChallengeDetected = false;
                 userNavigatedOnCurrentPage = false;
                 pageFinishedOnce = false;
+                pageLoadStartMs = SystemClock.uptimeMillis();
+                Log.d("RcPerf", "pageStarted url=" + url);
                 verificationChallengeActive = isCloudflareChallengeUrl(url);
                 stopCursorMovement();
                 handler.removeCallbacks(playerCursorAutoHideRunnable);
@@ -546,12 +601,14 @@ public class MainActivity extends Activity {
             @Override
             public void onPageCommitVisible(WebView view, String url) {
                 super.onPageCommitVisible(view, url);
+                Log.d("RcPerf", "pageCommitVisible +" + (SystemClock.uptimeMillis() - pageLoadStartMs) + "ms url=" + url);
                 inspectPageAndSetupNavigation(view, url, false);
             }
 
             @Override
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
+                Log.d("RcPerf", "pageFinished +" + (SystemClock.uptimeMillis() - pageLoadStartMs) + "ms url=" + url);
                 pageFinishedOnce = true;
                 progressBar.setVisibility(View.GONE);
                 handler.postDelayed(new Runnable() {
@@ -1480,10 +1537,14 @@ public class MainActivity extends Activity {
                             @Override
                             public void onReceiveValue(String value) {
                                 if (value != null && value.contains("missing") && !verificationChallengeActive && webView != null) {
-                                    injectTvNavigationScript();
-                                    webView.evaluateJavascript(
-                                            "window.__rcTvNav ? window.__rcTvNav.move('" + dir + "') : 'none'",
-                                            null);
+                                    long now = SystemClock.uptimeMillis();
+                                    if ((now - lastMissingInjectMs) > 400L) {
+                                        lastMissingInjectMs = now;
+                                        injectTvNavigationScript();
+                                        webView.evaluateJavascript(
+                                                "window.__rcTvNav ? window.__rcTvNav.move('" + dir + "') : 'none'",
+                                                null);
+                                    }
                                 }
                             }
                         });

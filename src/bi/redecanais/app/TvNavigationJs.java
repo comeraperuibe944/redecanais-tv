@@ -39,6 +39,7 @@ public final class TvNavigationJs {
         "      'header.pm-top-head, .pm-top-head, .scroll-to-fixed-fixed {' +" +
         "        'position: relative !important; top: 0 !important; left: 0 !important; width: 100% !important; z-index: 40 !important;' +" +
         "      '}' +" +
+        "      'html, body { scroll-behavior: auto !important; }' +" +
         "      'body { padding-top: 0 !important; padding-bottom: 48px !important; background-color: #141414 !important; overflow-x: hidden; overflow-x: clip !important; }' +" +
         "      '.pm-section-highlighted:not(:has(#rcPlayer)):not(:has(iframe[name=\"Player\"])) { display: none !important; }' +" +
 
@@ -78,8 +79,22 @@ public final class TvNavigationJs {
         "  }" +
 
         "  var currentEl = null;" +
-        "  var lastMoveTs = 0;" +
+        "  var camTargetY = null;" +
+        "  var camCurrentY = 0;" +
+        "  var camContainer = null;" +
+        "  var camRafId = 0;" +
+        "  var camLastTs = 0;" +
+        "  var camPrevActual = -1;" +
+        "  var camStallFrames = 0;" +
+        "  var candCache = null;" +
+        "  var candCacheTs = 0;" +
+        "  var candCacheMenu = false;" +
         "  var lastCleanupTs = 0;" +
+        "  try {" +
+        "    window.addEventListener('touchstart', function() { cancelCamera(); }, { passive: true });" +
+        "    window.addEventListener('wheel', function() { cancelCamera(); }, { passive: true });" +
+        "    window.addEventListener('resize', function() { candCache = null; }, { passive: true });" +
+        "  } catch (e) {}" +
         "  var slidingCarousel = false;" +
         "  var playerFullscreenActive = false;" +
         "  var compatTriggered = false;" +
@@ -171,11 +186,23 @@ public final class TvNavigationJs {
         "    }, 300);" +
         "  }" +
 
+        "  function isTvChannelsListPage() {" +
+        "    try {" +
+        "      var path = (location.pathname || '').toLowerCase();" +
+        "      var href = (location.href || '').toLowerCase();" +
+        "      return path.indexOf('/canais-de-tv') !== -1" +
+        "          || path.indexOf('/tv-ao-vivo') !== -1" +
+        "          || href.indexOf('/canais-de-tv') !== -1;" +
+        "    } catch (e) { return false; }" +
+        "  }" +
+
         "  function applyAutoFullscreenIfPlayer() {" +
+        "    if (isTvChannelsListPage()) return false;" +
         "    var player = document.getElementById('rcPlayer') || document.querySelector('iframe[name=\"Player\"]');" +
         "    if (player) {" +
         "      if (!playerFullscreenActive) {" +
         "        playerFullscreenActive = true;" +
+        "        cancelCamera();" +
         "        document.documentElement.classList.add('rc-tv-fullscreen');" +
         "        clearFocus();" +
         "        try { player.focus(); } catch (e) {}" +
@@ -219,6 +246,7 @@ public final class TvNavigationJs {
         "      return;" +
         "    }" +
         "    lastCleanupTs = Date.now();" +
+        "    candCache = null;" +
         "    try {" +
         "      var trash = document.querySelectorAll('#chat-iframe, #rcFitaInstant, [id^=\"rt-aviso\"], .rt-aviso, .swal2-container, .rc-modal-ui');" +
         "      for (var i = 0; i < trash.length; i++) { trash[i].remove(); }" +
@@ -258,6 +286,7 @@ public final class TvNavigationJs {
         "  }" +
 
         "  function closeOpenOverlays() {" +
+        "    candCache = null;" +
         "    if (isMenuOpen()) {" +
         "      var toggle = document.getElementById('navslide-toggle');" +
         "      if (toggle) { toggle.click(); return true; }" +
@@ -303,6 +332,24 @@ public final class TvNavigationJs {
 
         "  function getCandidates() {" +
         "    var menuOpen = isMenuOpen();" +
+        "    var curScrollY = getDocScrollTop();" +
+        "    if (!menuOpen && candCache && !candCacheMenu && (Date.now() - candCacheTs) < 400) {" +
+        "      var cachedList = [];" +
+        "      for (var ci = 0; ci < candCache.length; ci++) {" +
+        "        var it = candCache[ci];" +
+        "        if (!it.el || !it.el.isConnected) continue;" +
+        "        var top = it.docTop - curScrollY;" +
+        "        var bottom = it.docBottom - curScrollY;" +
+        "        var cy = it.docCy - curScrollY;" +
+        "        cachedList.push({" +
+        "          el: it.el," +
+        "          rect: { top: top, bottom: bottom, left: it.left, right: it.right, width: it.width, height: it.height }," +
+        "          cx: it.cx," +
+        "          cy: cy" +
+        "        });" +
+        "      }" +
+        "      return cachedList;" +
+        "    }" +
         "    var root = menuOpen ? document.getElementById('myNavmenu') : document;" +
         "    var list = [];" +
         "    var seen = new Set();" +
@@ -361,6 +408,25 @@ public final class TvNavigationJs {
         "      add(el);" +
         "    }" +
 
+        "    var cacheArr = [];" +
+        "    for (var li = 0; li < list.length; li++) {" +
+        "      var item = list[li];" +
+        "      var ir = item.rect;" +
+        "      cacheArr.push({" +
+        "        el: item.el," +
+        "        left: ir.left," +
+        "        right: ir.right," +
+        "        width: ir.width," +
+        "        height: ir.height," +
+        "        cx: item.cx," +
+        "        docTop: ir.top + curScrollY," +
+        "        docBottom: ir.bottom + curScrollY," +
+        "        docCy: item.cy + curScrollY" +
+        "      });" +
+        "    }" +
+        "    candCache = cacheArr;" +
+        "    candCacheTs = Date.now();" +
+        "    candCacheMenu = false;" +
         "    return list;" +
         "  }" +
 
@@ -404,33 +470,98 @@ public final class TvNavigationJs {
         "    return null;" +
         "  }" +
 
-        "  function applyDocScroll(y, instant) {" +
+        "  function cancelCamera() {" +
+        "    if (camRafId) {" +
+        "      try { cancelAnimationFrame(camRafId); } catch (e) {}" +
+        "      camRafId = 0;" +
+        "    }" +
+        "    camTargetY = null;" +
+        "    camLastTs = 0;" +
+        "    camPrevActual = -1;" +
+        "    camStallFrames = 0;" +
+        "  }" +
+
+        "  function getDocMaxScroll() {" +
         "    var se = document.scrollingElement || document.documentElement || document.body;" +
-        "    var vh = getViewportHeight();" +
         "    var sh = Math.max(" +
         "      se ? (se.scrollHeight || 0) : 0," +
         "      document.documentElement ? (document.documentElement.scrollHeight || 0) : 0," +
         "      document.body ? (document.body.scrollHeight || 0) : 0" +
         "    );" +
-        "    var maxScroll = Math.max(0, sh - vh);" +
-        "    var clamped = Math.max(0, Math.min(maxScroll, Math.round(y)));" +
-        "    if (instant) {" +
-        "      try { window.scrollTo(0, clamped); } catch (e) {}" +
-        "      try { if (se) se.scrollTop = clamped; } catch (e) {}" +
-        "      try { if (document.documentElement) document.documentElement.scrollTop = clamped; } catch (e) {}" +
-        "      try {" +
-        "        if (document.body && document.body.scrollHeight > document.body.clientHeight + 8) {" +
-        "          document.body.scrollTop = clamped;" +
-        "        }" +
-        "      } catch (e) {}" +
+        "    return Math.max(0, sh - getViewportHeight());" +
+        "  }" +
+
+        "  function applyScrollPos(container, y) {" +
+        "    var rounded = Math.round(y);" +
+        "    if (container) {" +
+        "      container.scrollTop = rounded;" +
+        "      return;" +
+        "    }" +
+        "    var se = document.scrollingElement || document.documentElement;" +
+        "    try { if (se) se.scrollTop = rounded; } catch (e) {}" +
+        "    try { window.scrollTo(0, rounded); } catch (e) {}" +
+        "    try {" +
+        "      if (document.documentElement && document.documentElement !== se) {" +
+        "        document.documentElement.scrollTop = rounded;" +
+        "      }" +
+        "    } catch (e) {}" +
+        "    try {" +
+        "      if (document.body && document.body !== se && document.body.scrollHeight > document.body.clientHeight + 8) {" +
+        "        document.body.scrollTop = rounded;" +
+        "      }" +
+        "    } catch (e) {}" +
+        "  }" +
+
+        "  function stepCamera(ts) {" +
+        "    if (camTargetY === null || playerFullscreenActive) {" +
+        "      cancelCamera();" +
+        "      return;" +
+        "    }" +
+        "    var actual = camContainer ? camContainer.scrollTop : getDocScrollTop();" +
+        "    if (camPrevActual >= 0 && Math.abs(actual - camPrevActual) < 0.5 && Math.abs(camTargetY - actual) > 3) {" +
+        "      camStallFrames++;" +
+        "      if (camStallFrames >= 6) {" +
+        "        cancelCamera();" +
+        "        return;" +
+        "      }" +
         "    } else {" +
-        "      try { window.scrollTo({ top: clamped, left: 0, behavior: 'smooth' }); }" +
-        "      catch (e) { try { window.scrollTo(0, clamped); } catch (e2) {} }" +
+        "      camStallFrames = 0;" +
+        "    }" +
+        "    camPrevActual = actual;" +
+        "    var dt = camLastTs ? Math.min(50, Math.max(4, ts - camLastTs)) : 16.67;" +
+        "    camLastTs = ts;" +
+        "    var diff = camTargetY - camCurrentY;" +
+        "    if (Math.abs(diff) <= 0.8) {" +
+        "      camCurrentY = camTargetY;" +
+        "      applyScrollPos(camContainer, camTargetY);" +
+        "      cancelCamera();" +
+        "      return;" +
+        "    }" +
+        "    var factor = 1 - Math.exp(-dt * 0.011);" +
+        "    camCurrentY += diff * factor;" +
+        "    applyScrollPos(camContainer, camCurrentY);" +
+        "    camRafId = requestAnimationFrame(stepCamera);" +
+        "  }" +
+
+        "  function animateCameraTo(container, targetY) {" +
+        "    var maxS = container ? Math.max(0, container.scrollHeight - container.clientHeight) : getDocMaxScroll();" +
+        "    var clamped = Math.max(0, Math.min(maxS, Math.round(targetY)));" +
+        "    if (container !== camContainer) {" +
+        "      cancelCamera();" +
+        "      camContainer = container;" +
+        "    }" +
+        "    camTargetY = clamped;" +
+        "    if (!camRafId) {" +
+        "      camCurrentY = container ? container.scrollTop : getDocScrollTop();" +
+        "      camLastTs = 0;" +
+        "      camPrevActual = -1;" +
+        "      camStallFrames = 0;" +
+        "      camRafId = requestAnimationFrame(stepCamera);" +
         "    }" +
         "  }" +
 
-        "  function ensureElementInView(el, instant) {" +
-        "    if (!el) return;" +
+        "  function scrollElementComfortably(el) {" +
+        "    if (!el || !el.isConnected) return;" +
         "    try {" +
         "      var nav = el.closest('#myNavmenu');" +
         "      if (nav) {" +
@@ -438,12 +569,7 @@ public final class TvNavigationJs {
         "          var nr = nav.getBoundingClientRect();" +
         "          var er = el.getBoundingClientRect();" +
         "          var navTarget = nav.scrollTop + (er.top - nr.top) - (nr.height - er.height) / 2;" +
-        "          navTarget = Math.max(0, Math.min(nav.scrollHeight - nav.clientHeight, Math.round(navTarget)));" +
-        "          if (instant) nav.scrollTop = navTarget;" +
-        "          else {" +
-        "            try { nav.scrollTo({ top: navTarget, behavior: 'smooth' }); }" +
-        "            catch (eNav) { nav.scrollTop = navTarget; }" +
-        "          }" +
+        "          animateCameraTo(nav, navTarget);" +
         "        }" +
         "        return;" +
         "      }" +
@@ -452,80 +578,40 @@ public final class TvNavigationJs {
         "        var sr = sp.getBoundingClientRect();" +
         "        var er2 = el.getBoundingClientRect();" +
         "        var spTarget = sp.scrollTop + (er2.top - sr.top) - (sr.height - er2.height) / 2;" +
-        "        spTarget = Math.max(0, Math.min(sp.scrollHeight - sp.clientHeight, Math.round(spTarget)));" +
-        "        if (instant) sp.scrollTop = spTarget;" +
-        "        else {" +
-        "          try { sp.scrollTo({ top: spTarget, behavior: 'smooth' }); }" +
-        "          catch (eSp) { sp.scrollTop = spTarget; }" +
-        "        }" +
+        "        animateCameraTo(sp, spTarget);" +
         "        return;" +
         "      }" +
         "      if (el.closest('header.pm-top-head, header')) {" +
-        "        applyDocScroll(0, instant);" +
-        "        return;" +
-        "      }" +
-        "      var vh = getViewportHeight();" +
-        "      var r = el.getBoundingClientRect();" +
-        "      var margin = Math.min(140, vh * 0.22);" +
-        "      if (r.top < margin || r.bottom > vh - margin) {" +
-        "        var targetY = getDocScrollTop() + r.top - (vh - r.height) / 2;" +
-        "        applyDocScroll(targetY, instant);" +
-        "        if (instant) {" +
-        "          var rAfter = el.getBoundingClientRect();" +
-        "          if (rAfter.top < 0 || rAfter.bottom > vh) {" +
-        "            try { el.scrollIntoView({ behavior: 'auto', block: 'center', inline: 'nearest' }); }" +
-        "            catch (eSiv) { try { el.scrollIntoView(true); } catch (eSiv2) {} }" +
-        "          }" +
+        "        animateCameraTo(null, 0);" +
+        "      } else {" +
+        "        var vh = getViewportHeight();" +
+        "        var curY = getDocScrollTop();" +
+        "        var r = el.getBoundingClientRect();" +
+        "        var elDocTop = curY + r.top;" +
+        "        var refY = (camTargetY !== null && camContainer === null) ? camTargetY : curY;" +
+        "        var projTop = elDocTop - refY;" +
+        "        var projBottom = projTop + r.height;" +
+        "        var margin = Math.min(140, vh * 0.22);" +
+        "        if (projTop < margin || projBottom > vh - margin) {" +
+        "          animateCameraTo(null, elDocTop - (vh - r.height) / 2);" +
         "        }" +
         "      }" +
         "    } catch (e) {}" +
-        "  }" +
-
-        "  function scrollElementComfortably(el) {" +
-        "    if (!el) return;" +
-        "    var now = Date.now();" +
-        "    var isRapid = (now - lastMoveTs) < 280;" +
-        "    lastMoveTs = now;" +
-        "    ensureElementInView(el, isRapid);" +
         "    if (window.__rcScrollGuardTimer) {" +
         "      clearTimeout(window.__rcScrollGuardTimer);" +
         "      window.__rcScrollGuardTimer = null;" +
         "    }" +
         "    window.__rcScrollGuardTimer = setTimeout(function() {" +
         "      window.__rcScrollGuardTimer = null;" +
-        "      if (!currentEl || !currentEl.isConnected) return;" +
+        "      if (camRafId !== 0 || !currentEl || !currentEl.isConnected) return;" +
         "      try {" +
-        "        var nav = currentEl.closest('#myNavmenu');" +
-        "        if (nav) {" +
-        "          var nr2 = nav.getBoundingClientRect();" +
-        "          var er3 = currentEl.getBoundingClientRect();" +
-        "          if (er3.top < nr2.top + 8 || er3.bottom > nr2.bottom - 8) {" +
-        "            ensureElementInView(currentEl, true);" +
-        "          }" +
-        "          return;" +
-        "        }" +
-        "        var sp2 = findScrollParent(currentEl);" +
-        "        if (sp2) {" +
-        "          var sr2 = sp2.getBoundingClientRect();" +
-        "          var er4 = currentEl.getBoundingClientRect();" +
-        "          if (er4.top < sr2.top + 8 || er4.bottom > sr2.bottom - 8) {" +
-        "            ensureElementInView(currentEl, true);" +
-        "          }" +
-        "          return;" +
-        "        }" +
         "        var vh2 = getViewportHeight();" +
         "        var r2 = currentEl.getBoundingClientRect();" +
-        "        if (currentEl.closest('header.pm-top-head, header')) {" +
-        "          if (getDocScrollTop() > 4 || r2.top < 0) {" +
-        "            ensureElementInView(currentEl, true);" +
-        "          }" +
-        "          return;" +
-        "        }" +
         "        if (r2.top < 24 || r2.bottom > vh2 - 24) {" +
-        "          ensureElementInView(currentEl, true);" +
+        "          scrollElementComfortably(currentEl);" +
         "        }" +
         "      } catch (e) {}" +
-        "    }, 200);" +
+        "    }, 380);" +
         "  }" +
 
         "  function setFocus(el) {" +
@@ -601,6 +687,7 @@ public final class TvNavigationJs {
         "    slidingCarousel = true;" +
         "    setTimeout(function() {" +
         "      slidingCarousel = false;" +
+        "      candCache = null;" +
         "      var cards = carousel.querySelectorAll('.thumbnail');" +
         "      var pick = null;" +
         "      var bestX = (dir === 'right') ? -Infinity : Infinity;" +
@@ -681,11 +768,9 @@ public final class TvNavigationJs {
         "      return 'moved';" +
         "    }" +
 
-        "    var nowFallback = Date.now();" +
-        "    var rapidFallback = (nowFallback - lastMoveTs) < 280;" +
-        "    lastMoveTs = nowFallback;" +
         "    var step = Math.round(getViewportHeight() * 0.5);" +
-        "    applyDocScroll(getDocScrollTop() + (dir === 'down' ? step : -step), rapidFallback);" +
+        "    var baseY = (camTargetY !== null && camContainer === null) ? camTargetY : getDocScrollTop();" +
+        "    animateCameraTo(null, baseY + (dir === 'down' ? step : -step));" +
         "    return 'scrolled';" +
         "  }" +
 
@@ -706,6 +791,7 @@ public final class TvNavigationJs {
         "    }" +
 
         "    if (el.id === 'navslide-toggle') {" +
+        "      candCache = null;" +
         "      el.click();" +
         "      setTimeout(function() { focusInitial(); }, 250);" +
         "      return JSON.stringify({ action: 'menu' });" +
@@ -757,7 +843,8 @@ public final class TvNavigationJs {
         "    closeOverlay: closeOpenOverlays," +
         "    scrollPage: function(factor) {" +
         "      if (playerFullscreenActive) return;" +
-        "      applyDocScroll(getDocScrollTop() + Math.round(getViewportHeight() * factor), false);" +
+        "      var baseY = (camTargetY !== null && camContainer === null) ? camTargetY : getDocScrollTop();" +
+        "      animateCameraTo(null, baseY + Math.round(getViewportHeight() * factor));" +
         "    }" +
         "  };" +
         "})();";
