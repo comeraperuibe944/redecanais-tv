@@ -14,7 +14,12 @@ public final class TvNavigationJs {
         "#rcFitaInstant, [id^=\"rt-aviso\"], .rt-aviso, [class*=\"rt-aviso\"], " +
         ".pm-watch-later-add, .swal2-container, .rc-modal-ui, " +
         ".container-footer, footer, #chat-iframe, .btn-car-prev, .btn-car-next, " +
-        ".slick-prev, .slick-next, a[href*=\"t.me/\"], a[href*=\"/iptv\"] {" +
+        ".slick-prev, .slick-next, a[href*=\"t.me/\"], a[href*=\"/iptv\"], " +
+        "a[href*=\"redisex\" i], a[href*=\"redesex\" i], a[title*=\"redisex\" i], a[title*=\"redesex\" i], " +
+        "a:has(img[src*=\"redisex\" i]), a:has(img[src*=\"redesex\" i]), " +
+        "a:has(img[alt*=\"redisex\" i]), a:has(img[alt*=\"redesex\" i]), " +
+        "header a[href*=\"sex\" i], header a:has(img[src*=\"sex\" i]), header a:has(img[alt*=\"sex\" i]), " +
+        ".pm-top-head a[href*=\"sex\" i], .pm-top-head a:has(img[src*=\"sex\" i]), .pm-top-head a:has(img[alt*=\"sex\" i]) {" +
           "display: none !important; visibility: hidden !important; pointer-events: none !important;" +
         "}" +
 
@@ -263,7 +268,7 @@ public final class TvNavigationJs {
         "    lastCleanupTs = Date.now();" +
         "    candCache = null;" +
         "    try {" +
-        "      var trash = document.querySelectorAll('#chat-iframe, #rcFitaInstant, [id^=\"rt-aviso\"], .rt-aviso, .swal2-container, .rc-modal-ui');" +
+        "      var trash = document.querySelectorAll('#chat-iframe, #rcFitaInstant, [id^=\"rt-aviso\"], .rt-aviso, .swal2-container, .rc-modal-ui, a[href*=\"redisex\" i], a[href*=\"redesex\" i], header a[href*=\"sex\" i], .pm-top-head a[href*=\"sex\" i]');" +
         "      for (var i = 0; i < trash.length; i++) { trash[i].remove(); }" +
         "      var fixed = document.querySelectorAll('.scroll-to-fixed-fixed');" +
         "      for (var j = 0; j < fixed.length; j++) { fixed[j].classList.remove('scroll-to-fixed-fixed'); fixed[j].style.position = 'relative'; fixed[j].style.top = '0'; }" +
@@ -579,7 +584,7 @@ public final class TvNavigationJs {
         "      var absHref = (a.href || '').trim();" +
         "      var low = (absHref || rawHref).toLowerCase();" +
         "      if (!rawHref || rawHref === '#' || low.indexOf('javascript:') === 0 || low.indexOf('mailto:') === 0) return true;" +
-        "      if (low.indexOf('t.me/') !== -1 || low.indexOf('/iptv') !== -1 || low.indexOf('/filmes') !== -1" +
+        "      if (low.indexOf('t.me/') !== -1 || low.indexOf('/iptv') !== -1 || low.indexOf('redisex') !== -1 || low.indexOf('redesex') !== -1 || low.indexOf('/filmes') !== -1" +
         "          || low.indexOf('/series') !== -1 || low.indexOf('/animes') !== -1 || low.indexOf('/desenhos') !== -1" +
         "          || low.indexOf('/novelas') !== -1 || low.indexOf('/categorias') !== -1 || low.indexOf('/browse-') !== -1" +
         "          || low.indexOf('/busca') !== -1 || low.indexOf('/search') !== -1 || low.indexOf('/login') !== -1" +
