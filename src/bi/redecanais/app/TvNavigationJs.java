@@ -83,6 +83,8 @@ public final class TvNavigationJs {
         "  var scrollFlightTimer = 0;" +
         "  var scrollActiveTarget = null;" +
         "  var queuedVertDir = null;" +
+        "  var nativeTargetY = null;" +
+        "  var nativeTargetTs = 0;" +
         "  var currentTvChannelIdx = -1;" +
         "  var candCache = null;" +
         "  var candCacheTs = 0;" +
@@ -733,6 +735,13 @@ public final class TvNavigationJs {
         "    queuedVertDir = null;" +
         "    pendingScrollY = null;" +
         "    pendingScrollContainer = null;" +
+        "    nativeTargetY = null;" +
+        "    nativeTargetTs = 0;" +
+        "    try {" +
+        "      if (window.AndroidCompat && window.AndroidCompat.cancelSmoothScroll) {" +
+        "        window.AndroidCompat.cancelSmoothScroll();" +
+        "      }" +
+        "    } catch (e) {}" +
         "  }" +
 
         "  function getDocMaxScroll() {" +
@@ -798,6 +807,21 @@ public final class TvNavigationJs {
         "  }" +
 
         "  function animateCameraTo(container, targetY) {" +
+        "    if (!container && window.AndroidCompat && window.AndroidCompat.smoothScrollTo) {" +
+        "      var maxS = getDocMaxScroll();" +
+        "      var clamped = Math.max(0, Math.min(maxS, Math.round(targetY)));" +
+        "      var vw = window.innerWidth || document.documentElement.clientWidth || 1280;" +
+        "      var se = document.scrollingElement || document.documentElement || document.body;" +
+        "      var docH = Math.max(" +
+        "        se ? (se.scrollHeight || 0) : 0," +
+        "        document.documentElement ? (document.documentElement.scrollHeight || 0) : 0," +
+        "        document.body ? (document.body.scrollHeight || 0) : 0" +
+        "      );" +
+        "      nativeTargetY = clamped;" +
+        "      nativeTargetTs = Date.now();" +
+        "      window.AndroidCompat.smoothScrollTo(clamped, vw, docH);" +
+        "      return;" +
+        "    }" +
         "    if (scrollInFlight) {" +
         "      pendingScrollContainer = container;" +
         "      pendingScrollY = targetY;" +
@@ -808,7 +832,7 @@ public final class TvNavigationJs {
         "    fireSmoothScroll(container, targetY);" +
         "  }" +
 
-        "  function scrollElementComfortably(el) {" +
+        "  function scrollElementComfortably(el, moveDir) {" +
         "    if (!el || !el.isConnected) return;" +
         "    try {" +
         "      var nav = el.closest('#myNavmenu');" +
@@ -836,12 +860,16 @@ public final class TvNavigationJs {
         "        var curY = getDocScrollTop();" +
         "        var r = el.getBoundingClientRect();" +
         "        var elDocTop = curY + r.top;" +
-        "        var refY = (pendingScrollY !== null && pendingScrollContainer === null) ? pendingScrollY : ((scrollInFlight && scrollActiveTarget !== null) ? scrollActiveTarget : curY);" +
-        "        var projTop = elDocTop - refY;" +
-        "        var projBottom = projTop + r.height;" +
-        "        var margin = Math.min(140, vh * 0.22);" +
-        "        if (projTop < margin || projBottom > vh - margin) {" +
+        "        if (moveDir === 'up' || moveDir === 'down') {" +
         "          animateCameraTo(null, elDocTop - (vh - r.height) / 2);" +
+        "        } else {" +
+        "          var refY = (nativeTargetY !== null && (Date.now() - nativeTargetTs) < 600) ? nativeTargetY : ((pendingScrollY !== null && pendingScrollContainer === null) ? pendingScrollY : ((scrollInFlight && scrollActiveTarget !== null) ? scrollActiveTarget : curY));" +
+        "          var projTop = elDocTop - refY;" +
+        "          var projBottom = projTop + r.height;" +
+        "          var margin = Math.min(140, vh * 0.22);" +
+        "          if (projTop < margin || projBottom > vh - margin) {" +
+        "            animateCameraTo(null, elDocTop - (vh - r.height) / 2);" +
+        "          }" +
         "        }" +
         "      }" +
         "    } catch (e) {}" +
@@ -851,18 +879,18 @@ public final class TvNavigationJs {
         "    }" +
         "    window.__rcScrollGuardTimer = setTimeout(function() {" +
         "      window.__rcScrollGuardTimer = null;" +
-        "      if (scrollInFlight || pendingScrollY !== null || !currentEl || !currentEl.isConnected || playerFullscreenActive) return;" +
+        "      if (scrollInFlight || pendingScrollY !== null || (nativeTargetY !== null && (Date.now() - nativeTargetTs) < 650) || !currentEl || !currentEl.isConnected || playerFullscreenActive) return;" +
         "      try {" +
         "        var vh2 = getViewportHeight();" +
         "        var r2 = currentEl.getBoundingClientRect();" +
         "        if (r2.top < 20 || r2.bottom > vh2 - 20) {" +
-        "          fireSmoothScroll(null, getDocScrollTop() + r2.top - (vh2 - r2.height) / 2);" +
+        "          animateCameraTo(null, getDocScrollTop() + r2.top - (vh2 - r2.height) / 2);" +
         "        }" +
         "      } catch (e) {}" +
         "    }, 480);" +
         "  }" +
 
-        "  function setFocus(el) {" +
+        "  function setFocus(el, moveDir) {" +
         "    if (!el) return;" +
         "    clearFocus();" +
         "    currentEl = el;" +
@@ -872,7 +900,7 @@ public final class TvNavigationJs {
         "        document.activeElement.blur();" +
         "      }" +
         "    } catch (e) {}" +
-        "    scrollElementComfortably(el);" +
+        "    scrollElementComfortably(el, moveDir);" +
         "  }" +
 
         "  function focusInitial() {" +
@@ -952,7 +980,8 @@ public final class TvNavigationJs {
 
         "  function findNext(dir) {" +
         "    if (slidingCarousel) return 'sliding';" +
-        "    if ((dir === 'up' || dir === 'down') && scrollInFlight) {" +
+        "    var hasNativeSpring = !!(window.AndroidCompat && window.AndroidCompat.smoothScrollTo);" +
+        "    if ((dir === 'up' || dir === 'down') && scrollInFlight && !hasNativeSpring) {" +
         "      queuedVertDir = dir;" +
         "      return 'queued';" +
         "    }" +
@@ -985,7 +1014,7 @@ public final class TvNavigationJs {
         "        var dist = Math.abs(dx) + Math.abs(c.cy - cy) * 0.5;" +
         "        if (dist < bestScore) { bestScore = dist; best = c.el; }" +
         "      }" +
-        "      if (best) { setFocus(best); return 'moved'; }" +
+        "      if (best) { setFocus(best, dir); return 'moved'; }" +
         "      if (trySlideCarousel(dir)) return 'carousel';" +
         "      return 'edge';" +
         "    }" +
@@ -1019,12 +1048,12 @@ public final class TvNavigationJs {
         "    }" +
 
         "    if (best) {" +
-        "      setFocus(best);" +
+        "      setFocus(best, dir);" +
         "      return 'moved';" +
         "    }" +
 
         "    var step = Math.round(getViewportHeight() * 0.5);" +
-        "    var baseY = (pendingScrollY !== null && pendingScrollContainer === null) ? pendingScrollY : ((scrollInFlight && scrollActiveTarget !== null) ? scrollActiveTarget : getDocScrollTop());" +
+        "    var baseY = (nativeTargetY !== null && (Date.now() - nativeTargetTs) < 600) ? nativeTargetY : ((pendingScrollY !== null && pendingScrollContainer === null) ? pendingScrollY : ((scrollInFlight && scrollActiveTarget !== null) ? scrollActiveTarget : getDocScrollTop()));" +
         "    animateCameraTo(null, baseY + (dir === 'down' ? step : -step));" +
         "    return 'scrolled';" +
         "  }" +
@@ -1100,7 +1129,7 @@ public final class TvNavigationJs {
         "    isTvChannelsPage: isTvChannelsListPage," +
         "    scrollPage: function(factor) {" +
         "      if (playerFullscreenActive) return;" +
-        "      var baseY = (pendingScrollY !== null && pendingScrollContainer === null) ? pendingScrollY : ((scrollInFlight && scrollActiveTarget !== null) ? scrollActiveTarget : getDocScrollTop());" +
+        "      var baseY = (nativeTargetY !== null && (Date.now() - nativeTargetTs) < 600) ? nativeTargetY : ((pendingScrollY !== null && pendingScrollContainer === null) ? pendingScrollY : ((scrollInFlight && scrollActiveTarget !== null) ? scrollActiveTarget : getDocScrollTop()));" +
         "      animateCameraTo(null, baseY + Math.round(getViewportHeight() * factor));" +
         "    }" +
         "  };" +

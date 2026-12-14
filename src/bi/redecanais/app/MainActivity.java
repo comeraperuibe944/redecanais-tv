@@ -16,6 +16,7 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.util.Log;
 import android.util.TypedValue;
+import android.view.Choreographer;
 import android.view.Gravity;
 import android.view.InputDevice;
 import android.view.KeyEvent;
@@ -259,6 +260,112 @@ public class MainActivity extends Activity {
             handler.postDelayed(this, CURSOR_TICK_MS);
         }
     };
+
+    private boolean springScrollRunning = false;
+    private float springCamY = 0f;
+    private float springCamVel = 0f;
+    private float springTargetY = 0f;
+    private float springMaxVel = 2200f;
+    private long springLastFrameNanos = 0L;
+    private int springPrevScrollY = -1;
+    private int springStallFrames = 0;
+
+    private final Choreographer.FrameCallback springFrameCallback = new Choreographer.FrameCallback() {
+        @Override
+        public void doFrame(long frameTimeNanos) {
+            if (!springScrollRunning || isFinishing() || webView == null) {
+                cancelNativeSmoothScroll();
+                return;
+            }
+            int actualScrollY = webView.getScrollY();
+            if (springPrevScrollY >= 0 && actualScrollY == springPrevScrollY
+                    && Math.abs(springTargetY - actualScrollY) > 4f) {
+                springStallFrames++;
+                if (springStallFrames >= 6) {
+                    cancelNativeSmoothScroll();
+                    return;
+                }
+            } else {
+                springStallFrames = 0;
+            }
+            springPrevScrollY = actualScrollY;
+
+            float dt = (springLastFrameNanos > 0L)
+                    ? (frameTimeNanos - springLastFrameNanos) / 1_000_000_000f
+                    : (1f / 60f);
+            if (dt < 0.004f) dt = 0.004f;
+            if (dt > 0.05f) dt = 0.05f;
+            springLastFrameNanos = frameTimeNanos;
+
+            // Critically damped spring (omega = 12.5 rad/s): C1 velocity-continuous, zero overshoot
+            float omega = 12.5f;
+            float x = springCamY - springTargetY;
+            float exp = (float) Math.exp(-omega * dt);
+            float nextX = (x + (springCamVel + omega * x) * dt) * exp;
+            float nextVel = (springCamVel - (springCamVel + omega * x) * omega * dt) * exp;
+
+            // Clamp speed so 1GB RAM TV GPU tile pre-paint never falls behind
+            float newCamY;
+            if (nextVel > springMaxVel) {
+                nextVel = springMaxVel;
+                newCamY = Math.min(springTargetY, springCamY + nextVel * dt);
+            } else if (nextVel < -springMaxVel) {
+                nextVel = -springMaxVel;
+                newCamY = Math.max(springTargetY, springCamY + nextVel * dt);
+            } else {
+                newCamY = springTargetY + nextX;
+            }
+
+            springCamY = newCamY;
+            springCamVel = nextVel;
+
+            if (Math.abs(springCamY - springTargetY) <= 0.75f && Math.abs(springCamVel) < 15f) {
+                springCamY = springTargetY;
+                webView.scrollTo(webView.getScrollX(), Math.max(0, Math.round(springTargetY)));
+                cancelNativeSmoothScroll();
+                return;
+            }
+
+            webView.scrollTo(webView.getScrollX(), Math.max(0, Math.round(springCamY)));
+            Choreographer.getInstance().postFrameCallback(this);
+        }
+    };
+
+    private void startNativeSmoothScroll(float cssTargetY, float cssViewportWidth, float cssDocHeight) {
+        if (webView == null || webView.getWidth() <= 0) return;
+        float scale = (cssViewportWidth > 0f) ? (webView.getWidth() / cssViewportWidth) : density;
+        if (scale <= 0.1f || scale > 8f) scale = density;
+        int maxPx = Math.max(0, Math.round(cssDocHeight * scale) - webView.getHeight());
+        float targetPx = Math.max(0f, Math.min(maxPx, cssTargetY * scale));
+        springMaxVel = 2200f * scale;
+        if (!springScrollRunning) {
+            int curY = webView.getScrollY();
+            if (Math.abs(targetPx - curY) <= 2f) return;
+            springCamY = curY;
+            springCamVel = 0f;
+            springTargetY = targetPx;
+            springLastFrameNanos = 0L;
+            springPrevScrollY = -1;
+            springStallFrames = 0;
+            springScrollRunning = true;
+            Choreographer.getInstance().postFrameCallback(springFrameCallback);
+        } else {
+            // Preserve current position & velocity (C1 continuous retargeting - zero stops/jumps!)
+            springTargetY = targetPx;
+            springStallFrames = 0;
+        }
+    }
+
+    private void cancelNativeSmoothScroll() {
+        if (springScrollRunning) {
+            springScrollRunning = false;
+            Choreographer.getInstance().removeFrameCallback(springFrameCallback);
+        }
+        springCamVel = 0f;
+        springLastFrameNanos = 0L;
+        springPrevScrollY = -1;
+        springStallFrames = 0;
+    }
 
     private final Runnable hideHudRunnable = new Runnable() {
         @Override
@@ -589,6 +696,7 @@ public class MainActivity extends Activity {
                 userNavigatedOnCurrentPage = false;
                 pageFinishedOnce = false;
                 tvNavInstalledOnCurrentPage = false;
+                cancelNativeSmoothScroll();
                 pageLoadStartMs = SystemClock.uptimeMillis();
                 Log.d("RcPerf", "pageStarted url=" + url);
                 verificationChallengeActive = isCloudflareChallengeUrl(url);
@@ -772,6 +880,27 @@ public class MainActivity extends Activity {
 
     private class CompatBridge {
         @JavascriptInterface
+        public void smoothScrollTo(final float cssTargetY, final float cssViewportWidth, final float cssDocHeight) {
+            handler.post(new Runnable() {
+                @Override
+                public void run() {
+                    if (isFinishing() || webView == null || playerFullscreen || cursorMode || verificationChallengeActive) return;
+                    startNativeSmoothScroll(cssTargetY, cssViewportWidth, cssDocHeight);
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void cancelSmoothScroll() {
+            handler.post(new Runnable() {
+                @Override
+                public void run() {
+                    cancelNativeSmoothScroll();
+                }
+            });
+        }
+
+        @JavascriptInterface
         public void launchCompatPlayer(final String videoSrc, final String dataAntigoPath,
                                        final String iframeSrc, final String pageUrl, final String title) {
             final String ua = cachedUserAgent;
@@ -781,6 +910,7 @@ public class MainActivity extends Activity {
                 public void run() {
                     if (isFinishing() || nativeVideoOverlay == null) return;
                     if (nativeVideoOverlay.isActive() && !compatLaunching) return;
+                    cancelNativeSmoothScroll();
                     final int seq = ++compatLaunchSeq;
                     compatLaunching = true;
                     stopCursorMovement();
@@ -1159,6 +1289,7 @@ public class MainActivity extends Activity {
                         if (active && !playerFullscreen) {
                             playerFullscreen = true;
                             cursorMode = false;
+                            cancelNativeSmoothScroll();
                             stopCursorMovement();
                             if (cursorOverlay != null) cursorOverlay.setCursorVisible(false);
                             getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -1274,6 +1405,7 @@ public class MainActivity extends Activity {
             return;
         }
         cursorMode = !cursorMode;
+        cancelNativeSmoothScroll();
         stopCursorMovement();
         cursorOverlay.setCursorVisible(cursorMode);
         if (cursorMode) {
@@ -1423,6 +1555,7 @@ public class MainActivity extends Activity {
     @Override
     public boolean dispatchTouchEvent(MotionEvent ev) {
         if (!dispatchingSyntheticTouch && ev.getAction() == MotionEvent.ACTION_DOWN) {
+            cancelNativeSmoothScroll();
             if (cursorMode) {
                 cursorMode = false;
                 stopCursorMovement();
@@ -1446,6 +1579,7 @@ public class MainActivity extends Activity {
     }
 
     private void zapTvChannel(final int delta) {
+        cancelNativeSmoothScroll();
         if (customView != null) {
             exitFullscreenVideo();
         }
@@ -1639,7 +1773,7 @@ public class MainActivity extends Activity {
                 userNavigatedOnCurrentPage = true;
                 if (keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
                     long nowKey = SystemClock.uptimeMillis();
-                    if (event.getRepeatCount() > 0 && (nowKey - lastDpadVertKeyMs) < 160L) {
+                    if (event.getRepeatCount() > 0 && (nowKey - lastDpadVertKeyMs) < 140L) {
                         return true;
                     }
                     lastDpadVertKeyMs = nowKey;
@@ -1791,6 +1925,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onPause() {
+        cancelNativeSmoothScroll();
         stopCursorMovement();
         handler.removeCallbacks(okLongPressRunnable);
         flushCookies();
@@ -1805,6 +1940,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        cancelNativeSmoothScroll();
         stopCursorMovement();
         handler.removeCallbacksAndMessages(null);
         if (webView != null) {
