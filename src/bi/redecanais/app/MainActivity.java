@@ -146,7 +146,10 @@ public class MainActivity extends Activity {
         "hotlog.ru",
         "facebook.com/tr",
         "fbevents.js",
-        "mc.yandex.com"
+        "mc.yandex.com",
+        "waust.at",
+        "cloudflareinsights.com",
+        "scrolltofixed"
     };
 
     private FrameLayout rootLayout;
@@ -174,6 +177,7 @@ public class MainActivity extends Activity {
     private int pageInspectSeq = 0;
     private boolean userNavigatedOnCurrentPage = false;
     private boolean pageFinishedOnce = false;
+    private boolean tvNavInstalledOnCurrentPage = false;
     private long lastMissingInjectMs = 0L;
     private long pageLoadStartMs = 0L;
     private final ArrayList<String> pageHistory = new ArrayList<String>();
@@ -478,7 +482,7 @@ public class MainActivity extends Activity {
 
         if (isTvDevice) {
             int screenW = getResources().getDisplayMetrics().widthPixels;
-            int initialScalePct = Math.max(50, Math.min(150, Math.round((screenW * 100f) / 1360f)));
+            int initialScalePct = Math.max(50, Math.min(150, Math.round((screenW * 100f) / 1280f)));
             webView.setInitialScale(initialScalePct);
         }
 
@@ -522,14 +526,15 @@ public class MainActivity extends Activity {
                         String path = request.getUrl().getPath();
                         String lowerHost = host != null ? host.toLowerCase() : "";
                         String lowerPath = path != null ? path.toLowerCase() : "";
-                        if (!lowerHost.contains("redecanais")
+                        if ((!lowerHost.contains("redecanais")
                                 && !lowerPath.endsWith(".jpg") && !lowerPath.endsWith(".jpeg")
                                 && !lowerPath.endsWith(".png") && !lowerPath.endsWith(".webp")
                                 && !lowerPath.endsWith(".gif") && !lowerPath.endsWith(".svg")
                                 && !lowerPath.endsWith(".woff") && !lowerPath.endsWith(".woff2")
                                 && !lowerPath.endsWith(".mp4") && !lowerPath.endsWith(".m3u8")
-                                && !lowerPath.endsWith(".ts")) {
-                            Log.d("RcPerf", "3p +" + (SystemClock.uptimeMillis() - pageLoadStartMs) + "ms " + reqUrl);
+                                && !lowerPath.endsWith(".ts"))
+                                || lowerPath.endsWith(".js")) {
+                            Log.d("RcPerf", "res +" + (SystemClock.uptimeMillis() - pageLoadStartMs) + "ms " + reqUrl);
                         }
                     }
                     maybeCaptureDirectMediaUrl(reqUrl);
@@ -581,6 +586,7 @@ public class MainActivity extends Activity {
                 httpChallengeDetected = false;
                 userNavigatedOnCurrentPage = false;
                 pageFinishedOnce = false;
+                tvNavInstalledOnCurrentPage = false;
                 pageLoadStartMs = SystemClock.uptimeMillis();
                 Log.d("RcPerf", "pageStarted url=" + url);
                 verificationChallengeActive = isCloudflareChallengeUrl(url);
@@ -616,8 +622,23 @@ public class MainActivity extends Activity {
                     public void run() {
                         flushCookies();
                     }
-                }, 600L);
-                inspectPageAndSetupNavigation(view, url, true);
+                }, 1500L);
+                if (!tvNavInstalledOnCurrentPage) {
+                    inspectPageAndSetupNavigation(view, url, true);
+                } else if (isTvDevice && !cursorMode && !userNavigatedOnCurrentPage
+                        && !verificationChallengeActive && !httpChallengeDetected) {
+                    final int seq = pageInspectSeq;
+                    handler.postDelayed(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (webView != null && !userNavigatedOnCurrentPage && !cursorMode
+                                    && !verificationChallengeActive && !httpChallengeDetected
+                                    && seq == pageInspectSeq) {
+                                webView.evaluateJavascript("if (window.__rcTvNav) window.__rcTvNav.focusIfNone();", null);
+                            }
+                        }
+                    }, 300L);
+                }
             }
 
             @Override
@@ -1059,6 +1080,7 @@ public class MainActivity extends Activity {
 
     private void injectTvNavigationScript() {
         if (webView != null) {
+            tvNavInstalledOnCurrentPage = true;
             webView.evaluateJavascript(TvNavigationJs.INJECT_SCRIPT, null);
         }
     }
