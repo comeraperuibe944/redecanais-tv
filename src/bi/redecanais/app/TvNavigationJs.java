@@ -79,8 +79,10 @@ public final class TvNavigationJs {
         "  var currentEl = null;" +
         "  var pendingScrollY = null;" +
         "  var pendingScrollContainer = null;" +
-        "  var lastScrollCallTs = 0;" +
-        "  var scrollCoalesceTimer = 0;" +
+        "  var scrollInFlight = false;" +
+        "  var scrollFlightTimer = 0;" +
+        "  var scrollActiveTarget = null;" +
+        "  var currentTvChannelIdx = -1;" +
         "  var candCache = null;" +
         "  var candCacheTs = 0;" +
         "  var candCacheMenu = false;" +
@@ -88,6 +90,7 @@ public final class TvNavigationJs {
         "  try {" +
         "    window.addEventListener('touchstart', function() { cancelCamera(); }, { passive: true });" +
         "    window.addEventListener('wheel', function() { cancelCamera(); }, { passive: true });" +
+        "    window.addEventListener('scrollend', function() { onScrollFlightDone(); }, { passive: true });" +
         "    window.addEventListener('resize', function() { candCache = null; }, { passive: true });" +
         "  } catch (e) {}" +
         "  var slidingCarousel = false;" +
@@ -192,7 +195,6 @@ public final class TvNavigationJs {
         "  }" +
 
         "  function applyAutoFullscreenIfPlayer() {" +
-        "    if (isTvChannelsListPage()) return false;" +
         "    var player = document.getElementById('rcPlayer') || document.querySelector('iframe[name=\"Player\"]');" +
         "    if (player) {" +
         "      if (!playerFullscreenActive) {" +
@@ -473,11 +475,170 @@ public final class TvNavigationJs {
         "    return null;" +
         "  }" +
 
-        "  function cancelCamera() {" +
-        "    if (scrollCoalesceTimer) {" +
-        "      clearTimeout(scrollCoalesceTimer);" +
-        "      scrollCoalesceTimer = 0;" +
+        "  function getChannelLabel(el, href) {" +
+        "    var raw = '';" +
+        "    try {" +
+        "      raw = el.getAttribute('title') || el.getAttribute('data-title') || el.getAttribute('data-name') || el.textContent || '';" +
+        "      raw = raw.replace(/\\s+/g, ' ').trim();" +
+        "      if (!raw) {" +
+        "        var img = el.querySelector('img[alt], img[title]');" +
+        "        if (img) raw = (img.getAttribute('alt') || img.getAttribute('title') || '').replace(/\\s+/g, ' ').trim();" +
+        "      }" +
+        "      if (!raw && href) {" +
+        "        var clean = href.split('?')[0].split('#')[0];" +
+        "        var parts = clean.split('/');" +
+        "        for (var pi = parts.length - 1; pi >= 0; pi--) {" +
+        "          if (parts[pi]) { raw = parts[pi].replace(/[-_]+/g, ' ').replace(/\\.html?$/i, '').trim(); break; }" +
+        "        }" +
+        "      }" +
+        "    } catch (e) {}" +
+        "    if (raw.length > 42) raw = raw.substring(0, 39) + '...';" +
+        "    return raw;" +
+        "  }" +
+
+        "  function collectTvChannels() {" +
+        "    var list = [];" +
+        "    var seenEl = new Set();" +
+        "    var seenHref = new Set();" +
+        "    function addEl(el, isTargetPlayer) {" +
+        "      if (!el || seenEl.has(el) || el.id === 'rcPlayer' || el.id === 'chat-iframe') return;" +
+        "      var href = el.getAttribute('href') || '';" +
+        "      var absHref = el.href || '';" +
+        "      var low = (absHref || href).toLowerCase();" +
+        "      if (el.tagName === 'A') {" +
+        "        if (!href || href === '#' || low.indexOf('javascript:') === 0 || low.indexOf('t.me/') !== -1 || low.indexOf('/iptv') !== -1) return;" +
+        "      }" +
+        "      var dataUrl = el.getAttribute('data-src') || el.getAttribute('data-url') || el.getAttribute('data-player') || '';" +
+        "      var key = absHref || dataUrl;" +
+        "      if (key && seenHref.has(key)) return;" +
+        "      seenEl.add(el);" +
+        "      if (key) seenHref.add(key);" +
+        "      list.push({" +
+        "        type: 'el'," +
+        "        el: el," +
+        "        href: absHref," +
+        "        dataUrl: dataUrl," +
+        "        targetPlayer: !!isTargetPlayer," +
+        "        name: getChannelLabel(el, absHref || dataUrl)" +
+        "      });" +
         "    }" +
+        "    var playerLinks = document.querySelectorAll('a[target=\"Player\"], a[target=\"player\"]');" +
+        "    for (var i = 0; i < playerLinks.length; i++) addEl(playerLinks[i], true);" +
+        "    var clickables = document.querySelectorAll('[data-src], [data-url], [data-player], [data-canal], [data-channel], [onclick*=\"Player\"], [onclick*=\"rcPlayer\"], [onclick*=\"canal\"], [onclick*=\"channel\"]');" +
+        "    for (var j = 0; j < clickables.length; j++) addEl(clickables[j], false);" +
+        "    var selects = document.querySelectorAll('#content select, main select, select');" +
+        "    for (var s = 0; s < selects.length; s++) {" +
+        "      var sel = selects[s];" +
+        "      if (sel.options && sel.options.length >= 3) {" +
+        "        for (var oi = 0; oi < sel.options.length; oi++) {" +
+        "          var opt = sel.options[oi];" +
+        "          if (!opt.value && oi === 0) continue;" +
+        "          list.push({" +
+        "            type: 'select'," +
+        "            select: sel," +
+        "            optionIndex: oi," +
+        "            href: opt.value || ''," +
+        "            name: (opt.text || '').replace(/\\s+/g, ' ').trim()" +
+        "          });" +
+        "        }" +
+        "        break;" +
+        "      }" +
+        "    }" +
+        "    if (list.length === 0 && isTvChannelsListPage()) {" +
+        "      var links = document.querySelectorAll('#content .thumbnail a[href], #content a[href], main a[href]');" +
+        "      for (var k = 0; k < links.length; k++) {" +
+        "        var a = links[k];" +
+        "        if (a.closest('header, .pm-top-head, footer, .container-footer, #myNavmenu')) continue;" +
+        "        var lhref = (a.href || '').toLowerCase();" +
+        "        if (lhref.indexOf('/filmes') !== -1 || lhref.indexOf('/series') !== -1 || lhref.indexOf('/animes') !== -1" +
+        "            || lhref.indexOf('/desenhos') !== -1 || lhref.indexOf('/novelas') !== -1 || lhref.indexOf('/categorias') !== -1" +
+        "            || lhref.indexOf('/busca') !== -1 || lhref.indexOf('/search') !== -1 || lhref.indexOf('/login') !== -1" +
+        "            || lhref.indexOf('/register') !== -1 || lhref.indexOf('?page=') !== -1 || lhref.indexOf('/page/') !== -1) continue;" +
+        "        addEl(a, false);" +
+        "      }" +
+        "    }" +
+        "    return list;" +
+        "  }" +
+
+        "  function switchTvChannel(delta) {" +
+        "    var channels = collectTvChannels();" +
+        "    if (!channels || channels.length === 0) {" +
+        "      return JSON.stringify({ ok: false, reason: 'no_channels' });" +
+        "    }" +
+        "    var player = document.getElementById('rcPlayer') || document.querySelector('iframe[name=\"Player\"]');" +
+        "    var curIdx = currentTvChannelIdx;" +
+        "    if (curIdx < 0 || curIdx >= channels.length) {" +
+        "      var pSrc = '';" +
+        "      try { pSrc = player ? (player.getAttribute('data-antigo') || player.getAttribute('src') || '') : ''; } catch (e) {}" +
+        "      var locHref = (location.href || '').split('#')[0];" +
+        "      for (var i = 0; i < channels.length; i++) {" +
+        "        var c = channels[i];" +
+        "        if (c.type === 'select') {" +
+        "          if (c.select.selectedIndex === c.optionIndex) { curIdx = i; break; }" +
+        "        } else {" +
+        "          if (pSrc && ((c.href && c.href.indexOf(pSrc) !== -1) || (c.dataUrl && c.dataUrl.indexOf(pSrc) !== -1))) { curIdx = i; break; }" +
+        "          if (c.href && c.href.split('#')[0] === locHref) { curIdx = i; break; }" +
+        "          if (c.el.classList && (c.el.classList.contains('active') || c.el.classList.contains('selected'))) { curIdx = i; break; }" +
+        "        }" +
+        "      }" +
+        "    }" +
+        "    if (curIdx < 0) {" +
+        "      try {" +
+        "        var saved = parseInt(sessionStorage.getItem('__rcTvChIdx') || '-1', 10);" +
+        "        if (!isNaN(saved) && saved >= 0 && saved < channels.length) curIdx = saved;" +
+        "      } catch (e) {}" +
+        "    }" +
+        "    if (curIdx < 0) curIdx = 0;" +
+        "    var nextIdx = (curIdx + delta + channels.length) % channels.length;" +
+        "    currentTvChannelIdx = nextIdx;" +
+        "    try { sessionStorage.setItem('__rcTvChIdx', String(nextIdx)); } catch (e) {}" +
+        "    var ch = channels[nextIdx];" +
+        "    compatConfirmed = false;" +
+        "    compatTriggered = false;" +
+        "    lastTriedSig = '';" +
+        "    if (window.__rcCompatPoll) { clearInterval(window.__rcCompatPoll); window.__rcCompatPoll = null; }" +
+        "    try {" +
+        "      if (ch.type === 'select') {" +
+        "        ch.select.selectedIndex = ch.optionIndex;" +
+        "        ch.select.dispatchEvent(new Event('change', { bubbles: true }));" +
+        "        setTimeout(function() { attachCompatWatchers(); }, 150);" +
+        "      } else if (ch.targetPlayer && ch.href) {" +
+        "        var prevP = player ? (player.src || '') : '';" +
+        "        try { ch.el.click(); } catch (eClick) {}" +
+        "        setTimeout(function() {" +
+        "          var pNow = document.getElementById('rcPlayer') || document.querySelector('iframe[name=\"Player\"]');" +
+        "          if (pNow && (pNow.src === 'about:blank' || pNow.src === prevP)) {" +
+        "            pNow.src = ch.href;" +
+        "          }" +
+        "          attachCompatWatchers();" +
+        "        }, 60);" +
+        "      } else if (ch.dataUrl) {" +
+        "        var prevP2 = player ? (player.src || '') : '';" +
+        "        try { ch.el.click(); } catch (eClick2) {}" +
+        "        setTimeout(function() {" +
+        "          var pNow2 = document.getElementById('rcPlayer') || document.querySelector('iframe[name=\"Player\"]');" +
+        "          if (pNow2 && (pNow2.src === 'about:blank' || pNow2.src === prevP2)) {" +
+        "            pNow2.src = ch.dataUrl;" +
+        "          }" +
+        "          attachCompatWatchers();" +
+        "        }, 60);" +
+        "      } else if (ch.el.tagName === 'A' && ch.href) {" +
+        "        window.location.href = ch.href;" +
+        "      } else {" +
+        "        ch.el.click();" +
+        "        setTimeout(function() { attachCompatWatchers(); }, 150);" +
+        "      }" +
+        "    } catch (e) {}" +
+        "    return JSON.stringify({ ok: true, index: nextIdx + 1, total: channels.length, name: ch.name || '' });" +
+        "  }" +
+
+        "  function cancelCamera() {" +
+        "    if (scrollFlightTimer) {" +
+        "      clearTimeout(scrollFlightTimer);" +
+        "      scrollFlightTimer = 0;" +
+        "    }" +
+        "    scrollInFlight = false;" +
+        "    scrollActiveTarget = null;" +
         "    pendingScrollY = null;" +
         "    pendingScrollContainer = null;" +
         "  }" +
@@ -492,38 +653,58 @@ public final class TvNavigationJs {
         "    return Math.max(0, sh - getViewportHeight());" +
         "  }" +
 
+        "  function onScrollFlightDone() {" +
+        "    if (scrollFlightTimer) {" +
+        "      clearTimeout(scrollFlightTimer);" +
+        "      scrollFlightTimer = 0;" +
+        "    }" +
+        "    scrollInFlight = false;" +
+        "    scrollActiveTarget = null;" +
+        "    if (pendingScrollY !== null && !playerFullscreenActive) {" +
+        "      var nextC = pendingScrollContainer;" +
+        "      var nextY = pendingScrollY;" +
+        "      pendingScrollY = null;" +
+        "      pendingScrollContainer = null;" +
+        "      var maxS = nextC ? Math.max(0, nextC.scrollHeight - nextC.clientHeight) : getDocMaxScroll();" +
+        "      var clampedNext = Math.max(0, Math.min(maxS, Math.round(nextY)));" +
+        "      var curPos = nextC ? nextC.scrollTop : getDocScrollTop();" +
+        "      if (Math.abs(clampedNext - curPos) > 10) {" +
+        "        fireSmoothScroll(nextC, clampedNext);" +
+        "      }" +
+        "    }" +
+        "  }" +
+
         "  function fireSmoothScroll(container, y) {" +
-        "    lastScrollCallTs = Date.now();" +
-        "    if (container) {" +
-        "      var maxC = Math.max(0, container.scrollHeight - container.clientHeight);" +
-        "      var cy = Math.max(0, Math.min(maxC, Math.round(y)));" +
-        "      try { container.scrollTo({ top: cy, behavior: 'smooth' }); }" +
-        "      catch (eC) { container.scrollTop = cy; }" +
+        "    var maxS = container ? Math.max(0, container.scrollHeight - container.clientHeight) : getDocMaxScroll();" +
+        "    var clamped = Math.max(0, Math.min(maxS, Math.round(y)));" +
+        "    var curPos = container ? container.scrollTop : getDocScrollTop();" +
+        "    if (Math.abs(clamped - curPos) <= 4) {" +
+        "      scrollInFlight = false;" +
+        "      scrollActiveTarget = null;" +
         "      return;" +
         "    }" +
-        "    var clamped = Math.max(0, Math.min(getDocMaxScroll(), Math.round(y)));" +
+        "    scrollInFlight = true;" +
+        "    scrollActiveTarget = clamped;" +
+        "    if (scrollFlightTimer) { clearTimeout(scrollFlightTimer); }" +
+        "    scrollFlightTimer = setTimeout(onScrollFlightDone, 360);" +
+        "    if (container) {" +
+        "      try { container.scrollTo({ top: clamped, behavior: 'smooth' }); }" +
+        "      catch (eC) { container.scrollTop = clamped; onScrollFlightDone(); }" +
+        "      return;" +
+        "    }" +
         "    try { window.scrollTo({ top: clamped, left: 0, behavior: 'smooth' }); }" +
-        "    catch (eW) { try { window.scrollTo(0, clamped); } catch (eW2) {} }" +
+        "    catch (eW) { try { window.scrollTo(0, clamped); } catch (eW2) {} onScrollFlightDone(); }" +
         "  }" +
 
         "  function animateCameraTo(container, targetY) {" +
-        "    pendingScrollContainer = container;" +
-        "    pendingScrollY = targetY;" +
-        "    var elapsed = Date.now() - lastScrollCallTs;" +
-        "    if (elapsed >= 120) {" +
-        "      if (scrollCoalesceTimer) {" +
-        "        clearTimeout(scrollCoalesceTimer);" +
-        "        scrollCoalesceTimer = 0;" +
-        "      }" +
-        "      fireSmoothScroll(container, targetY);" +
-        "    } else if (!scrollCoalesceTimer) {" +
-        "      scrollCoalesceTimer = setTimeout(function() {" +
-        "        scrollCoalesceTimer = 0;" +
-        "        if (pendingScrollY !== null && !playerFullscreenActive) {" +
-        "          fireSmoothScroll(pendingScrollContainer, pendingScrollY);" +
-        "        }" +
-        "      }, 120 - elapsed);" +
+        "    if (scrollInFlight) {" +
+        "      pendingScrollContainer = container;" +
+        "      pendingScrollY = targetY;" +
+        "      return;" +
         "    }" +
+        "    pendingScrollContainer = null;" +
+        "    pendingScrollY = null;" +
+        "    fireSmoothScroll(container, targetY);" +
         "  }" +
 
         "  function scrollElementComfortably(el) {" +
@@ -554,7 +735,7 @@ public final class TvNavigationJs {
         "        var curY = getDocScrollTop();" +
         "        var r = el.getBoundingClientRect();" +
         "        var elDocTop = curY + r.top;" +
-        "        var refY = (pendingScrollY !== null && pendingScrollContainer === null && (Date.now() - lastScrollCallTs) < 420) ? pendingScrollY : curY;" +
+        "        var refY = (pendingScrollY !== null && pendingScrollContainer === null) ? pendingScrollY : ((scrollInFlight && scrollActiveTarget !== null) ? scrollActiveTarget : curY);" +
         "        var projTop = elDocTop - refY;" +
         "        var projBottom = projTop + r.height;" +
         "        var margin = Math.min(140, vh * 0.22);" +
@@ -569,7 +750,7 @@ public final class TvNavigationJs {
         "    }" +
         "    window.__rcScrollGuardTimer = setTimeout(function() {" +
         "      window.__rcScrollGuardTimer = null;" +
-        "      if (scrollCoalesceTimer || !currentEl || !currentEl.isConnected || playerFullscreenActive) return;" +
+        "      if (scrollInFlight || pendingScrollY !== null || !currentEl || !currentEl.isConnected || playerFullscreenActive) return;" +
         "      try {" +
         "        var vh2 = getViewportHeight();" +
         "        var r2 = currentEl.getBoundingClientRect();" +
@@ -577,7 +758,7 @@ public final class TvNavigationJs {
         "          fireSmoothScroll(null, getDocScrollTop() + r2.top - (vh2 - r2.height) / 2);" +
         "        }" +
         "      } catch (e) {}" +
-        "    }, 460);" +
+        "    }, 480);" +
         "  }" +
 
         "  function setFocus(el) {" +
@@ -735,7 +916,7 @@ public final class TvNavigationJs {
         "    }" +
 
         "    var step = Math.round(getViewportHeight() * 0.5);" +
-        "    var baseY = (pendingScrollY !== null && pendingScrollContainer === null && (Date.now() - lastScrollCallTs) < 420) ? pendingScrollY : getDocScrollTop();" +
+        "    var baseY = (pendingScrollY !== null && pendingScrollContainer === null) ? pendingScrollY : ((scrollInFlight && scrollActiveTarget !== null) ? scrollActiveTarget : getDocScrollTop());" +
         "    animateCameraTo(null, baseY + (dir === 'down' ? step : -step));" +
         "    return 'scrolled';" +
         "  }" +
@@ -807,9 +988,11 @@ public final class TvNavigationJs {
         "    }," +
         "    cleanup: cleanupDom," +
         "    closeOverlay: closeOpenOverlays," +
+        "    switchChannel: switchTvChannel," +
+        "    isTvChannelsPage: isTvChannelsListPage," +
         "    scrollPage: function(factor) {" +
         "      if (playerFullscreenActive) return;" +
-        "      var baseY = (pendingScrollY !== null && pendingScrollContainer === null && (Date.now() - lastScrollCallTs) < 420) ? pendingScrollY : getDocScrollTop();" +
+        "      var baseY = (pendingScrollY !== null && pendingScrollContainer === null) ? pendingScrollY : ((scrollInFlight && scrollActiveTarget !== null) ? scrollActiveTarget : getDocScrollTop());" +
         "      animateCameraTo(null, baseY + Math.round(getViewportHeight() * factor));" +
         "    }" +
         "  };" +

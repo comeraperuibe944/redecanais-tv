@@ -1153,7 +1153,12 @@ public class MainActivity extends Activity {
                             getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                             enterImmersiveMode();
                             if (isTvDevice && !compatLaunching && (nativeVideoOverlay == null || !nativeVideoOverlay.isActive())) {
-                                showHud("Abrindo no Player Compatibilidade...", 2200);
+                                String curUrl = (webView != null) ? webView.getUrl() : null;
+                                if (isTvChannelsUrl(curUrl)) {
+                                    showHud("TV ao Vivo • Use CH+ / CH- para trocar de canal", 3600);
+                                } else {
+                                    showHud("Abrindo no Player Compatibilidade...", 2200);
+                                }
                             }
                         } else if (!active) {
                             playerFullscreen = false;
@@ -1419,14 +1424,74 @@ public class MainActivity extends Activity {
         return super.dispatchTouchEvent(ev);
     }
 
+    private boolean isTvChannelsUrl(String url) {
+        if (url == null) return false;
+        String lower = url.toLowerCase();
+        return lower.contains("/canais-de-tv") || lower.contains("/tv-ao-vivo");
+    }
+
+    private void zapTvChannel(final int delta) {
+        if (customView != null) {
+            exitFullscreenVideo();
+        }
+        if (nativeVideoOverlay != null && nativeVideoOverlay.isActive()) {
+            nativeVideoOverlay.cancelWithoutClosingPage();
+        }
+        compatLaunching = false;
+        compatLaunchSeq++;
+        lastInterceptedMediaUrl = null;
+        if (webView == null) return;
+        webView.evaluateJavascript(
+                "window.__rcTvNav ? window.__rcTvNav.switchChannel(" + delta + ") : '{\"ok\":false}'",
+                new ValueCallback<String>() {
+                    @Override
+                    public void onReceiveValue(String raw) {
+                        if (isFinishing() || raw == null || "null".equals(raw)) return;
+                        try {
+                            Object parsed = new JSONTokener(raw).nextValue();
+                            JSONObject obj = (parsed instanceof String)
+                                    ? new JSONObject((String) parsed)
+                                    : (JSONObject) parsed;
+                            if (obj.optBoolean("ok", false)) {
+                                int idx = obj.optInt("index", 1);
+                                int total = obj.optInt("total", 1);
+                                String name = obj.optString("name", "");
+                                String label = "Canal " + idx + "/" + total
+                                        + (name.isEmpty() ? "" : (" • " + name));
+                                showHud(label, 3200);
+                            } else if (webView != null && isTvChannelsUrl(webView.getUrl())) {
+                                showHud("Nenhum outro canal encontrado nesta página", 2200);
+                            }
+                        } catch (Exception ignored) {
+                        }
+                    }
+                });
+    }
+
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
+        int keyCode = event.getKeyCode();
+        int action = event.getAction();
+        boolean inPlayerOrTvChannels = playerFullscreen || customView != null
+                || (nativeVideoOverlay != null && nativeVideoOverlay.isActive())
+                || isTvChannelsUrl(webView != null ? webView.getUrl() : null);
+
+        if (inPlayerOrTvChannels && (keyCode == KeyEvent.KEYCODE_CHANNEL_UP || keyCode == KeyEvent.KEYCODE_PAGE_UP)) {
+            if (action == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                zapTvChannel(1);
+            }
+            return true;
+        }
+        if (inPlayerOrTvChannels && (keyCode == KeyEvent.KEYCODE_CHANNEL_DOWN || keyCode == KeyEvent.KEYCODE_PAGE_DOWN)) {
+            if (action == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                zapTvChannel(-1);
+            }
+            return true;
+        }
+
         if (nativeVideoOverlay != null && nativeVideoOverlay.isActive()) {
             return nativeVideoOverlay.handleKeyEvent(event);
         }
-
-        int keyCode = event.getKeyCode();
-        int action = event.getAction();
 
         // When offline error overlay is visible, navigate between Retry and Google Search buttons
         if (errorOverlay != null && errorOverlay.getVisibility() == View.VISIBLE) {
