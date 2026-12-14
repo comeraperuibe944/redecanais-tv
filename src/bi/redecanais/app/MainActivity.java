@@ -183,6 +183,7 @@ public class MainActivity extends Activity {
     private long pageLoadStartMs = 0L;
     private final ArrayList<String> pageHistory = new ArrayList<String>();
     private boolean navigatingBack = false;
+    private boolean zappingTvChannel = false;
     private String cachedUserAgent = "";
     private volatile String lastInterceptedMediaUrl = null;
     private int compatLaunchSeq = 0;
@@ -1098,6 +1099,15 @@ public class MainActivity extends Activity {
     private void recordTopLevelUrl(String url) {
         if (url == null || (!url.startsWith("http://") && !url.startsWith("https://"))) return;
         if (isCloudflareChallengeUrl(url)) return;
+        if (zappingTvChannel) {
+            zappingTvChannel = false;
+            if (pageHistory.isEmpty()) {
+                pageHistory.add(url);
+            } else {
+                pageHistory.set(pageHistory.size() - 1, url);
+            }
+            return;
+        }
         String norm = normalizeUrl(url);
         if (navigatingBack) {
             navigatingBack = false;
@@ -1428,7 +1438,11 @@ public class MainActivity extends Activity {
     private boolean isTvChannelsUrl(String url) {
         if (url == null) return false;
         String lower = url.toLowerCase();
-        return lower.contains("/canais-de-tv") || lower.contains("/tv-ao-vivo");
+        return lower.contains("/canais-de-tv")
+                || lower.contains("/tv-ao-vivo")
+                || lower.contains("-ao-vivo")
+                || lower.contains("ao-vivo_")
+                || lower.contains("/canais/");
     }
 
     private void zapTvChannel(final int delta) {
@@ -1442,12 +1456,18 @@ public class MainActivity extends Activity {
         compatLaunchSeq++;
         lastInterceptedMediaUrl = null;
         if (webView == null) return;
+        zappingTvChannel = true;
         webView.evaluateJavascript(
                 "window.__rcTvNav ? window.__rcTvNav.switchChannel(" + delta + ") : '{\"ok\":false}'",
                 new ValueCallback<String>() {
                     @Override
                     public void onReceiveValue(String raw) {
-                        if (isFinishing() || raw == null || "null".equals(raw)) return;
+                        Log.d("RcPerf", "zap delta=" + delta + " url="
+                                + (webView != null ? webView.getUrl() : "") + " raw=" + raw);
+                        if (isFinishing() || raw == null || "null".equals(raw)) {
+                            zappingTvChannel = false;
+                            return;
+                        }
                         try {
                             Object parsed = new JSONTokener(raw).nextValue();
                             JSONObject obj = (parsed instanceof String)
@@ -1460,10 +1480,14 @@ public class MainActivity extends Activity {
                                 String label = "Canal " + idx + "/" + total
                                         + (name.isEmpty() ? "" : (" • " + name));
                                 showHud(label, 3200);
-                            } else if (webView != null && isTvChannelsUrl(webView.getUrl())) {
-                                showHud("Nenhum outro canal encontrado nesta página", 2200);
+                            } else {
+                                zappingTvChannel = false;
+                                if (webView != null && isTvChannelsUrl(webView.getUrl())) {
+                                    showHud("Nenhum outro canal encontrado nesta página", 2200);
+                                }
                             }
                         } catch (Exception ignored) {
+                            zappingTvChannel = false;
                         }
                     }
                 });

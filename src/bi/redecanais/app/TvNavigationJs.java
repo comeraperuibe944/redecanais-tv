@@ -189,9 +189,15 @@ public final class TvNavigationJs {
         "    try {" +
         "      var path = (location.pathname || '').toLowerCase();" +
         "      var href = (location.href || '').toLowerCase();" +
+        "      var title = (document.title || '').toLowerCase();" +
         "      return path.indexOf('/canais-de-tv') !== -1" +
         "          || path.indexOf('/tv-ao-vivo') !== -1" +
-        "          || href.indexOf('/canais-de-tv') !== -1;" +
+        "          || path.indexOf('-ao-vivo') !== -1" +
+        "          || path.indexOf('ao-vivo_') !== -1" +
+        "          || path.indexOf('/canais/') !== -1" +
+        "          || href.indexOf('/canais-de-tv') !== -1" +
+        "          || title.indexOf('ao vivo') !== -1" +
+        "          || title.indexOf('canais de tv') !== -1;" +
         "    } catch (e) { return false; }" +
         "  }" +
 
@@ -497,23 +503,70 @@ public final class TvNavigationJs {
         "    return raw;" +
         "  }" +
 
+        "  function normChUrl(u) {" +
+        "    if (!u) return '';" +
+        "    try {" +
+        "      var parsed = new URL(u, location.href);" +
+        "      return (parsed.pathname + parsed.search).replace(/\\/+$/, '').toLowerCase();" +
+        "    } catch (e) {" +
+        "      return String(u).split('#')[0].replace(/\\/+$/, '').toLowerCase();" +
+        "    }" +
+        "  }" +
+
+        "  function isSameSiteHost(a) {" +
+        "    try {" +
+        "      var h1 = (location.hostname || '').toLowerCase();" +
+        "      var h2 = (a.hostname || '').toLowerCase();" +
+        "      if (!h2) return true;" +
+        "      if (h1 === h2) return true;" +
+        "      if (h1.indexOf('redecanais') !== -1 && h2.indexOf('redecanais') !== -1) return true;" +
+        "      var p1 = h1.split('.').slice(-2).join('.');" +
+        "      var p2 = h2.split('.').slice(-2).join('.');" +
+        "      return !!(p1 && p1 === p2);" +
+        "    } catch (e) { return false; }" +
+        "  }" +
+
+        "  function isExcludedNavLink(a) {" +
+        "    try {" +
+        "      if (a.closest('header, .pm-top-head, footer, .container-footer, #myNavmenu, .pagination, #rcFitaInstant, [id^=\"rt-aviso\"], .rt-aviso, .pm-watch-later-add')) return true;" +
+        "      var rawHref = (a.getAttribute('href') || '').trim();" +
+        "      var absHref = (a.href || '').trim();" +
+        "      var low = (absHref || rawHref).toLowerCase();" +
+        "      if (!rawHref || rawHref === '#' || low.indexOf('javascript:') === 0 || low.indexOf('mailto:') === 0) return true;" +
+        "      if (low.indexOf('t.me/') !== -1 || low.indexOf('/iptv') !== -1 || low.indexOf('/filmes') !== -1" +
+        "          || low.indexOf('/series') !== -1 || low.indexOf('/animes') !== -1 || low.indexOf('/desenhos') !== -1" +
+        "          || low.indexOf('/novelas') !== -1 || low.indexOf('/categorias') !== -1 || low.indexOf('/browse-') !== -1" +
+        "          || low.indexOf('/busca') !== -1 || low.indexOf('/search') !== -1 || low.indexOf('/login') !== -1" +
+        "          || low.indexOf('/register') !== -1 || low.indexOf('/contato') !== -1 || low.indexOf('/dmca') !== -1" +
+        "          || low.indexOf('/topvideos') !== -1 || low.indexOf('/newvideos') !== -1" +
+        "          || low.indexOf('?page=') !== -1 || low.indexOf('/page/') !== -1) return true;" +
+        "      var pathname = (a.pathname || '/').toLowerCase();" +
+        "      if (pathname === '/' || pathname === '/index.html' || pathname === '/index.php') return true;" +
+        "    } catch (e) { return true; }" +
+        "    return false;" +
+        "  }" +
+
         "  function collectTvChannels() {" +
         "    var list = [];" +
         "    var seenEl = new Set();" +
-        "    var seenHref = new Set();" +
+        "    var seenKey = new Set();" +
         "    function addEl(el, isTargetPlayer) {" +
         "      if (!el || seenEl.has(el) || el.id === 'rcPlayer' || el.id === 'chat-iframe') return;" +
-        "      var href = el.getAttribute('href') || '';" +
-        "      var absHref = el.href || '';" +
+        "      var href = (el.getAttribute('href') || '').trim();" +
+        "      var absHref = (el.href || '').trim();" +
         "      var low = (absHref || href).toLowerCase();" +
         "      if (el.tagName === 'A') {" +
-        "        if (!href || href === '#' || low.indexOf('javascript:') === 0 || low.indexOf('t.me/') !== -1 || low.indexOf('/iptv') !== -1) return;" +
+        "        if (isTargetPlayer) {" +
+        "          if (!href || href === '#' || low.indexOf('javascript:') === 0 || low.indexOf('t.me/') !== -1 || low.indexOf('/iptv') !== -1) return;" +
+        "        } else {" +
+        "          if (!isSameSiteHost(el) || isExcludedNavLink(el)) return;" +
+        "        }" +
         "      }" +
         "      var dataUrl = el.getAttribute('data-src') || el.getAttribute('data-url') || el.getAttribute('data-player') || '';" +
-        "      var key = absHref || dataUrl;" +
-        "      if (key && seenHref.has(key)) return;" +
+        "      var key = absHref ? normChUrl(absHref) : dataUrl;" +
+        "      if (key && seenKey.has(key)) return;" +
         "      seenEl.add(el);" +
-        "      if (key) seenHref.add(key);" +
+        "      if (key) seenKey.add(key);" +
         "      list.push({" +
         "        type: 'el'," +
         "        el: el," +
@@ -525,6 +578,8 @@ public final class TvNavigationJs {
         "    }" +
         "    var playerLinks = document.querySelectorAll('a[target=\"Player\"], a[target=\"player\"]');" +
         "    for (var i = 0; i < playerLinks.length; i++) addEl(playerLinks[i], true);" +
+        "    var lateralLinks = document.querySelectorAll('aside a[href], .pm-ul-sidelist-videos a[href], .pm-video-playlist a[href], .pm-ul-browse-videos a[href], .list-group a[href], [class*=\"sidebar\"] a[href], [id*=\"sidebar\"] a[href], [class*=\"canal\"] a[href], [id*=\"canal\"] a[href], [class*=\"canais\"] a[href], [id*=\"canais\"] a[href], [class*=\"channel\"] a[href], [id*=\"channel\"] a[href], .col-md-4 a[href], .col-md-3 a[href], .col-sm-4 a[href], .col-lg-4 a[href], .col-lg-3 a[href]');" +
+        "    for (var l = 0; l < lateralLinks.length; l++) addEl(lateralLinks[l], false);" +
         "    var clickables = document.querySelectorAll('[data-src], [data-url], [data-player], [data-canal], [data-channel], [onclick*=\"Player\"], [onclick*=\"rcPlayer\"], [onclick*=\"canal\"], [onclick*=\"channel\"]');" +
         "    for (var j = 0; j < clickables.length; j++) addEl(clickables[j], false);" +
         "    var selects = document.querySelectorAll('#content select, main select, select');" +
@@ -545,18 +600,51 @@ public final class TvNavigationJs {
         "        break;" +
         "      }" +
         "    }" +
-        "    if (list.length === 0 && isTvChannelsListPage()) {" +
-        "      var links = document.querySelectorAll('#content .thumbnail a[href], #content a[href], main a[href]');" +
-        "      for (var k = 0; k < links.length; k++) {" +
-        "        var a = links[k];" +
-        "        if (a.closest('header, .pm-top-head, footer, .container-footer, #myNavmenu')) continue;" +
-        "        var lhref = (a.href || '').toLowerCase();" +
-        "        if (lhref.indexOf('/filmes') !== -1 || lhref.indexOf('/series') !== -1 || lhref.indexOf('/animes') !== -1" +
-        "            || lhref.indexOf('/desenhos') !== -1 || lhref.indexOf('/novelas') !== -1 || lhref.indexOf('/categorias') !== -1" +
-        "            || lhref.indexOf('/busca') !== -1 || lhref.indexOf('/search') !== -1 || lhref.indexOf('/login') !== -1" +
-        "            || lhref.indexOf('/register') !== -1 || lhref.indexOf('?page=') !== -1 || lhref.indexOf('/page/') !== -1) continue;" +
-        "        addEl(a, false);" +
+        "    if (list.length < 2 && (isTvChannelsListPage() || playerFullscreenActive)) {" +
+        "      var allLinks = document.body ? document.body.querySelectorAll('a[href]') : [];" +
+        "      for (var k = 0; k < allLinks.length; k++) addEl(allLinks[k], false);" +
+        "    }" +
+        "    var locNorm = normChUrl(location.href);" +
+        "    var savedList = null;" +
+        "    try {" +
+        "      var rawSaved = sessionStorage.getItem('__rcTvChannelList');" +
+        "      if (rawSaved) savedList = JSON.parse(rawSaved);" +
+        "    } catch (e) {}" +
+        "    function fromSaved(arr) {" +
+        "      var out = [];" +
+        "      for (var si = 0; si < arr.length; si++) {" +
+        "        if (arr[si] && arr[si].href) {" +
+        "          out.push({ type: 'url', href: arr[si].href, dataUrl: '', targetPlayer: false, name: arr[si].name || '' });" +
+        "        }" +
         "      }" +
+        "      return out;" +
+        "    }" +
+        "    function hasLoc(arr) {" +
+        "      for (var hi = 0; hi < arr.length; hi++) {" +
+        "        if (arr[hi] && arr[hi].href && normChUrl(arr[hi].href) === locNorm) return true;" +
+        "      }" +
+        "      return false;" +
+        "    }" +
+        "    if (list.length < 2 && savedList && savedList.length >= 2) {" +
+        "      return fromSaved(savedList);" +
+        "    }" +
+        "    if (list.length >= 2 && list[0].href) {" +
+        "      if (!hasLoc(list)) {" +
+        "        if (savedList && savedList.length >= list.length && hasLoc(savedList)) {" +
+        "          return fromSaved(savedList);" +
+        "        }" +
+        "        if (isTvChannelsListPage()) {" +
+        "          var selfTitle = (document.title || '').replace(/\\s*[-|].*$/, '').trim();" +
+        "          list.unshift({ type: 'url', href: location.href.split('#')[0], dataUrl: '', targetPlayer: false, name: selfTitle });" +
+        "        }" +
+        "      }" +
+        "      try {" +
+        "        var toSave = [];" +
+        "        for (var ti = 0; ti < list.length && ti < 300; ti++) {" +
+        "          if (list[ti].href) toSave.push({ href: list[ti].href, name: list[ti].name || '' });" +
+        "        }" +
+        "        if (toSave.length >= 2) sessionStorage.setItem('__rcTvChannelList', JSON.stringify(toSave));" +
+        "      } catch (e) {}" +
         "    }" +
         "    return list;" +
         "  }" +
@@ -571,15 +659,15 @@ public final class TvNavigationJs {
         "    if (curIdx < 0 || curIdx >= channels.length) {" +
         "      var pSrc = '';" +
         "      try { pSrc = player ? (player.getAttribute('data-antigo') || player.getAttribute('src') || '') : ''; } catch (e) {}" +
-        "      var locHref = (location.href || '').split('#')[0];" +
+        "      var locNorm = normChUrl(location.href);" +
         "      for (var i = 0; i < channels.length; i++) {" +
         "        var c = channels[i];" +
         "        if (c.type === 'select') {" +
         "          if (c.select.selectedIndex === c.optionIndex) { curIdx = i; break; }" +
         "        } else {" +
         "          if (pSrc && ((c.href && c.href.indexOf(pSrc) !== -1) || (c.dataUrl && c.dataUrl.indexOf(pSrc) !== -1))) { curIdx = i; break; }" +
-        "          if (c.href && c.href.split('#')[0] === locHref) { curIdx = i; break; }" +
-        "          if (c.el.classList && (c.el.classList.contains('active') || c.el.classList.contains('selected'))) { curIdx = i; break; }" +
+        "          if (c.href && normChUrl(c.href) === locNorm) { curIdx = i; break; }" +
+        "          if (c.el && c.el.classList && (c.el.classList.contains('active') || c.el.classList.contains('selected'))) { curIdx = i; break; }" +
         "        }" +
         "      }" +
         "    }" +
@@ -603,6 +691,8 @@ public final class TvNavigationJs {
         "        ch.select.selectedIndex = ch.optionIndex;" +
         "        ch.select.dispatchEvent(new Event('change', { bubbles: true }));" +
         "        setTimeout(function() { attachCompatWatchers(); }, 150);" +
+        "      } else if (ch.type === 'url') {" +
+        "        window.location.href = ch.href;" +
         "      } else if (ch.targetPlayer && ch.href) {" +
         "        var prevP = player ? (player.src || '') : '';" +
         "        try { ch.el.click(); } catch (eClick) {}" +
@@ -623,9 +713,9 @@ public final class TvNavigationJs {
         "          }" +
         "          attachCompatWatchers();" +
         "        }, 60);" +
-        "      } else if (ch.el.tagName === 'A' && ch.href) {" +
+        "      } else if (ch.el && ch.el.tagName === 'A' && ch.href) {" +
         "        window.location.href = ch.href;" +
-        "      } else {" +
+        "      } else if (ch.el) {" +
         "        ch.el.click();" +
         "        setTimeout(function() { attachCompatWatchers(); }, 150);" +
         "      }" +
