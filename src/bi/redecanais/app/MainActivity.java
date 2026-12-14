@@ -115,6 +115,9 @@ public class MainActivity extends Activity {
     private boolean cursorMode = false;
     private boolean playerFullscreen = false;
     private boolean dispatchingSyntheticTouch = false;
+    private boolean verificationChallengeActive = false;
+    private boolean httpChallengeDetected = false;
+    private int pageInspectSeq = 0;
     private final ArrayList<String> pageHistory = new ArrayList<String>();
     private boolean navigatingBack = false;
     private String cachedUserAgent = "";
@@ -162,7 +165,7 @@ public class MainActivity extends Activity {
     private final Runnable cursorMoveRunnable = new Runnable() {
         @Override
         public void run() {
-            boolean activeCursor = cursorMode || (playerFullscreen && cursorOverlay != null && cursorOverlay.isCursorVisible());
+            boolean activeCursor = cursorMode || verificationChallengeActive || (playerFullscreen && cursorOverlay != null && cursorOverlay.isCursorVisible());
             if (!activeCursor || (moveDirX == 0 && moveDirY == 0)) {
                 cursorSpeed = 0f;
                 return;
@@ -173,8 +176,10 @@ public class MainActivity extends Activity {
 
             cursorOverlay.moveBy(moveDirX * cursorSpeed, moveDirY * cursorSpeed);
 
-            if (playerFullscreen) {
+            if (playerFullscreen || cursorMode || verificationChallengeActive) {
                 dispatchSyntheticHover(cursorOverlay.getCursorX(), cursorOverlay.getCursorY());
+            }
+            if (playerFullscreen) {
                 schedulePlayerCursorAutoHide();
             } else if (customView == null && webView != null) {
                 // Auto-scroll WebView when cursor reaches top/bottom edge in catalog cursor mode
@@ -416,15 +421,10 @@ public class MainActivity extends Activity {
             settings.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
         }
 
-        // Remove "; wv" marker so websites & video players treat this as standard Chrome
+        // Keep WebView's authentic User-Agent untouched so UA and Chromium Client Hints stay consistent
         String defaultUa = settings.getUserAgentString();
         if (defaultUa != null) {
-            String cleanUa = defaultUa.replace("; wv", "");
-            if (isTvDevice) {
-                cleanUa = cleanUa.replace(" Mobile", "");
-            }
-            settings.setUserAgentString(cleanUa);
-            cachedUserAgent = cleanUa;
+            cachedUserAgent = defaultUa;
         }
 
         CookieManager cookieManager = CookieManager.getInstance();
@@ -497,10 +497,17 @@ public class MainActivity extends Activity {
                 lastInterceptedMediaUrl = null;
                 compatLaunching = false;
                 compatLaunchSeq++;
+                pageInspectSeq++;
+                httpChallengeDetected = false;
+                verificationChallengeActive = isCloudflareChallengeUrl(url);
                 stopCursorMovement();
                 handler.removeCallbacks(playerCursorAutoHideRunnable);
-                if (!cursorMode && cursorOverlay != null) {
-                    cursorOverlay.setCursorVisible(false);
+                if (cursorOverlay != null) {
+                    if (verificationChallengeActive) {
+                        cursorOverlay.setCursorVisible(true);
+                    } else if (!cursorMode) {
+                        cursorOverlay.setCursorVisible(false);
+                    }
                 }
                 recordTopLevelUrl(url);
                 errorOverlay.setVisibility(View.GONE);
@@ -510,37 +517,46 @@ public class MainActivity extends Activity {
             @Override
             public void onPageCommitVisible(WebView view, String url) {
                 super.onPageCommitVisible(view, url);
-                injectTvNavigationScript();
-                checkPlayerFullscreen();
+                inspectPageAndSetupNavigation(view, url, false);
             }
 
             @Override
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
                 progressBar.setVisibility(View.GONE);
-                injectTvNavigationScript();
-                checkPlayerFullscreen();
-                if (isTvDevice && !cursorMode) {
-                    // Wait slightly for Slick carousels to finish laying out, then focus first movie card
-                    handler.postDelayed(new Runnable() {
-                        @Override
-                        public void run() {
-                            if (webView != null && !cursorMode) {
-                                injectTvNavigationScript();
-                                checkPlayerFullscreen();
-                                webView.evaluateJavascript("if (window.__rcTvNav) window.__rcTvNav.focusFirst();", null);
-                            }
-                        }
-                    }, 350);
-                }
+                flushCookies();
+                inspectPageAndSetupNavigation(view, url, true);
             }
 
             @Override
             public void onReceivedHttpError(WebView view, WebResourceRequest request, WebResourceResponse errorResponse) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && request != null && request.isForMainFrame()
-                        && errorResponse != null && errorResponse.getStatusCode() >= 500) {
-                    showErrorOverlay("O site parece fora do ar no momento (erro HTTP "
-                            + errorResponse.getStatusCode() + ").\nTente novamente ou busque o novo endereço no Google.");
+                        && errorResponse != null) {
+                    int statusCode = errorResponse.getStatusCode();
+                    if (statusCode == 403 || statusCode == 503) {
+                        Map<String, String> respHeaders = errorResponse.getResponseHeaders();
+                        boolean isCloudflare = false;
+                        if (respHeaders != null) {
+                            for (Map.Entry<String, String> entry : respHeaders.entrySet()) {
+                                String k = entry.getKey() != null ? entry.getKey().toLowerCase() : "";
+                                String v = entry.getValue() != null ? entry.getValue().toLowerCase() : "";
+                                if ("cf-mitigated".equals(k) || "cf-ray".equals(k)
+                                        || ("server".equals(k) && v.contains("cloudflare"))) {
+                                    isCloudflare = true;
+                                    break;
+                                }
+                            }
+                        }
+                        if (isCloudflare) {
+                            httpChallengeDetected = true;
+                            enterVerificationMode();
+                            return;
+                        }
+                    }
+                    if (statusCode >= 500) {
+                        showErrorOverlay("O site parece fora do ar no momento (erro HTTP "
+                                + statusCode + ").\nTente novamente ou busque o novo endereço no Google.");
+                    }
                 }
             }
 
@@ -837,6 +853,100 @@ public class MainActivity extends Activity {
         return null;
     }
 
+    private void flushCookies() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            try {
+                CookieManager.getInstance().flush();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private boolean isCloudflareChallengeUrl(String url) {
+        if (url == null) return false;
+        String lower = url.toLowerCase();
+        return lower.contains("/cdn-cgi/challenge-platform")
+                || lower.contains("__cf_chl_")
+                || lower.contains("challenges.cloudflare.com");
+    }
+
+    private boolean isCloudflareChallengeTitle(String title) {
+        if (title == null) return false;
+        String lower = title.toLowerCase();
+        return lower.contains("just a moment")
+                || lower.contains("um momento")
+                || lower.contains("attention required")
+                || lower.contains("checking your browser")
+                || lower.contains("verificando se você é humano");
+    }
+
+    private void enterVerificationMode() {
+        if (verificationChallengeActive) {
+            if (cursorOverlay != null && !cursorOverlay.isCursorVisible()) {
+                cursorOverlay.setCursorVisible(true);
+            }
+            return;
+        }
+        verificationChallengeActive = true;
+        playerFullscreen = false;
+        stopCursorMovement();
+        if (cursorOverlay != null) {
+            cursorOverlay.setCursorVisible(true);
+        }
+        if (isTvDevice) {
+            showHud("Verificação Cloudflare: aguarde ou use Setas + OK para interagir", 6000);
+        }
+    }
+
+    private void exitVerificationModeIfNeeded() {
+        if (!verificationChallengeActive) return;
+        verificationChallengeActive = false;
+        if (!cursorMode && !playerFullscreen && cursorOverlay != null) {
+            cursorOverlay.setCursorVisible(false);
+        }
+    }
+
+    private void inspectPageAndSetupNavigation(final WebView view, final String url, final boolean isFinished) {
+        if (view == null) return;
+        final int seq = pageInspectSeq;
+        if (httpChallengeDetected || isCloudflareChallengeUrl(url)
+                || isCloudflareChallengeTitle(view.getTitle())) {
+            enterVerificationMode();
+            return;
+        }
+        view.evaluateJavascript(
+                "(function(){try{var t=(document.title||'').toLowerCase();"
+                + "if(t.indexOf('just a moment')!==-1||t.indexOf('um momento')!==-1||t.indexOf('attention required')!==-1)return 'cf';"
+                + "if(document.querySelector('#challenge-form,#challenge-stage,#cf-wrapper,#turnstile-wrapper,iframe[src*=\"challenges.cloudflare.com\"],script[src*=\"/cdn-cgi/challenge-platform/\"]'))return 'cf';"
+                + "return 'ok';}catch(e){return 'ok';}})()",
+                new ValueCallback<String>() {
+                    @Override
+                    public void onReceiveValue(String value) {
+                        if (isFinishing() || webView == null || seq != pageInspectSeq) return;
+                        if (httpChallengeDetected || (value != null && value.contains("cf"))) {
+                            enterVerificationMode();
+                            return;
+                        }
+                        exitVerificationModeIfNeeded();
+                        injectTvNavigationScript();
+                        checkPlayerFullscreen();
+                        if (isFinished && isTvDevice && !cursorMode) {
+                            handler.postDelayed(new Runnable() {
+                                @Override
+                                public void run() {
+                                    if (webView != null && !cursorMode && !verificationChallengeActive
+                                            && !httpChallengeDetected && seq == pageInspectSeq) {
+                                        injectTvNavigationScript();
+                                        checkPlayerFullscreen();
+                                        webView.evaluateJavascript("if (window.__rcTvNav) window.__rcTvNav.focusFirst();", null);
+                                    }
+                                }
+                            }, 350);
+                        }
+                    }
+                });
+    }
+
     private void injectTvNavigationScript() {
         if (webView != null) {
             webView.evaluateJavascript(TvNavigationJs.INJECT_SCRIPT, null);
@@ -854,6 +964,7 @@ public class MainActivity extends Activity {
 
     private void recordTopLevelUrl(String url) {
         if (url == null || (!url.startsWith("http://") && !url.startsWith("https://"))) return;
+        if (isCloudflareChallengeUrl(url)) return;
         String norm = normalizeUrl(url);
         if (navigatingBack) {
             navigatingBack = false;
@@ -1051,24 +1162,39 @@ public class MainActivity extends Activity {
         handler.removeCallbacks(cursorMoveRunnable);
     }
 
-    private void dispatchSyntheticTap(float x, float y) {
-        View target = (customView != null && fullscreenContainer.getVisibility() == View.VISIBLE)
+    private void dispatchSyntheticTap(final float x, final float y) {
+        final View target = (customView != null && fullscreenContainer.getVisibility() == View.VISIBLE)
                 ? fullscreenContainer
                 : webView;
         if (target == null) return;
 
-        long downTime = SystemClock.uptimeMillis();
+        final long downTime = SystemClock.uptimeMillis();
         MotionEvent down = MotionEvent.obtain(downTime, downTime, MotionEvent.ACTION_DOWN, x, y, 0);
-        MotionEvent up = MotionEvent.obtain(downTime, downTime + 45, MotionEvent.ACTION_UP, x, y, 0);
+        down.setSource(InputDevice.SOURCE_TOUCHSCREEN);
         dispatchingSyntheticTouch = true;
         try {
             target.dispatchTouchEvent(down);
-            target.dispatchTouchEvent(up);
         } finally {
             dispatchingSyntheticTouch = false;
             down.recycle();
-            up.recycle();
         }
+
+        handler.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (isFinishing()) return;
+                long eventTime = SystemClock.uptimeMillis();
+                MotionEvent up = MotionEvent.obtain(downTime, eventTime, MotionEvent.ACTION_UP, x, y, 0);
+                up.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+                dispatchingSyntheticTouch = true;
+                try {
+                    target.dispatchTouchEvent(up);
+                } finally {
+                    dispatchingSyntheticTouch = false;
+                    up.recycle();
+                }
+            }
+        }, 55L);
     }
 
     private void togglePlayerPlayPauseOrTapCenter() {
@@ -1256,9 +1382,11 @@ public class MainActivity extends Activity {
                 okKeyPressed = false;
                 okLongPressTriggered = false;
                 if (!wasLongPress) {
-                    if (cursorMode) {
-                        cursorOverlay.showClickPulse();
-                        dispatchSyntheticTap(cursorOverlay.getCursorX(), cursorOverlay.getCursorY());
+                    if (cursorMode || verificationChallengeActive) {
+                        if (cursorOverlay != null) {
+                            cursorOverlay.showClickPulse();
+                            dispatchSyntheticTap(cursorOverlay.getCursorX(), cursorOverlay.getCursorY());
+                        }
                     } else {
                         activateFocusedElement();
                     }
@@ -1270,7 +1398,10 @@ public class MainActivity extends Activity {
         // D-Pad directional navigation
         if (keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_DPAD_DOWN
                 || keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
-            if (cursorMode) {
+            if (cursorMode || verificationChallengeActive) {
+                if (cursorOverlay != null && !cursorOverlay.isCursorVisible()) {
+                    cursorOverlay.setCursorVisible(true);
+                }
                 return handleCursorDpad(keyCode, action);
             }
             if (playerFullscreen || customView != null) {
@@ -1419,6 +1550,7 @@ public class MainActivity extends Activity {
     protected void onPause() {
         stopCursorMovement();
         handler.removeCallbacks(okLongPressRunnable);
+        flushCookies();
         if (nativeVideoOverlay != null && nativeVideoOverlay.isActive()) {
             nativeVideoOverlay.stopAndClose();
         }
