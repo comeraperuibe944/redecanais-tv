@@ -7,6 +7,7 @@ import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
@@ -165,6 +166,9 @@ public class MainActivity extends Activity {
     private int errorFocusedIndex = 0;
     private CursorOverlayView cursorOverlay;
     private TextView hudBanner;
+    private LinearLayout tvZapCurtain;
+    private TextView tvZapCounterView;
+    private TextView tvZapNameView;
 
     private View customView;
     private WebChromeClient.CustomViewCallback customViewCallback;
@@ -381,6 +385,24 @@ public class MainActivity extends Activity {
         }
     };
 
+    private final Runnable tvZapCurtainTimeoutRunnable = new Runnable() {
+        @Override
+        public void run() {
+            hideTvZapCurtain(true);
+        }
+    };
+
+    private final Runnable tvZapWebRevealRunnable = new Runnable() {
+        @Override
+        public void run() {
+            String curUrl = (webView != null) ? webView.getUrl() : null;
+            if (isTvChannelsUrl(curUrl) && playerFullscreen && !compatLaunching
+                    && (nativeVideoOverlay == null || !nativeVideoOverlay.isActive())) {
+                hideTvZapCurtain(true);
+            }
+        }
+    };
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -534,10 +556,49 @@ public class MainActivity extends Activity {
                 compatLaunchSeq++;
                 compatLaunching = false;
                 playerFullscreen = false;
+                hideTvZapCurtain(false);
                 performBackOrExit();
+            }
+
+            @Override
+            public void onVideoReadyToShow() {
+                hideTvZapCurtain(true);
             }
         });
         rootLayout.addView(nativeVideoOverlay, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+
+        // 4c. Pure black immersive TV zapping curtain (channel number & name only)
+        tvZapCurtain = new LinearLayout(this);
+        tvZapCurtain.setOrientation(LinearLayout.VERTICAL);
+        tvZapCurtain.setGravity(Gravity.CENTER);
+        tvZapCurtain.setBackgroundColor(Color.BLACK);
+        tvZapCurtain.setVisibility(View.GONE);
+
+        tvZapCounterView = new TextView(this);
+        tvZapCounterView.setTextColor(Color.parseColor("#9AA3B2"));
+        tvZapCounterView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
+        tvZapCounterView.setGravity(Gravity.CENTER);
+        tvZapCounterView.setTypeface(Typeface.DEFAULT_BOLD);
+        tvZapCounterView.setVisibility(View.GONE);
+        tvZapCurtain.addView(tvZapCounterView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        tvZapNameView = new TextView(this);
+        tvZapNameView.setTextColor(Color.WHITE);
+        tvZapNameView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 34);
+        tvZapNameView.setGravity(Gravity.CENTER);
+        tvZapNameView.setTypeface(Typeface.DEFAULT_BOLD);
+        tvZapNameView.setPadding(Math.round(32 * density), 0, Math.round(32 * density), 0);
+        LinearLayout.LayoutParams zapNameParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        zapNameParams.topMargin = Math.round(8 * density);
+        tvZapCurtain.addView(tvZapNameView, zapNameParams);
+
+        rootLayout.addView(tvZapCurtain, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
 
@@ -553,9 +614,8 @@ public class MainActivity extends Activity {
         hudBanner.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         hudBanner.setGravity(Gravity.CENTER);
         GradientDrawable hudBg = new GradientDrawable();
-        hudBg.setColor(Color.argb(215, 20, 20, 20));
+        hudBg.setColor(Color.argb(220, 18, 20, 26));
         hudBg.setCornerRadius(22 * density);
-        hudBg.setStroke(Math.round(1.5f * density), Color.parseColor("#E50914"));
         hudBanner.setBackground(hudBg);
         hudBanner.setPadding(Math.round(20 * density), Math.round(10 * density),
                 Math.round(20 * density), Math.round(10 * density));
@@ -711,7 +771,15 @@ public class MainActivity extends Activity {
                 }
                 recordTopLevelUrl(url);
                 errorOverlay.setVisibility(View.GONE);
-                progressBar.setVisibility(View.VISIBLE);
+                if (isTvDevice && isTvChannelsUrl(url)) {
+                    if (tvZapCurtain != null && tvZapCurtain.getVisibility() != View.VISIBLE) {
+                        showTvZapCurtain("", extractChannelNameFromUrl(url));
+                    }
+                    progressBar.setVisibility(View.GONE);
+                } else {
+                    hideTvZapCurtain(false);
+                    progressBar.setVisibility(View.VISIBLE);
+                }
             }
 
             @Override
@@ -806,7 +874,8 @@ public class MainActivity extends Activity {
         webView.setWebChromeClient(new WebChromeClient() {
             @Override
             public void onProgressChanged(WebView view, int newProgress) {
-                if (newProgress >= 100 || pageFinishedOnce) {
+                if (newProgress >= 100 || pageFinishedOnce
+                        || (tvZapCurtain != null && tvZapCurtain.getVisibility() == View.VISIBLE)) {
                     progressBar.setVisibility(View.GONE);
                 } else {
                     progressBar.setVisibility(View.VISIBLE);
@@ -820,6 +889,7 @@ public class MainActivity extends Activity {
                     callback.onCustomViewHidden();
                     return;
                 }
+                hideTvZapCurtain(true);
                 customView = view;
                 customViewCallback = callback;
                 fullscreenContainer.removeAllViews();
@@ -910,6 +980,7 @@ public class MainActivity extends Activity {
                 public void run() {
                     if (isFinishing() || nativeVideoOverlay == null) return;
                     if (nativeVideoOverlay.isActive() && !compatLaunching) return;
+                    handler.removeCallbacks(tvZapWebRevealRunnable);
                     cancelNativeSmoothScroll();
                     final int seq = ++compatLaunchSeq;
                     compatLaunching = true;
@@ -1134,6 +1205,7 @@ public class MainActivity extends Activity {
         }
         verificationChallengeActive = true;
         playerFullscreen = false;
+        hideTvZapCurtain(false);
         stopCursorMovement();
         if (cursorOverlay != null) {
             cursorOverlay.setCursorVisible(true);
@@ -1296,20 +1368,26 @@ public class MainActivity extends Activity {
                             enterImmersiveMode();
                             if (isTvDevice && !compatLaunching && (nativeVideoOverlay == null || !nativeVideoOverlay.isActive())) {
                                 String curUrl = (webView != null) ? webView.getUrl() : null;
-                                if (isTvChannelsUrl(curUrl)) {
+                                if (tvZapCurtain != null && tvZapCurtain.getVisibility() == View.VISIBLE) {
+                                    handler.removeCallbacks(tvZapWebRevealRunnable);
+                                    handler.postDelayed(tvZapWebRevealRunnable, 900L);
+                                } else if (isTvChannelsUrl(curUrl)) {
                                     showHud("TV ao Vivo • Use CH+ / CH- para trocar de canal", 3600);
-                                } else {
-                                    showHud("Abrindo no Player Compatibilidade...", 2200);
                                 }
                             }
                         } else if (!active) {
                             playerFullscreen = false;
+                            if (pageFinishedOnce && !compatLaunching
+                                    && (nativeVideoOverlay == null || !nativeVideoOverlay.isActive())) {
+                                hideTvZapCurtain(true);
+                            }
                         }
                     }
                 });
     }
 
     private void showErrorOverlay(String details) {
+        hideTvZapCurtain(false);
         progressBar.setVisibility(View.GONE);
         if (errorMessageView != null && details != null) {
             errorMessageView.setText(details);
@@ -1327,14 +1405,13 @@ public class MainActivity extends Activity {
 
     private void styleErrorButton(Button btn, int baseColor, boolean focused) {
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(baseColor);
         bg.setCornerRadius(10 * density);
         if (focused) {
-            bg.setStroke(Math.round(3.5f * density), Color.WHITE);
+            bg.setColor(baseColor);
             btn.setScaleX(1.06f);
             btn.setScaleY(1.06f);
         } else {
-            bg.setStroke(Math.round(1.5f * density), Color.argb(90, 255, 255, 255));
+            bg.setColor(Color.argb(190, 38, 42, 52));
             btn.setScaleX(1.0f);
             btn.setScaleY(1.0f);
         }
@@ -1578,6 +1655,84 @@ public class MainActivity extends Activity {
                 || lower.contains("/canais/");
     }
 
+    private void showTvZapCurtain(String counter, String name) {
+        if (tvZapCurtain == null) return;
+        handler.removeCallbacks(tvZapCurtainTimeoutRunnable);
+        handler.removeCallbacks(tvZapWebRevealRunnable);
+        tvZapCurtain.animate().cancel();
+        if (tvZapCounterView != null) {
+            if (counter != null && !counter.isEmpty()) {
+                tvZapCounterView.setText(counter);
+                tvZapCounterView.setVisibility(View.VISIBLE);
+            } else {
+                tvZapCounterView.setText("");
+                tvZapCounterView.setVisibility(View.GONE);
+            }
+        }
+        if (tvZapNameView != null) {
+            tvZapNameView.setText(name != null ? name : "");
+        }
+        tvZapCurtain.setAlpha(1f);
+        tvZapCurtain.setVisibility(View.VISIBLE);
+        if (progressBar != null) progressBar.setVisibility(View.GONE);
+        if (hudBanner != null) {
+            handler.removeCallbacks(hideHudRunnable);
+            hudBanner.animate().cancel();
+            hudBanner.setVisibility(View.GONE);
+        }
+        handler.postDelayed(tvZapCurtainTimeoutRunnable, 9000L);
+    }
+
+    private void hideTvZapCurtain(boolean animate) {
+        handler.removeCallbacks(tvZapCurtainTimeoutRunnable);
+        handler.removeCallbacks(tvZapWebRevealRunnable);
+        if (tvZapCurtain == null || tvZapCurtain.getVisibility() != View.VISIBLE) return;
+        tvZapCurtain.animate().cancel();
+        if (animate) {
+            tvZapCurtain.animate().alpha(0f).setDuration(220).withEndAction(new Runnable() {
+                @Override
+                public void run() {
+                    if (tvZapCurtain != null) {
+                        tvZapCurtain.setVisibility(View.GONE);
+                        tvZapCurtain.setAlpha(1f);
+                    }
+                }
+            }).start();
+        } else {
+            tvZapCurtain.setVisibility(View.GONE);
+            tvZapCurtain.setAlpha(1f);
+        }
+    }
+
+    private String extractChannelNameFromUrl(String url) {
+        if (url == null) return "";
+        try {
+            String path = Uri.parse(url).getPath();
+            if (path == null) return "";
+            String[] parts = path.split("/");
+            String slug = "";
+            for (int i = parts.length - 1; i >= 0; i--) {
+                if (parts[i] != null && !parts[i].isEmpty()) {
+                    slug = parts[i];
+                    break;
+                }
+            }
+            slug = slug.replaceAll("\\.html?$|\\.php$", "").replaceAll("[-_]+", " ").trim();
+            if (slug.isEmpty()) return "";
+            String[] words = slug.split("\\s+");
+            StringBuilder sb = new StringBuilder();
+            for (String w : words) {
+                if (w.isEmpty()) continue;
+                if (sb.length() > 0) sb.append(' ');
+                sb.append(Character.toUpperCase(w.charAt(0)));
+                if (w.length() > 1) sb.append(w.substring(1));
+            }
+            return sb.toString();
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
     private void zapTvChannel(final int delta) {
         cancelNativeSmoothScroll();
         if (customView != null) {
@@ -1590,6 +1745,13 @@ public class MainActivity extends Activity {
         compatLaunchSeq++;
         lastInterceptedMediaUrl = null;
         if (webView == null) return;
+        if (tvZapCurtain == null || tvZapCurtain.getVisibility() != View.VISIBLE) {
+            showTvZapCurtain("", "");
+        } else {
+            handler.removeCallbacks(tvZapCurtainTimeoutRunnable);
+            handler.removeCallbacks(tvZapWebRevealRunnable);
+            handler.postDelayed(tvZapCurtainTimeoutRunnable, 9000L);
+        }
         zappingTvChannel = true;
         webView.evaluateJavascript(
                 "window.__rcTvNav ? window.__rcTvNav.switchChannel(" + delta + ") : '{\"ok\":false}'",
@@ -1600,6 +1762,7 @@ public class MainActivity extends Activity {
                                 + (webView != null ? webView.getUrl() : "") + " raw=" + raw);
                         if (isFinishing() || raw == null || "null".equals(raw)) {
                             zappingTvChannel = false;
+                            hideTvZapCurtain(false);
                             return;
                         }
                         try {
@@ -1611,17 +1774,14 @@ public class MainActivity extends Activity {
                                 int idx = obj.optInt("index", 1);
                                 int total = obj.optInt("total", 1);
                                 String name = obj.optString("name", "");
-                                String label = "Canal " + idx + "/" + total
-                                        + (name.isEmpty() ? "" : (" • " + name));
-                                showHud(label, 3200);
+                                showTvZapCurtain(idx + "/" + total, name);
                             } else {
                                 zappingTvChannel = false;
-                                if (webView != null && isTvChannelsUrl(webView.getUrl())) {
-                                    showHud("Nenhum outro canal encontrado nesta página", 2200);
-                                }
+                                hideTvZapCurtain(false);
                             }
                         } catch (Exception ignored) {
                             zappingTvChannel = false;
+                            hideTvZapCurtain(false);
                         }
                     }
                 });
@@ -1856,6 +2016,7 @@ public class MainActivity extends Activity {
             // Exit fullscreen watch page immediately via clean top-level history (never stuck in iframe redirects!)
             playerFullscreen = false;
             cursorMode = false;
+            hideTvZapCurtain(false);
             if (cursorOverlay != null) cursorOverlay.setCursorVisible(false);
             performBackOrExit();
             return;
@@ -1925,6 +2086,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onPause() {
+        hideTvZapCurtain(false);
         cancelNativeSmoothScroll();
         stopCursorMovement();
         handler.removeCallbacks(okLongPressRunnable);

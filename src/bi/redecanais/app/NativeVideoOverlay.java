@@ -70,6 +70,7 @@ public class NativeVideoOverlay extends FrameLayout implements
 
     public interface Listener {
         void onCompatPlayerClosed();
+        void onVideoReadyToShow();
     }
 
     /**
@@ -136,7 +137,6 @@ public class NativeVideoOverlay extends FrameLayout implements
     private LinearLayout topBar;
     private TextView titleView;
     private TextView aspectBadgeView;
-    private TextView badgeView;
     private TextView centerToast;
     private LinearLayout bottomBar;
     private View trackBg;
@@ -149,6 +149,7 @@ public class NativeVideoOverlay extends FrameLayout implements
     private MediaPlayer mediaPlayer;
     private boolean isPrepared = false;
     private boolean isActive = false;
+    private boolean notifiedVideoReady = false;
 
     private int videoWidth = 0;
     private int videoHeight = 0;
@@ -280,9 +281,8 @@ public class NativeVideoOverlay extends FrameLayout implements
         aspectBadgeView.setTextColor(Color.WHITE);
         aspectBadgeView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         GradientDrawable aspectBadgeBg = new GradientDrawable();
-        aspectBadgeBg.setColor(Color.argb(200, 32, 36, 46));
+        aspectBadgeBg.setColor(Color.argb(185, 28, 32, 42));
         aspectBadgeBg.setCornerRadius(14 * density);
-        aspectBadgeBg.setStroke(Math.round(1.2f * density), Color.argb(140, 255, 255, 255));
         aspectBadgeView.setBackground(aspectBadgeBg);
         aspectBadgeView.setPadding(Math.round(12 * density), Math.round(5 * density),
                 Math.round(12 * density), Math.round(5 * density));
@@ -294,20 +294,7 @@ public class NativeVideoOverlay extends FrameLayout implements
         });
         LinearLayout.LayoutParams abParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        abParams.rightMargin = Math.round(10 * density);
         topBar.addView(aspectBadgeView, abParams);
-
-        badgeView = new TextView(ctx);
-        badgeView.setText("Player Compatibilidade");
-        badgeView.setTextColor(Color.WHITE);
-        badgeView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        GradientDrawable badgeBg = new GradientDrawable();
-        badgeBg.setColor(Color.parseColor("#1E90FF"));
-        badgeBg.setCornerRadius(14 * density);
-        badgeView.setBackground(badgeBg);
-        badgeView.setPadding(Math.round(12 * density), Math.round(5 * density),
-                Math.round(12 * density), Math.round(5 * density));
-        topBar.addView(badgeView);
 
         FrameLayout.LayoutParams topParams = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -320,9 +307,8 @@ public class NativeVideoOverlay extends FrameLayout implements
         centerToast.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
         centerToast.setGravity(Gravity.CENTER);
         GradientDrawable toastBg = new GradientDrawable();
-        toastBg.setColor(Color.argb(220, 12, 14, 18));
+        toastBg.setColor(Color.argb(225, 14, 16, 22));
         toastBg.setCornerRadius(28 * density);
-        toastBg.setStroke(Math.round(2 * density), Color.parseColor("#1E90FF"));
         centerToast.setBackground(toastBg);
         centerToast.setPadding(Math.round(28 * density), Math.round(14 * density),
                 Math.round(28 * density), Math.round(14 * density));
@@ -442,6 +428,7 @@ public class NativeVideoOverlay extends FrameLayout implements
         this.triedFallback = false;
         this.isActive = true;
         this.isPrepared = false;
+        this.notifiedVideoReady = false;
         this.videoWidth = 0;
         this.videoHeight = 0;
         this.currentAspectMode = AspectMode.ORIGINAL;
@@ -459,7 +446,6 @@ public class NativeVideoOverlay extends FrameLayout implements
         updateHintsText();
         setVisibility(View.VISIBLE);
         setHudVisible(true);
-        showCenterToast("Player Compatibilidade TV", false);
     }
 
     public void startPlayback(String primaryUrl, String fallbackUrl, String title, Map<String, String> headers) {
@@ -472,6 +458,7 @@ public class NativeVideoOverlay extends FrameLayout implements
         this.requestHeaders = (headers != null) ? new HashMap<String, String>(headers) : new HashMap<String, String>();
         this.isActive = true;
         this.isPrepared = false;
+        this.notifiedVideoReady = false;
         this.videoWidth = 0;
         this.videoHeight = 0;
         this.currentAspectMode = AspectMode.ORIGINAL;
@@ -488,7 +475,6 @@ public class NativeVideoOverlay extends FrameLayout implements
         updateHintsText();
         setVisibility(View.VISIBLE);
         setHudVisible(true);
-        showCenterToast("Player Compatibilidade TV", false);
 
         if (surfaceReady) {
             openStream(this.primaryUrl);
@@ -498,6 +484,7 @@ public class NativeVideoOverlay extends FrameLayout implements
     public void cancelWithoutClosingPage() {
         if (!isActive) return;
         isActive = false;
+        notifiedVideoReady = false;
         controlsMenuFocused = false;
         handler.removeCallbacks(progressTick);
         handler.removeCallbacks(hideHudRunnable);
@@ -509,6 +496,7 @@ public class NativeVideoOverlay extends FrameLayout implements
     public void stopAndClose() {
         if (!isActive) return;
         isActive = false;
+        notifiedVideoReady = false;
         controlsMenuFocused = false;
         handler.removeCallbacks(progressTick);
         handler.removeCallbacks(hideHudRunnable);
@@ -632,6 +620,19 @@ public class NativeVideoOverlay extends FrameLayout implements
         handler.removeCallbacks(progressTick);
         handler.post(progressTick);
         scheduleHudAutoHide(HUD_AUTOHIDE_MS);
+        handler.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                notifyVideoReadyOnce();
+            }
+        }, 250L);
+    }
+
+    private void notifyVideoReadyOnce() {
+        if (!notifiedVideoReady && isActive && listener != null) {
+            notifiedVideoReady = true;
+            listener.onVideoReadyToShow();
+        }
     }
 
     private void discoverAndSelectPortugueseAudio(MediaPlayer mp) {
@@ -693,12 +694,10 @@ public class NativeVideoOverlay extends FrameLayout implements
         bg.setCornerRadius(16 * density);
         if (focused) {
             bg.setColor(Color.parseColor("#1E90FF"));
-            bg.setStroke(Math.round(2.5f * density), Color.WHITE);
             btn.setScaleX(1.06f);
             btn.setScaleY(1.06f);
         } else {
-            bg.setColor(Color.argb(170, 34, 38, 48));
-            bg.setStroke(Math.round(1.2f * density), Color.argb(120, 255, 255, 255));
+            bg.setColor(Color.argb(185, 32, 36, 46));
             btn.setScaleX(1.0f);
             btn.setScaleY(1.0f);
         }
@@ -899,6 +898,9 @@ public class NativeVideoOverlay extends FrameLayout implements
             loadingSpinner.setVisibility(View.VISIBLE);
         } else if (what == MediaPlayer.MEDIA_INFO_BUFFERING_END || what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) {
             loadingSpinner.setVisibility(View.GONE);
+            if (what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) {
+                notifyVideoReadyOnce();
+            }
         }
         return false;
     }
