@@ -679,7 +679,8 @@ public final class TvNavigationJs {
         "        if (savedList && savedList.length >= list.length && hasLoc(savedList)) {" +
         "          return fromSaved(savedList);" +
         "        }" +
-        "        if (isTvChannelsListPage()) {" +
+        "        var locPath = (location.pathname || '').replace(/\\/+$/, '').toLowerCase();" +
+        "        if (isTvChannelsListPage() && locPath !== '/canais-de-tv' && locPath !== '/tv-ao-vivo' && locPath !== '/canais') {" +
         "          var selfTitle = (document.title || '').replace(/\\s*[-|].*$/, '').trim();" +
         "          list.unshift({ type: 'url', href: location.href.split('#')[0], dataUrl: '', targetPlayer: false, name: selfTitle });" +
         "        }" +

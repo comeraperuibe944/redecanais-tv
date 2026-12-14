@@ -844,9 +844,9 @@ public class MainActivity extends Activity {
                         String name = extractChannelNameFromUrl(url);
                         if (!tvChannelList.isEmpty()) {
                             int matchIdx = -1;
-                            String normUrl = normalizeUrl(url);
+                            String normKey = normalizeChannelKey(url);
                             if (currentTvChannelIndex >= 0 && currentTvChannelIndex < tvChannelList.size()
-                                    && normalizeUrl(tvChannelList.get(currentTvChannelIndex).url).equals(normUrl)) {
+                                    && normalizeChannelKey(tvChannelList.get(currentTvChannelIndex).url).equals(normKey)) {
                                 matchIdx = currentTvChannelIndex;
                             } else {
                                 matchIdx = findTvChannelIndexByUrl(url);
@@ -1097,16 +1097,16 @@ public class MainActivity extends Activity {
                 @Override
                 public void run() {
                     if (isFinishing()) return;
+                    boolean replaced = false;
                     if (tvChannelList.isEmpty() || parsed.size() >= tvChannelList.size()) {
                         tvChannelList.clear();
                         tvChannelList.addAll(parsed);
+                        replaced = true;
                     }
                     if (!tvZapDebouncePending && !zappingTvChannel) {
-                        int resolvedIdx = -1;
-                        if (currentIdx >= 0 && currentIdx < tvChannelList.size()) {
+                        int resolvedIdx = (webView != null) ? findTvChannelIndexByUrl(webView.getUrl()) : -1;
+                        if (resolvedIdx < 0 && replaced && currentIdx >= 0 && currentIdx < tvChannelList.size()) {
                             resolvedIdx = currentIdx;
-                        } else if (webView != null) {
-                            resolvedIdx = findTvChannelIndexByUrl(webView.getUrl());
                         }
                         if (resolvedIdx >= 0) {
                             currentTvChannelIndex = resolvedIdx;
@@ -1943,11 +1943,33 @@ public class MainActivity extends Activity {
         }
     }
 
-    private int findTvChannelIndexByUrl(String url) {
-        if (url == null || url.isEmpty() || tvChannelList.isEmpty()) return -1;
+    private String normalizeChannelKey(String url) {
+        if (url == null || url.isEmpty()) return "";
+        try {
+            Uri uri = Uri.parse(url.trim());
+            String path = uri.getPath();
+            if (path == null) path = "";
+            while (path.length() > 1 && path.endsWith("/")) {
+                path = path.substring(0, path.length() - 1);
+            }
+            String query = uri.getEncodedQuery();
+            String combined = (query != null && !query.isEmpty()) ? (path + "?" + query) : path;
+            if (!combined.isEmpty()) {
+                return combined.toLowerCase();
+            }
+        } catch (Exception ignored) {
+        }
         String norm = normalizeUrl(url);
+        int hash = norm.indexOf('#');
+        if (hash >= 0) norm = norm.substring(0, hash);
+        return norm.toLowerCase();
+    }
+
+    private int findTvChannelIndexByUrl(String url) {
+        String key = normalizeChannelKey(url);
+        if (key.isEmpty() || tvChannelList.isEmpty()) return -1;
         for (int i = 0; i < tvChannelList.size(); i++) {
-            if (normalizeUrl(tvChannelList.get(i).url).equals(norm)) {
+            if (normalizeChannelKey(tvChannelList.get(i).url).equals(key)) {
                 return i;
             }
         }
@@ -1978,6 +2000,10 @@ public class MainActivity extends Activity {
         if (tvChannelList.size() >= 2 && inTvContext) {
             int size = tvChannelList.size();
             int baseIdx = currentTvChannelIndex;
+            if (!tvZapDebouncePending && !curtainVisible) {
+                int urlIdx = findTvChannelIndexByUrl(curUrl);
+                if (urlIdx >= 0) baseIdx = urlIdx;
+            }
             if (baseIdx < 0 || baseIdx >= size) {
                 baseIdx = findTvChannelIndexByUrl(curUrl);
             }
