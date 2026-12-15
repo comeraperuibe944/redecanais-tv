@@ -53,8 +53,9 @@ O aplicativo e dividido em duas partes para que usuarios leigos (como TVs e Fire
   ./publish_release.sh
   ```
 
-## Chaves e Seguranca
+## Chaves, Seguranca e CI Automatico (Nuvem)
 
 - Nunca versione `ota_signing_private.pem`, `redecanais.keystore`, `*.apk` ou tokens do GitHub.
-- Para assinar atualizacoes OTA (`ota/core.jar` e `ota/manifest.json`), o ambiente de build precisa da chave privada `ota_signing_private.pem` correspondente a chave publica em `ota_signing_public.der.b64` / `OtaPublicKey.java`.
-- Se o projeto for trabalhado em ambiente remoto sem acesso ao PC local, configure um workflow do GitHub Actions com `OTA_SIGNING_PRIVATE_PEM` nos Secrets do repositorio para compilar e assinar `ota/` automaticamente a cada push na branch `main`.
+- O workflow `.github/workflows/ota.yml` ja esta ativo e configurado com o secret `OTA_SIGNING_PRIVATE_PEM` no GitHub Actions.
+- **Em sessoes remotas (sem acesso ao PC local)**: basta editar arquivos em `src_core/` ou `ota/{config.json,style.css,nav.js}` e fazer `git push` na branch `main`. O GitHub Actions compila `ota/core.jar`, assina `ota/manifest.json` e envia o pacote OTA automaticamente para a `main` em menos de 1 minuto.
+- Se precisar disparar manualmente o build OTA, use `workflow_dispatch` na aba Actions do GitHub.

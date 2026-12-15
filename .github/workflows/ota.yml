@@ -1,0 +1,88 @@
+name: Build and Sign OTA
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "src_core/**"
+      - "ota/config.json"
+      - "ota/style.css"
+      - "ota/nav.js"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ota-build-main
+  cancel-in-progress: false
+
+jobs:
+  build-ota:
+    runs-on: ubuntu-latest
+    if: "!startsWith(github.event.head_commit.message, 'ota:') && !contains(github.event.head_commit.message, '[skip ci]')"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Ensure Android SDK 34 and build-tools 34.0.0
+        run: |
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT}}"
+          if [ ! -d "${SDK}/build-tools/34.0.0" ] || [ ! -d "${SDK}/platforms/android-34" ]; then
+            yes | "${SDK}/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0" >/dev/null
+          fi
+          echo "ANDROID_SDK=${SDK}" >> "${GITHUB_ENV}"
+
+      - name: Restore OTA signing key
+        env:
+          OTA_SIGNING_PRIVATE_PEM: ${{ secrets.OTA_SIGNING_PRIVATE_PEM }}
+        run: |
+          if [ -z "${OTA_SIGNING_PRIVATE_PEM}" ]; then
+            echo "Secret OTA_SIGNING_PRIVATE_PEM nao configurado." >&2
+            exit 1
+          fi
+          printf '%s\n' "${OTA_SIGNING_PRIVATE_PEM}" > ota_signing_private.pem
+          chmod 600 ota_signing_private.pem
+
+      - name: Build and sign OTA bundle
+        run: |
+          BUMP_FLAGS=()
+          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
+            BUMP_FLAGS=("--bump-dex" "--bump-web")
+          else
+            CHANGED="$(git diff --name-only HEAD~1 HEAD || true)"
+            if echo "${CHANGED}" | grep -q "^src_core/"; then
+              BUMP_FLAGS+=("--bump-dex")
+            fi
+            if echo "${CHANGED}" | grep -q -E "^ota/(config\.json|style\.css|nav\.js)$"; then
+              BUMP_FLAGS+=("--bump-web")
+            fi
+            if [ "${#BUMP_FLAGS[@]}" -eq 0 ]; then
+              BUMP_FLAGS=("--bump-dex" "--bump-web")
+            fi
+          fi
+          ./build.sh --ota-only "${BUMP_FLAGS[@]}"
+          rm -f ota_signing_private.pem
+
+      - name: Commit and push signed OTA bundle
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add ota/core.jar ota/manifest.json ota/config.json
+          if git diff --cached --quiet; then
+            echo "Nenhuma alteracao no pacote OTA."
+            exit 0
+          fi
+          DEX_VER="$(python3 -c "import json; print(json.load(open('ota/manifest.json'))['dexVersion'])")"
+          WEB_VER="$(python3 -c "import json; print(json.load(open('ota/manifest.json'))['webVersion'])")"
+          git commit -m "ota: auto-build core v${DEX_VER}, web v${WEB_VER} [skip ci]"
+          git push origin main
