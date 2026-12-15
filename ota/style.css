@@ -426,6 +426,7 @@ html.rc-stremio-active body > :not(#rc-stremio-home):not(#rc-st-search-modal):no
 }
 
 .rc-st-row-track {
+  position: relative;
   display: flex;
   flex-direction: row;
   flex-wrap: nowrap;

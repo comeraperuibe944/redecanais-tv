@@ -930,6 +930,7 @@
 
   function scrollElementComfortably(el, moveDir) {
     if (!el || !el.isConnected) return;
+    if (el.closest && el.closest('#rc-st-rail')) return;
     try {
       var nav = el.closest('#myNavmenu');
       if (nav) {
@@ -1010,7 +1011,7 @@
       }
     } catch (e) {}
     if (el.classList && el.classList.contains('rc-st-card') && window.__rcStremioOnCardFocus) {
-      window.__rcStremioOnCardFocus(el);
+      window.__rcStremioOnCardFocus(el, moveDir);
     }
     scrollElementComfortably(el, moveDir);
   }
@@ -1268,15 +1269,20 @@
         }
       }
       var tr = targetRow.car.getBoundingClientRect();
-      var visPool = [];
+      var fullVisPool = [];
+      var partVisPool = [];
       for (var vi = 0; vi < items.length; vi++) {
         var vr = items[vi].rect;
-        if (vr.right > tr.left + 8 && vr.left < tr.right - 8) {
-          visPool.push(items[vi]);
+        if (vr.left >= tr.left + 2 && vr.right <= tr.right - 2) {
+          fullVisPool.push(items[vi]);
+        } else if (vr.right > tr.left + 8 && vr.left < tr.right - 8) {
+          partVisPool.push(items[vi]);
         }
       }
-      if (visPool.length > 0) {
-        pool = visPool;
+      if (fullVisPool.length > 0) {
+        pool = fullVisPool;
+      } else if (partVisPool.length > 0) {
+        pool = partVisPool;
       }
       if (fromHeader) {
         return pool[0].el;
@@ -2628,7 +2634,7 @@
     }, 5000);
   }
 
-  window.__rcStremioOnCardFocus = function(card) {
+  window.__rcStremioOnCardFocus = function(card, moveDir) {
     if (!card) return;
     stLastBoardCard = card;
     var track = card.closest('.rc-st-row-track');
@@ -2636,9 +2642,13 @@
       track.__rcLastFocusCard = card;
       var tr = track.getBoundingClientRect();
       var cr = card.getBoundingClientRect();
-      var pad = 10;
       var relLeft = cr.left - tr.left;
       var relRight = cr.right - tr.left;
+      var isVertOrInit = (moveDir === 'up' || moveDir === 'down' || moveDir === 'init');
+      if (isVertOrInit && relLeft >= 0 && relRight <= track.clientWidth) {
+        return;
+      }
+      var pad = 8;
       var maxLeft = Math.max(0, track.scrollWidth - track.clientWidth);
       var newScroll = track.scrollLeft;
       if (relLeft < pad) {
