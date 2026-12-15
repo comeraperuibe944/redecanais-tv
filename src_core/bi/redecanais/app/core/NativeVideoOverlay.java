@@ -71,6 +71,8 @@ public class NativeVideoOverlay extends FrameLayout implements
     public interface Listener {
         void onCompatPlayerClosed();
         void onVideoReadyToShow();
+        void onPlaybackProgress(long positionMs, long durationMs);
+        void onPlaybackCompleted();
     }
 
     private static class VideoSurfaceContainer extends FrameLayout {
@@ -146,6 +148,8 @@ public class NativeVideoOverlay extends FrameLayout implements
     private boolean isPrepared = false;
     private boolean isActive = false;
     private boolean notifiedVideoReady = false;
+    private int pendingResumePositionMs = 0;
+    private long lastReportedProgressAtMs = 0L;
 
     private int videoWidth = 0;
     private int videoHeight = 0;
@@ -168,6 +172,7 @@ public class NativeVideoOverlay extends FrameLayout implements
         public void run() {
             if (!isActive) return;
             updateProgressUi();
+            maybeReportProgress(false);
             handler.postDelayed(this, 400);
         }
     };
@@ -441,6 +446,10 @@ public class NativeVideoOverlay extends FrameLayout implements
     }
 
     public void startPlayback(String primaryUrl, String fallbackUrl, String title, Map<String, String> headers) {
+        startPlayback(primaryUrl, fallbackUrl, title, headers, 0);
+    }
+
+    public void startPlayback(String primaryUrl, String fallbackUrl, String title, Map<String, String> headers, int resumePositionMs) {
         releasePlayer();
         handler.removeCallbacks(progressTick);
         handler.removeCallbacks(hideHudRunnable);
@@ -451,6 +460,8 @@ public class NativeVideoOverlay extends FrameLayout implements
         this.isActive = true;
         this.isPrepared = false;
         this.notifiedVideoReady = false;
+        this.pendingResumePositionMs = Math.max(0, resumePositionMs);
+        this.lastReportedProgressAtMs = 0L;
         this.videoWidth = 0;
         this.videoHeight = 0;
         this.currentAspectMode = AspectMode.ORIGINAL;
@@ -475,8 +486,10 @@ public class NativeVideoOverlay extends FrameLayout implements
 
     public void cancelWithoutClosingPage() {
         if (!isActive) return;
+        maybeReportProgress(true);
         isActive = false;
         notifiedVideoReady = false;
+        pendingResumePositionMs = 0;
         controlsMenuFocused = false;
         handler.removeCallbacks(progressTick);
         handler.removeCallbacks(hideHudRunnable);
@@ -487,8 +500,10 @@ public class NativeVideoOverlay extends FrameLayout implements
 
     public void stopAndClose() {
         if (!isActive) return;
+        maybeReportProgress(true);
         isActive = false;
         notifiedVideoReady = false;
+        pendingResumePositionMs = 0;
         controlsMenuFocused = false;
         handler.removeCallbacks(progressTick);
         handler.removeCallbacks(hideHudRunnable);
@@ -607,6 +622,20 @@ public class NativeVideoOverlay extends FrameLayout implements
             }
         });
         discoverAndSelectPortugueseAudio(mp);
+        int seekTarget = pendingResumePositionMs;
+        pendingResumePositionMs = 0;
+        int dur = 0;
+        try { dur = mp.getDuration(); } catch (Exception ignored) {}
+        if (seekTarget > 0 && (dur <= 0 || seekTarget < dur - 5000)) {
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    mp.seekTo(seekTarget, MediaPlayer.SEEK_CLOSEST_SYNC);
+                } else {
+                    mp.seekTo(seekTarget);
+                }
+                showCenterToast("▶ Retomando em " + formatMs(seekTarget), false);
+            } catch (Exception ignored) {}
+        }
         mp.start();
         updateProgressUi();
         handler.removeCallbacks(progressTick);
@@ -910,6 +939,9 @@ public class NativeVideoOverlay extends FrameLayout implements
         updateOptionButtonsUi();
         setHudVisible(true);
         showCenterToast("Fim do vídeo", true);
+        if (listener != null) {
+            listener.onPlaybackCompleted();
+        }
     }
 
     public boolean handleKeyEvent(KeyEvent event) {
@@ -1052,6 +1084,7 @@ public class NativeVideoOverlay extends FrameLayout implements
         try {
             if (mediaPlayer.isPlaying()) {
                 mediaPlayer.pause();
+                maybeReportProgress(true);
                 setHudVisible(true);
                 handler.removeCallbacks(hideHudRunnable);
                 showCenterToast("❚❚  Pausado", true);
@@ -1103,6 +1136,20 @@ public class NativeVideoOverlay extends FrameLayout implements
         if (!keepVisible) {
             handler.postDelayed(hideCenterToastRunnable, 1600);
         }
+    }
+
+    private void maybeReportProgress(boolean force) {
+        if (!isPrepared || mediaPlayer == null || listener == null) return;
+        long now = System.currentTimeMillis();
+        if (!force && (now - lastReportedProgressAtMs) < 5000L) return;
+        try {
+            int pos = mediaPlayer.getCurrentPosition();
+            int dur = mediaPlayer.getDuration();
+            if (pos > 0) {
+                lastReportedProgressAtMs = now;
+                listener.onPlaybackProgress(pos, dur);
+            }
+        } catch (Exception ignored) {}
     }
 
     private void updateProgressUi() {

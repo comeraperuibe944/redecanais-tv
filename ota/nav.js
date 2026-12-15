@@ -269,7 +269,7 @@
       var toHide = [];
       for (var k = 0; k < bodyChildren.length; k++) {
         var ch = bodyChildren[k];
-        if (ch.id === 'myNavmenu' || ch.id === 'content' || ch.id === 'rcPw' || ch.tagName === 'HEADER' || ch.tagName === 'SCRIPT' || ch.tagName === 'STYLE') continue;
+        if (ch.id === 'myNavmenu' || ch.id === 'content' || ch.id === 'rcPw' || ch.id === 'rc-stremio-home' || ch.id === 'rc-st-search-modal' || ch.id === 'rc-st-picker-modal' || ch.tagName === 'HEADER' || ch.tagName === 'SCRIPT' || ch.tagName === 'STYLE') continue;
         var cs = window.getComputedStyle(ch);
         if (cs && cs.position === 'fixed' && parseInt(cs.zIndex || '0', 10) >= 9999) {
           var r = ch.getBoundingClientRect();
@@ -308,6 +308,9 @@
 
   function closeOpenOverlays() {
     candCache = null;
+    if (window.__rcStremioCloseModal && window.__rcStremioCloseModal()) {
+      return true;
+    }
     if (isMenuOpen()) {
       var toggle = document.getElementById('navslide-toggle');
       if (toggle) { toggle.click(); return true; }
@@ -332,7 +335,8 @@
     var r = el.getBoundingClientRect();
     if (r.width < 12 || r.height < 12) return false;
     var vw = window.innerWidth || document.documentElement.clientWidth;
-    if (r.right < 12 || r.left > vw - 12) return false;
+    var inStTrack = el.closest && el.closest('.rc-st-row-track');
+    if (!inStTrack && (r.right < 12 || r.left > vw - 12)) return false;
     var cs = window.getComputedStyle(el);
     if (!cs || cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) < 0.1) return false;
     return true;
@@ -393,6 +397,31 @@
       var menuLinks = root.querySelectorAll('a[href], button');
       for (var m = 0; m < menuLinks.length; m++) add(menuLinks[m]);
       return list;
+    }
+
+    var pickerModal = document.getElementById('rc-st-picker-modal');
+    if (pickerModal && pickerModal.style.display !== 'none') {
+      var pItems = pickerModal.querySelectorAll('.rc-st-picker-item, .rc-st-btn');
+      for (var pi = 0; pi < pItems.length; pi++) add(pItems[pi]);
+      return list;
+    }
+
+    var searchModal = document.getElementById('rc-st-search-modal');
+    if (searchModal && searchModal.style.display !== 'none') {
+      var sItems = searchModal.querySelectorAll('.rc-st-btn, .rc-st-key');
+      for (var si = 0; si < sItems.length; si++) add(sItems[si]);
+      return list;
+    }
+
+    if (document.documentElement.classList.contains('rc-stremio-active')) {
+      var stRoot = document.getElementById('rc-stremio-home');
+      if (stRoot) {
+        var stBtns = stRoot.querySelectorAll('.rc-st-btn');
+        for (var sb = 0; sb < stBtns.length; sb++) add(stBtns[sb]);
+        var stCards = stRoot.querySelectorAll('.rc-st-card');
+        for (var sc = 0; sc < stCards.length; sc++) add(stCards[sc]);
+        return list;
+      }
     }
 
     var header = document.querySelector('header.pm-top-head, header');
@@ -969,6 +998,9 @@
         document.activeElement.blur();
       }
     } catch (e) {}
+    if (el.classList && el.classList.contains('rc-st-card') && window.__rcStremioOnCardFocus) {
+      window.__rcStremioOnCardFocus(el);
+    }
     scrollElementComfortably(el, moveDir);
   }
 
@@ -980,6 +1012,14 @@
     var vh = window.innerHeight || 720;
     var player = document.getElementById('rcPlayer') || document.querySelector('iframe[name="Player"]');
     if (player && isVisible(player)) { setFocus(player, 'init'); return true; }
+    var bestStCard = null;
+    for (var si = 0; si < list.length; si++) {
+      if (list[si].el.classList && list[si].el.classList.contains('rc-st-card')) {
+        bestStCard = list[si].el;
+        break;
+      }
+    }
+    if (bestStCard) { setFocus(bestStCard, 'init'); return true; }
     var bestCard = null;
     var bestCardScore = Infinity;
     for (var i = 0; i < list.length; i++) {
@@ -1087,13 +1127,18 @@
     var otherItems = [];
 
     for (var i = 0; i < list.length; i++) {
-      var item = list[i];
-      var el = item.el;
-      if (el.closest('header.pm-top-head, header')) {
-        headerItems.push(item);
+      var it = list[i];
+      var el = it.el;
+      if (el.closest('header.pm-top-head, header, .rc-st-topbar')) {
+        headerItems.push(it);
         continue;
       }
-      var car = el.closest('.pm-ul-carousel-videos, .slick-slider');
+      var stHead = el.closest('.rc-st-hero, .rc-st-search-bar, .rc-st-modal-actions');
+      if (stHead) {
+        headItems.push(it);
+        continue;
+      }
+      var car = el.closest('.pm-ul-carousel-videos, .slick-slider, .rc-st-row-track, .rc-st-kbd-row');
       if (car) {
         var foundCar = null;
         for (var ci = 0; ci < carouselMap.length; ci++) {
@@ -1103,14 +1148,14 @@
           foundCar = { car: car, items: [] };
           carouselMap.push(foundCar);
         }
-        foundCar.items.push(item);
+        foundCar.items.push(it);
         continue;
       }
       if (el.closest('.pm-section-head')) {
-        headItems.push(item);
+        headItems.push(it);
         continue;
       }
-      otherItems.push(item);
+      otherItems.push(it);
     }
 
     function finalizeRow(kind, items, car) {
@@ -1317,6 +1362,12 @@
     el.setAttribute('data-rc-click', '1');
     setTimeout(function() { if (el) el.removeAttribute('data-rc-click'); }, 180);
 
+    if (el.getAttribute && el.getAttribute('data-rc-st-action')) {
+      if (window.__rcStremioActivate && window.__rcStremioActivate(el)) {
+        return JSON.stringify({ action: 'clicked', tag: el.tagName });
+      }
+    }
+
     if (el.classList.contains('thumbnail')) {
       var link = getCardLink(el);
       if (link && link.href) {
@@ -1379,6 +1430,14 @@
     switchChannel: switchTvChannel,
     syncChannels: syncTvChannelsToNative,
     isTvChannelsPage: isTvChannelsListPage,
+    onCatalogData: function(rowId, jsonStr) {
+      if (window.__rcStremioOnCatalogData) window.__rcStremioOnCatalogData(rowId, jsonStr);
+    },
+    refreshContinueWatching: function() {
+      if (window.__rcStremioRefreshCw) window.__rcStremioRefreshCw();
+    },
+    invalidateCandCache: function() { candCache = null; },
+    setFocusEl: function(el, dir) { setFocus(el, dir || 'init'); },
     scrollPage: function(factor) {
       if (playerFullscreenActive) return;
       var baseY = (nativeTargetY !== null && (Date.now() - nativeTargetTs) < 600)
@@ -1395,5 +1454,995 @@
       setTimeout(syncTvChannelsToNative, 350);
       setTimeout(syncTvChannelsToNative, 900);
     }
+  }
+
+  // ==== Stremio-inspired Home & Watch Metadata Module (Strict ES5) ====
+  var ST_CATALOGS = [
+    {
+      id: 'trending_movies',
+      title: 'Em Alta no Cinema',
+      type: 'movie',
+      primary: 'https://tmdb.elfhosted.com/%7B%22language%22%3A%22pt-BR%22%7D/catalog/movie/tmdb.trending.json',
+      fallback: 'https://v3-cinemeta.strem.io/catalog/movie/top.json'
+    },
+    {
+      id: 'trending_series',
+      title: 'S\u00e9ries em Alta',
+      type: 'series',
+      primary: 'https://tmdb.elfhosted.com/%7B%22language%22%3A%22pt-BR%22%7D/catalog/series/tmdb.trending.json',
+      fallback: 'https://v3-cinemeta.strem.io/catalog/series/top.json'
+    },
+    {
+      id: 'top_movies',
+      title: 'Filmes Aclamados (IMDb)',
+      type: 'movie',
+      primary: 'https://tmdb.elfhosted.com/%7B%22language%22%3A%22pt-BR%22%7D/catalog/movie/tmdb.top.json',
+      fallback: 'https://v3-cinemeta.strem.io/catalog/movie/imdbRating.json'
+    },
+    {
+      id: 'top_series',
+      title: 'Melhores S\u00e9ries',
+      type: 'series',
+      primary: 'https://tmdb.elfhosted.com/%7B%22language%22%3A%22pt-BR%22%7D/catalog/series/tmdb.top.json',
+      fallback: 'https://v3-cinemeta.strem.io/catalog/series/imdbRating.json'
+    },
+    {
+      id: 'action',
+      title: 'A\u00e7\u00e3o e Aventura',
+      type: 'movie',
+      primary: 'https://tmdb.elfhosted.com/%7B%22language%22%3A%22pt-BR%22%7D/catalog/movie/tmdb.top/genre=A%C3%A7%C3%A3o.json',
+      fallback: 'https://v3-cinemeta.strem.io/catalog/movie/top/genre=Action.json'
+    },
+    {
+      id: 'scifi',
+      title: 'Fic\u00e7\u00e3o Cient\u00edfica',
+      type: 'movie',
+      primary: 'https://tmdb.elfhosted.com/%7B%22language%22%3A%22pt-BR%22%7D/catalog/movie/tmdb.top/genre=Fic%C3%A7%C3%A3o%20cient%C3%ADfica.json',
+      fallback: 'https://v3-cinemeta.strem.io/catalog/movie/top/genre=Sci-Fi.json'
+    },
+    {
+      id: 'comedy',
+      title: 'Com\u00e9dia',
+      type: 'movie',
+      primary: 'https://tmdb.elfhosted.com/%7B%22language%22%3A%22pt-BR%22%7D/catalog/movie/tmdb.top/genre=Com%C3%A9dia.json',
+      fallback: 'https://v3-cinemeta.strem.io/catalog/movie/top/genre=Comedy.json'
+    },
+    {
+      id: 'horror',
+      title: 'Terror e Suspense',
+      type: 'movie',
+      primary: 'https://tmdb.elfhosted.com/%7B%22language%22%3A%22pt-BR%22%7D/catalog/movie/tmdb.top/genre=Terror.json',
+      fallback: 'https://v3-cinemeta.strem.io/catalog/movie/top/genre=Horror.json'
+    },
+    {
+      id: 'animation',
+      title: 'Anima\u00e7\u00e3o e Fam\u00edlia',
+      type: 'movie',
+      primary: 'https://tmdb.elfhosted.com/%7B%22language%22%3A%22pt-BR%22%7D/catalog/movie/tmdb.top/genre=Anima%C3%A7%C3%A3o.json',
+      fallback: 'https://v3-cinemeta.strem.io/catalog/movie/top/genre=Animation.json'
+    },
+    {
+      id: 'drama',
+      title: 'Drama',
+      type: 'movie',
+      primary: 'https://tmdb.elfhosted.com/%7B%22language%22%3A%22pt-BR%22%7D/catalog/movie/tmdb.top/genre=Drama.json',
+      fallback: 'https://v3-cinemeta.strem.io/catalog/movie/top/genre=Drama.json'
+    }
+  ];
+
+  var stCatalogData = {};
+  var stHeroSetByFocus = false;
+  var stSearchQuery = '';
+  var stPrevFocusEl = null;
+  var stResolveSeq = 0;
+
+  function stIsHomePage() {
+    try {
+      if (document.getElementById('rcPlayer') || document.querySelector('iframe[name="Player"]')) return false;
+      var path = (location.pathname || '/').toLowerCase();
+      var search = (location.search || '').toLowerCase();
+      if (path !== '/' && path !== '/index.php' && path !== '/index.html') return false;
+      if (search.indexOf('keywords=') !== -1 || search.indexOf('cat=') !== -1 || search.indexOf('vid=') !== -1) return false;
+      return true;
+    } catch (e) { return false; }
+  }
+
+  function stClassicForced() {
+    try { return sessionStorage.getItem('rc_classic_home') === '1'; } catch (e) { return false; }
+  }
+
+  function stEscapeHtml(s) {
+    return String(s || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function stNormalizeText(str) {
+    var s = String(str || '').toLowerCase();
+    var from = '\u00e0\u00e1\u00e2\u00e3\u00e4\u00e7\u00e8\u00e9\u00ea\u00eb\u00ec\u00ed\u00ee\u00ef\u00f1\u00f2\u00f3\u00f4\u00f5\u00f6\u00f9\u00fa\u00fb\u00fc\u00fd\u00ff';
+    var to = 'aaaaaceeeeiiiinooooouuuuyy';
+    var out = '';
+    for (var i = 0; i < s.length; i++) {
+      var ch = s.charAt(i);
+      var idx = from.indexOf(ch);
+      out += (idx >= 0) ? to.charAt(idx) : ch;
+    }
+    return out
+      .replace(/\b(dublado|legendado|nacional|dual|audio|4k|hd|full\s*hd|completo|online|assistir|gratis)\b/g, ' ')
+      .replace(/\(?\b(19\d\d|20\d\d)\b\)?/g, ' ')
+      .replace(/[^a-z0-9]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function stFormatDurationSec(sec) {
+    sec = Math.max(0, Math.floor(sec || 0));
+    var h = Math.floor(sec / 3600);
+    var m = Math.floor((sec % 3600) / 60);
+    var s = sec % 60;
+    var mm = (m < 10 ? '0' : '') + m;
+    var ss = (s < 10 ? '0' : '') + s;
+    return h > 0 ? (h + ':' + mm + ':' + ss) : (mm + ':' + ss);
+  }
+
+  function stRebaseWatchUrl(rawUrl) {
+    if (!rawUrl) return '';
+    try {
+      var m = String(rawUrl).match(/^https?:\/\/[^\/]+(\/.*)$/i);
+      if (m && m[1]) {
+        return location.origin + m[1];
+      }
+    } catch (e) {}
+    return rawUrl;
+  }
+
+  function stFindTvChannelUrl() {
+    var link = document.querySelector('#myNavmenu a[href*="canais"], header a[href*="canais"], a[href*="canais-de-tv"], a[href*="tv-ao-vivo"]');
+    if (link && link.getAttribute('href')) {
+      try {
+        return new URL(link.getAttribute('href'), location.origin).href;
+      } catch (e) {}
+    }
+    return location.origin + '/canais-de-tv';
+  }
+
+  function stUpdateHero(info) {
+    if (!info) return;
+    var bgEl = document.getElementById('rc-st-hero-bg');
+    var kickEl = document.getElementById('rc-st-hero-kicker');
+    var titleEl = document.getElementById('rc-st-hero-title');
+    var metaEl = document.getElementById('rc-st-hero-meta');
+    var descEl = document.getElementById('rc-st-hero-desc');
+    var hintEl = document.getElementById('rc-st-hero-hint');
+    if (!titleEl) return;
+
+    var imgUrl = info.background || info.poster || '';
+    if (bgEl) {
+      bgEl.style.backgroundImage = imgUrl ? ('url("' + imgUrl.replace(/"/g, '') + '")') : 'none';
+    }
+    if (kickEl) {
+      kickEl.textContent = info.kicker || (info.type === 'series' ? 'S\u00e9rie Recomendada' : 'Filme Recomendado');
+    }
+    titleEl.textContent = info.name || '';
+    var parts = [];
+    if (info.releaseInfo) parts.push(info.releaseInfo);
+    if (info.imdbRating) parts.push('\u2605 IMDb ' + info.imdbRating);
+    if (info.genres && info.genres.length > 0) parts.push(info.genres.join(' \u2022 '));
+    if (info.resumeLabel) parts.push(info.resumeLabel);
+    if (metaEl) metaEl.textContent = parts.join('   \u2022   ');
+    if (descEl) {
+      descEl.textContent = info.description || 'Pressione OK para localizar e assistir automaticamente no RedeCanais.';
+    }
+    if (hintEl) {
+      hintEl.textContent = info.isResume ? '\u25b6 OK para retomar reprodu\u00e7\u00e3o' : '\u25b6 OK para assistir no RedeCanais';
+    }
+  }
+
+  function stCreateCardEl(item, isResume) {
+    var card = document.createElement('div');
+    card.className = 'rc-st-card';
+    if (isResume) {
+      card.setAttribute('data-rc-st-action', 'resume-watch');
+      card.setAttribute('data-st-url', item.url || '');
+      card.setAttribute('data-st-title', item.title || '');
+      card.setAttribute('data-st-poster', item.poster || '');
+      card.setAttribute('data-st-pos', String(item.positionMs || 0));
+      card.setAttribute('data-st-dur', String(item.durationMs || 0));
+      card.setAttribute('data-st-pct', String(item.progressPct || 0));
+    } else {
+      card.setAttribute('data-rc-st-action', 'open-catalog-item');
+      card.setAttribute('data-st-title', item.name || '');
+      card.setAttribute('data-st-type', item.type || 'movie');
+      card.setAttribute('data-st-poster', item.poster || '');
+      card.setAttribute('data-st-bg', item.background || '');
+      card.setAttribute('data-st-imdb', item.imdbRating || '');
+      card.setAttribute('data-st-year', item.releaseInfo || '');
+      card.setAttribute('data-st-genres', (item.genres && item.genres.join) ? item.genres.join(', ') : '');
+      card.setAttribute('data-st-desc', item.description || '');
+    }
+
+    var wrap = document.createElement('div');
+    wrap.className = 'rc-st-poster-wrap';
+
+    var displayTitle = isResume ? (item.title || 'Continuar') : (item.name || '');
+    var posterUrl = item.poster || '';
+
+    var fallback = document.createElement('div');
+    fallback.className = 'rc-st-poster-fallback';
+    fallback.textContent = displayTitle;
+    wrap.appendChild(fallback);
+
+    if (posterUrl) {
+      var img = document.createElement('img');
+      img.className = 'rc-st-poster';
+      img.decoding = 'async';
+      img.src = posterUrl;
+      img.onerror = function() { this.style.display = 'none'; };
+      wrap.appendChild(img);
+    }
+
+    var typeBadge = document.createElement('div');
+    typeBadge.className = 'rc-st-badge-type';
+    typeBadge.textContent = isResume ? 'RETOMAR' : (item.type === 'series' ? 'S\u00c9RIE' : 'FILME');
+    wrap.appendChild(typeBadge);
+
+    if (isResume) {
+      var pct = Math.max(2, Math.min(99, parseInt(item.progressPct || 0, 10) || 0));
+      var pctBadge = document.createElement('div');
+      pctBadge.className = 'rc-st-badge-imdb';
+      pctBadge.textContent = pct + '%';
+      wrap.appendChild(pctBadge);
+
+      var progBg = document.createElement('div');
+      progBg.className = 'rc-st-prog-bg';
+      var progFill = document.createElement('div');
+      progFill.className = 'rc-st-prog-fill';
+      progFill.style.width = pct + '%';
+      progBg.appendChild(progFill);
+      wrap.appendChild(progBg);
+    } else if (item.imdbRating) {
+      var ratingBadge = document.createElement('div');
+      ratingBadge.className = 'rc-st-badge-imdb';
+      ratingBadge.textContent = '\u2605 ' + item.imdbRating;
+      wrap.appendChild(ratingBadge);
+    }
+
+    card.appendChild(wrap);
+
+    var meta = document.createElement('div');
+    meta.className = 'rc-st-card-meta';
+    var titleDiv = document.createElement('div');
+    titleDiv.className = 'rc-st-card-title';
+    titleDiv.textContent = displayTitle;
+    meta.appendChild(titleDiv);
+
+    var subDiv = document.createElement('div');
+    subDiv.className = 'rc-st-card-sub';
+    if (isResume) {
+      var posStr = stFormatDurationSec((item.positionMs || 0) / 1000);
+      var durStr = (item.durationMs > 0) ? (' / ' + stFormatDurationSec(item.durationMs / 1000)) : '';
+      subDiv.textContent = 'Em ' + posStr + durStr;
+    } else {
+      var subParts = [];
+      if (item.releaseInfo) subParts.push(item.releaseInfo);
+      if (item.genres && item.genres.length > 0) subParts.push(item.genres[0]);
+      subDiv.textContent = subParts.join(' \u2022 ') || (item.type === 'series' ? 'S\u00e9rie' : 'Filme');
+    }
+    meta.appendChild(subDiv);
+    card.appendChild(meta);
+    return card;
+  }
+
+  function stRenderContinueWatching() {
+    var sec = document.getElementById('rc-st-cw-sec');
+    var track = document.getElementById('rc-st-cw-track');
+    if (!sec || !track) return;
+    var raw = '[]';
+    try {
+      if (window.AndroidCompat && window.AndroidCompat.getWatchHistoryJson) {
+        raw = window.AndroidCompat.getWatchHistoryJson() || '[]';
+      }
+    } catch (e) {}
+    var arr = [];
+    try { arr = JSON.parse(raw); } catch (e2) { arr = []; }
+    if (!Array.isArray(arr) || arr.length === 0) {
+      sec.style.display = 'none';
+      track.innerHTML = '';
+      candCache = null;
+      return;
+    }
+    track.innerHTML = '';
+    for (var i = 0; i < arr.length; i++) {
+      track.appendChild(stCreateCardEl(arr[i], true));
+    }
+    sec.style.display = 'block';
+    candCache = null;
+    if (!stHeroSetByFocus) {
+      var first = arr[0];
+      stUpdateHero({
+        kicker: 'Continuar Assistindo',
+        name: first.title || '',
+        poster: first.poster || '',
+        background: first.poster || '',
+        resumeLabel: 'Parou em ' + stFormatDurationSec((first.positionMs || 0) / 1000) + ' (' + (first.progressPct || 0) + '%)',
+        isResume: true
+      });
+    }
+  }
+
+  function stRenderCatalogRow(rowId, metas) {
+    var track = document.getElementById('rc-st-track-' + rowId);
+    if (!track) return;
+    var sec = track.closest('.rc-st-section');
+    if (!Array.isArray(metas) || metas.length === 0) {
+      if (sec) sec.style.display = 'none';
+      candCache = null;
+      return;
+    }
+    track.innerHTML = '';
+    for (var i = 0; i < metas.length; i++) {
+      track.appendChild(stCreateCardEl(metas[i], false));
+    }
+    if (sec) sec.style.display = 'block';
+    candCache = null;
+
+    if (!stHeroSetByFocus && rowId === 'trending_movies' && metas[0]) {
+      stUpdateHero(metas[0]);
+    }
+    if ((!currentEl || !currentEl.isConnected || !currentEl.classList.contains('rc-st-card')) && document.documentElement.classList.contains('rc-stremio-active')) {
+      var cwCards = document.querySelectorAll('#rc-st-cw-track .rc-st-card');
+      var firstCard = cwCards.length > 0 ? cwCards[0] : document.querySelector('#rc-stremio-home .rc-st-card');
+      if (firstCard) {
+        setFocus(firstCard, 'init');
+      }
+    }
+  }
+
+  function stBuildHomeDom() {
+    if (document.getElementById('rc-stremio-home')) return;
+    var root = document.createElement('div');
+    root.id = 'rc-stremio-home';
+
+    var topbar = document.createElement('div');
+    topbar.className = 'rc-st-topbar';
+    topbar.innerHTML =
+      '<div class="rc-st-brand">' +
+        '<span class="rc-st-logo">Rede<span class="rc-st-logo-accent">Canais</span></span>' +
+        '<span class="rc-st-pill-tag">CAT\u00c1LOGO STREMIO</span>' +
+      '</div>' +
+      '<div class="rc-st-actions">' +
+        '<button type="button" class="rc-st-btn rc-st-btn-primary" data-rc-st-action="open-search">\ud83d\udd0d Buscar</button>' +
+        '<button type="button" class="rc-st-btn" data-rc-st-action="open-tv">Canais TV</button>' +
+        '<button type="button" class="rc-st-btn" data-rc-st-action="classic-home">Site Original</button>' +
+      '</div>';
+    root.appendChild(topbar);
+
+    var hero = document.createElement('div');
+    hero.className = 'rc-st-hero';
+    hero.innerHTML =
+      '<div id="rc-st-hero-bg" class="rc-st-hero-bg"></div>' +
+      '<div class="rc-st-hero-grad"></div>' +
+      '<div class="rc-st-hero-content">' +
+        '<div id="rc-st-hero-kicker" class="rc-st-hero-kicker">Recomenda\u00e7\u00f5es para TV</div>' +
+        '<h1 id="rc-st-hero-title" class="rc-st-hero-title">Carregando cat\u00e1logo...</h1>' +
+        '<div id="rc-st-hero-meta" class="rc-st-hero-meta">TMDB Brasil \u2022 IMDb</div>' +
+        '<p id="rc-st-hero-desc" class="rc-st-hero-desc">Navegue com as setas pelos filmes e s\u00e9ries abaixo e pressione OK para assistir.</p>' +
+        '<span id="rc-st-hero-hint" class="rc-st-hero-hint">\u25b6 OK no card para assistir no RedeCanais</span>' +
+      '</div>';
+    root.appendChild(hero);
+
+    var cwSec = document.createElement('div');
+    cwSec.id = 'rc-st-cw-sec';
+    cwSec.className = 'rc-st-section';
+    cwSec.style.display = 'none';
+    cwSec.innerHTML =
+      '<div class="rc-st-sec-title">Continuar Assistindo</div>' +
+      '<div id="rc-st-cw-track" class="rc-st-row-track"></div>';
+    root.appendChild(cwSec);
+
+    for (var i = 0; i < ST_CATALOGS.length; i++) {
+      var cat = ST_CATALOGS[i];
+      var sec = document.createElement('div');
+      sec.className = 'rc-st-section';
+      var skels = '';
+      for (var s = 0; s < 6; s++) skels += '<div class="rc-st-skeleton"></div>';
+      sec.innerHTML =
+        '<div class="rc-st-sec-title">' + stEscapeHtml(cat.title) + '</div>' +
+        '<div id="rc-st-track-' + cat.id + '" class="rc-st-row-track">' + skels + '</div>';
+      root.appendChild(sec);
+    }
+
+    document.body.appendChild(root);
+    document.documentElement.classList.add('rc-stremio-active');
+    if (window.AndroidCompat && window.AndroidCompat.setCurrentPageMeta) {
+      window.AndroidCompat.setCurrentPageMeta(location.href, '', '', true);
+    }
+
+    stRenderContinueWatching();
+    for (var j = 0; j < ST_CATALOGS.length; j++) {
+      var c = ST_CATALOGS[j];
+      if (stCatalogData[c.id]) {
+        stRenderCatalogRow(c.id, stCatalogData[c.id]);
+      } else if (window.AndroidCompat && window.AndroidCompat.fetchStremioCatalog) {
+        window.AndroidCompat.fetchStremioCatalog(c.id, c.primary, c.fallback);
+      }
+    }
+    candCache = null;
+    setTimeout(function() {
+      if (document.documentElement.classList.contains('rc-stremio-active')) {
+        focusInitial();
+      }
+    }, 80);
+  }
+
+  function stParseRedeCanaisSearchHtml(html) {
+    var results = [];
+    if (!html || html.length < 15) return results;
+    try {
+      var parser = new DOMParser();
+      var doc = parser.parseFromString(html, 'text/html');
+      var links = doc.querySelectorAll('a[href]');
+      var seenUrl = {};
+      for (var i = 0; i < links.length; i++) {
+        var a = links[i];
+        var hrefRaw = (a.getAttribute('href') || '').trim();
+        if (!hrefRaw || hrefRaw === '#' || hrefRaw.indexOf('javascript:') === 0) continue;
+        if (hrefRaw.indexOf('/search.php') !== -1 || hrefRaw.indexOf('ajax_search') !== -1 || hrefRaw.indexOf('/login') !== -1) continue;
+        var fullUrl = '';
+        try { fullUrl = new URL(hrefRaw, location.origin).href; } catch (eU) { continue; }
+        if (fullUrl.indexOf(location.origin) !== 0 && fullUrl.indexOf('redecanais') === -1) continue;
+        if (seenUrl[fullUrl]) continue;
+
+        var titleText = (a.getAttribute('title') || a.textContent || '').replace(/\s+/g, ' ').trim();
+        if (!titleText) {
+          var cardParent = a.closest('.thumbnail, li, .pm-li-video');
+          if (cardParent) {
+            var cap = cardParent.querySelector('.caption a, h3, .ellipsis');
+            if (cap) titleText = (cap.getAttribute('title') || cap.textContent || '').replace(/\s+/g, ' ').trim();
+          }
+        }
+        if (!titleText || titleText.length < 2) continue;
+
+        var imgSrc = '';
+        var img = a.querySelector('img') || (a.closest('.thumbnail, li') && a.closest('.thumbnail, li').querySelector('img'));
+        if (img) {
+          imgSrc = img.getAttribute('src') || img.getAttribute('data-echo') || img.getAttribute('data-src') || '';
+          if (imgSrc && imgSrc.indexOf('http') !== 0) {
+            try { imgSrc = new URL(imgSrc, location.origin).href; } catch (eImg) {}
+          }
+        }
+
+        seenUrl[fullUrl] = true;
+        results.push({ url: fullUrl, title: titleText, poster: imgSrc });
+      }
+    } catch (e) {}
+    return results;
+  }
+
+  function stXhrGet(url, cb) {
+    try {
+      var xhr = new XMLHttpRequest();
+      xhr.open('GET', url, true);
+      xhr.timeout = 8000;
+      xhr.onreadystatechange = function() {
+        if (xhr.readyState === 4) {
+          cb(xhr.status >= 200 && xhr.status < 300 ? (xhr.responseText || '') : '');
+        }
+      };
+      xhr.onerror = function() { cb(''); };
+      xhr.ontimeout = function() { cb(''); };
+      xhr.send();
+    } catch (e) { cb(''); }
+  }
+
+  function stScoreCandidate(resTitle, resUrl, targetNorm, yearHint, preferType) {
+    var rNorm = stNormalizeText(resTitle);
+    if (!rNorm) return 0;
+    var score = 0;
+    if (rNorm === targetNorm) score += 120;
+    else if (rNorm.indexOf(targetNorm) === 0) score += 85;
+    else if (rNorm.indexOf(targetNorm) !== -1) score += 60;
+    else {
+      var words = targetNorm.split(' ');
+      var matched = 0;
+      for (var w = 0; w < words.length; w++) {
+        if (words[w].length >= 2 && rNorm.indexOf(words[w]) !== -1) matched++;
+      }
+      if (words.length > 0) score += Math.round((matched / words.length) * 55);
+    }
+    if (yearHint && (resTitle.indexOf(yearHint) !== -1 || resUrl.indexOf(yearHint) !== -1)) {
+      score += 20;
+    }
+    var lowUrl = (resUrl || '').toLowerCase();
+    if (preferType === 'series' && (lowUrl.indexOf('serie') !== -1 || rNorm.indexOf('serie') !== -1 || lowUrl.indexOf('temporada') !== -1)) {
+      score += 12;
+    }
+    if ((resTitle || '').toLowerCase().indexOf('dublado') !== -1) {
+      score += 6;
+    }
+    return score;
+  }
+
+  function stClosePickerModal() {
+    var m = document.getElementById('rc-st-picker-modal');
+    if (m) m.style.display = 'none';
+    candCache = null;
+    if (stPrevFocusEl && stPrevFocusEl.isConnected && isVisible(stPrevFocusEl)) {
+      setFocus(stPrevFocusEl, 'init');
+    } else {
+      focusInitial();
+    }
+  }
+
+  function stShowPickerModal(title, statusText, items, queryUsed, posterHint) {
+    var modal = document.getElementById('rc-st-picker-modal');
+    if (!modal) {
+      modal = document.createElement('div');
+      modal.id = 'rc-st-picker-modal';
+      modal.className = 'rc-st-modal-backdrop';
+      document.body.appendChild(modal);
+    }
+    if (currentEl && currentEl.classList && currentEl.classList.contains('rc-st-card')) {
+      stPrevFocusEl = currentEl;
+    }
+    var listHtml = '';
+    if (items && items.length > 0) {
+      listHtml += '<div class="rc-st-picker-list">';
+      for (var i = 0; i < items.length && i < 10; i++) {
+        var it = items[i];
+        var thumbSrc = it.poster || posterHint || '';
+        listHtml +=
+          '<div class="rc-st-picker-item" data-rc-st-action="pick-result" data-st-url="' + stEscapeHtml(it.url) + '" data-st-title="' + stEscapeHtml(it.title) + '" data-st-poster="' + stEscapeHtml(thumbSrc) + '">' +
+            (thumbSrc ? '<img class="rc-st-picker-thumb" src="' + stEscapeHtml(thumbSrc) + '" />' : '') +
+            '<div class="rc-st-picker-info">' +
+              '<div class="rc-st-picker-name">' + stEscapeHtml(it.title) + '</div>' +
+              '<div class="rc-st-picker-meta">Pressione OK para abrir no RedeCanais</div>' +
+            '</div>' +
+          '</div>';
+      }
+      listHtml += '</div>';
+    }
+    modal.innerHTML =
+      '<div class="rc-st-modal-box">' +
+        '<h2 class="rc-st-modal-title">' + stEscapeHtml(title) + '</h2>' +
+        '<p class="rc-st-modal-sub">' + stEscapeHtml(statusText) + '</p>' +
+        listHtml +
+        '<div class="rc-st-modal-actions" style="margin-top:12px;">' +
+          '<button type="button" class="rc-st-btn rc-st-btn-primary" data-rc-st-action="open-search-prefill" data-st-query="' + stEscapeHtml(queryUsed || '') + '">Buscar outro nome</button>' +
+          '<button type="button" class="rc-st-btn" data-rc-st-action="close-picker">Fechar</button>' +
+        '</div>' +
+      '</div>';
+    modal.style.display = 'flex';
+    candCache = null;
+    var firstItem = modal.querySelector('.rc-st-picker-item') || modal.querySelector('.rc-st-btn');
+    if (firstItem) setFocus(firstItem, 'init');
+  }
+
+  function stResolveAndPlay(title, type, posterHint, yearHint, autoJumpSingle) {
+    var seq = ++stResolveSeq;
+    try {
+      if (window.AndroidCompat && window.AndroidCompat.setPendingWatchMeta) {
+        window.AndroidCompat.setPendingWatchMeta(title || '', posterHint || '');
+      }
+    } catch (e) {}
+
+    stShowPickerModal(title, 'Buscando op\u00e7\u00f5es no RedeCanais...', [], title, posterHint);
+
+    var baseClean = String(title || '').replace(/\s*[:\-]\s+.*$/, '').trim();
+    var queries = [title];
+    if (baseClean && baseClean.length >= 3 && baseClean !== title) {
+      queries.push(baseClean);
+    }
+
+    function finalizeResults(results) {
+      if (seq !== stResolveSeq) return;
+      if (!results || results.length === 0) {
+        stShowPickerModal(
+          title,
+          'Nenhum resultado autom\u00e1tico encontrado no RedeCanais. Tente ajustar o t\u00edtulo na busca.',
+          [],
+          title,
+          posterHint
+        );
+        return;
+      }
+      var targetNorm = stNormalizeText(title);
+      for (var r = 0; r < results.length; r++) {
+        results[r].score = stScoreCandidate(results[r].title, results[r].url, targetNorm, yearHint, type);
+      }
+      results.sort(function(a, b) { return b.score - a.score; });
+
+      var top = results[0];
+      var second = results.length > 1 ? results[1] : null;
+      if (autoJumpSingle && top.score >= 120 && (!second || second.score < 95)) {
+        try {
+          if (window.AndroidCompat && window.AndroidCompat.setPendingWatchMeta) {
+            window.AndroidCompat.setPendingWatchMeta(top.title || title, posterHint || top.poster || '');
+          }
+        } catch (eM) {}
+        window.location.href = top.url;
+        return;
+      }
+      stShowPickerModal(
+        title,
+        results.length + ' resultado(s) encontrado(s). Escolha a op\u00e7\u00e3o desejada:',
+        results,
+        title,
+        posterHint
+      );
+    }
+
+    function tryQueryAt(idx) {
+      if (seq !== stResolveSeq) return;
+      if (idx >= queries.length) {
+        stXhrGet(location.origin + '/search.php?keywords=' + encodeURIComponent(queries[0]), function(html2) {
+          finalizeResults(stParseRedeCanaisSearchHtml(html2));
+        });
+        return;
+      }
+      var q = String(queries[idx] || '').trim().toLowerCase();
+      stXhrGet(location.origin + '/ajax_search.php?queryString=' + encodeURIComponent(q), function(html) {
+        var parsed = stParseRedeCanaisSearchHtml(html);
+        if (parsed.length > 0) {
+          finalizeResults(parsed);
+        } else {
+          tryQueryAt(idx + 1);
+        }
+      });
+    }
+
+    tryQueryAt(0);
+  }
+
+  function stUpdateSearchDisplay() {
+    var disp = document.getElementById('rc-st-search-display');
+    if (disp) {
+      disp.textContent = stSearchQuery ? stSearchQuery : 'Digite o nome do filme ou s\u00e9rie...';
+      disp.style.color = stSearchQuery ? '#ffffff' : '#64748b';
+    }
+  }
+
+  function stOpenSearchModal(prefill) {
+    if (currentEl && currentEl.classList && currentEl.classList.contains('rc-st-card')) {
+      stPrevFocusEl = currentEl;
+    }
+    var picker = document.getElementById('rc-st-picker-modal');
+    if (picker) picker.style.display = 'none';
+    stSearchQuery = String(prefill || '');
+
+    var modal = document.getElementById('rc-st-search-modal');
+    if (!modal) {
+      modal = document.createElement('div');
+      modal.id = 'rc-st-search-modal';
+      modal.className = 'rc-st-modal-backdrop';
+
+      var rowsDef = [
+        ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'],
+        ['Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I', 'O', 'P'],
+        ['A', 'S', 'D', 'F', 'G', 'H', 'J', 'K', 'L', '-'],
+        ['Z', 'X', 'C', 'V', 'B', 'N', 'M', 'ESPACO', 'APAGAR']
+      ];
+      var kbdHtml = '';
+      for (var r = 0; r < rowsDef.length; r++) {
+        kbdHtml += '<div class="rc-st-kbd-row">';
+        for (var k = 0; k < rowsDef[r].length; k++) {
+          var keyVal = rowsDef[r][k];
+          var label = keyVal === 'ESPACO' ? 'Espa\u00e7o' : (keyVal === 'APAGAR' ? '\u232b Apagar' : keyVal);
+          kbdHtml += '<button type="button" class="rc-st-key" data-rc-st-action="kbd-key" data-st-key="' + keyVal + '">' + label + '</button>';
+        }
+        kbdHtml += '</div>';
+      }
+
+      modal.innerHTML =
+        '<div class="rc-st-modal-box">' +
+          '<h2 class="rc-st-modal-title">Buscar no RedeCanais</h2>' +
+          '<div class="rc-st-search-bar">' +
+            '<div id="rc-st-search-display" class="rc-st-search-display"></div>' +
+          '</div>' +
+          '<div class="rc-st-modal-actions" style="margin-bottom:14px;">' +
+            '<button type="button" class="rc-st-btn rc-st-btn-primary" data-rc-st-action="search-submit">Buscar Agora</button>' +
+            '<button type="button" class="rc-st-btn" data-rc-st-action="search-clear">Limpar</button>' +
+            '<button type="button" class="rc-st-btn" data-rc-st-action="close-search">Fechar</button>' +
+          '</div>' +
+          kbdHtml +
+        '</div>';
+      document.body.appendChild(modal);
+    }
+    stUpdateSearchDisplay();
+    modal.style.display = 'flex';
+    candCache = null;
+    var firstKey = modal.querySelector('.rc-st-key[data-st-key="Q"]') || modal.querySelector('.rc-st-key');
+    if (firstKey) setFocus(firstKey, 'init');
+  }
+
+  function stCloseSearchModal() {
+    var modal = document.getElementById('rc-st-search-modal');
+    if (modal) modal.style.display = 'none';
+    candCache = null;
+    if (stPrevFocusEl && stPrevFocusEl.isConnected && isVisible(stPrevFocusEl)) {
+      setFocus(stPrevFocusEl, 'init');
+    } else {
+      focusInitial();
+    }
+  }
+
+  function stInjectClassicRestoreButton() {
+    if (document.getElementById('rc-st-restore-btn')) return;
+    var hdr = document.querySelector('header.pm-top-head, header, #content .pm-section-head');
+    if (!hdr) return;
+    var btn = document.createElement('button');
+    btn.id = 'rc-st-restore-btn';
+    btn.type = 'button';
+    btn.className = 'rc-st-btn rc-st-btn-primary';
+    btn.style.margin = '8px 12px';
+    btn.setAttribute('data-rc-st-action', 'stremio-home');
+    btn.textContent = 'Voltar para Cat\u00e1logo Stremio';
+    hdr.insertBefore(btn, hdr.firstChild);
+    candCache = null;
+  }
+
+  function stSyncWatchPageMeta() {
+    if (stIsHomePage() || isTvChannelsListPage()) return;
+    try {
+      if (!window.AndroidCompat || !window.AndroidCompat.setCurrentPageMeta) return;
+      var h1 = document.querySelector('h1, .pm-video-heading h1');
+      var title = (h1 && h1.textContent) ? h1.textContent.trim() : (document.title || '');
+      title = title.replace(/\s*[-|]\s*RedeCanais.*$/i, '').replace(/^\s*Assistir\s+/i, '').trim();
+      var poster = '';
+      var og = document.querySelector('meta[property="og:image"]');
+      if (og) poster = og.getAttribute('content') || '';
+      if (!poster) {
+        var pImg = document.querySelector('.pm-video-thumb img, #content img.img-responsive');
+        if (pImg) poster = pImg.getAttribute('src') || '';
+      }
+      if (poster && poster.indexOf('http') !== 0) {
+        try { poster = new URL(poster, location.origin).href; } catch (eU) {}
+      }
+      window.AndroidCompat.setCurrentPageMeta(location.href, title, poster, false);
+    } catch (e) {}
+  }
+
+  function stAttachWebVideoProgressLoop() {
+    if (window.__rcStWebProgressTimer) return;
+    window.__rcStWebProgressTimer = setInterval(function() {
+      if (compatConfirmed) return;
+      try {
+        var v = findVideoRecursive(document, 0);
+        if (!v || !v.duration || isNaN(v.duration) || v.duration <= 0) return;
+        if (!v.dataset.rcResumeChecked) {
+          v.dataset.rcResumeChecked = '1';
+          if (window.AndroidCompat && window.AndroidCompat.getResumePositionMs) {
+            var rMs = window.AndroidCompat.getResumePositionMs(location.href);
+            if (rMs > 0 && (rMs / 1000) < (v.duration - 5)) {
+              v.currentTime = rMs / 1000;
+            }
+          }
+        }
+        if (!v.paused && window.AndroidCompat && window.AndroidCompat.reportWebVideoProgress) {
+          window.AndroidCompat.reportWebVideoProgress(
+            location.href,
+            '',
+            '',
+            Math.round(v.currentTime * 1000),
+            Math.round(v.duration * 1000)
+          );
+        }
+      } catch (e) {}
+    }, 5000);
+  }
+
+  window.__rcStremioOnCardFocus = function(card) {
+    if (!card) return;
+    stHeroSetByFocus = true;
+    var track = card.closest('.rc-st-row-track');
+    if (track) {
+      var targetLeft = card.offsetLeft - 42;
+      var maxLeft = Math.max(0, track.scrollWidth - track.clientWidth);
+      if (targetLeft < 0) targetLeft = 0;
+      if (targetLeft > maxLeft) targetLeft = maxLeft;
+      track.scrollLeft = targetLeft;
+      candCache = null;
+    }
+    var action = card.getAttribute('data-rc-st-action');
+    if (action === 'resume-watch') {
+      var pos = parseFloat(card.getAttribute('data-st-pos') || '0');
+      var pct = card.getAttribute('data-st-pct') || '0';
+      stUpdateHero({
+        kicker: 'Continuar Assistindo',
+        name: card.getAttribute('data-st-title') || '',
+        poster: card.getAttribute('data-st-poster') || '',
+        background: card.getAttribute('data-st-poster') || '',
+        resumeLabel: 'Parou em ' + stFormatDurationSec(pos / 1000) + ' (' + pct + '%)',
+        isResume: true
+      });
+    } else if (action === 'open-catalog-item') {
+      var gRaw = card.getAttribute('data-st-genres') || '';
+      stUpdateHero({
+        type: card.getAttribute('data-st-type') || 'movie',
+        name: card.getAttribute('data-st-title') || '',
+        poster: card.getAttribute('data-st-poster') || '',
+        background: card.getAttribute('data-st-bg') || card.getAttribute('data-st-poster') || '',
+        imdbRating: card.getAttribute('data-st-imdb') || '',
+        releaseInfo: card.getAttribute('data-st-year') || '',
+        genres: gRaw ? gRaw.split(', ') : [],
+        description: card.getAttribute('data-st-desc') || '',
+        isResume: false
+      });
+    }
+  };
+
+  window.__rcStremioCloseModal = function() {
+    var picker = document.getElementById('rc-st-picker-modal');
+    if (picker && picker.style.display !== 'none') {
+      stResolveSeq++;
+      stClosePickerModal();
+      return true;
+    }
+    var search = document.getElementById('rc-st-search-modal');
+    if (search && search.style.display !== 'none') {
+      stCloseSearchModal();
+      return true;
+    }
+    return false;
+  };
+
+  window.__rcStremioActivate = function(el) {
+    if (!el || !el.getAttribute) return false;
+    var action = el.getAttribute('data-rc-st-action');
+    if (!action) return false;
+
+    if (action === 'open-catalog-item') {
+      stResolveAndPlay(
+        el.getAttribute('data-st-title') || '',
+        el.getAttribute('data-st-type') || 'movie',
+        el.getAttribute('data-st-bg') || el.getAttribute('data-st-poster') || '',
+        el.getAttribute('data-st-year') || '',
+        true
+      );
+      return true;
+    }
+    if (action === 'resume-watch') {
+      var url = stRebaseWatchUrl(el.getAttribute('data-st-url') || '');
+      if (url) {
+        try {
+          if (window.AndroidCompat && window.AndroidCompat.setPendingWatchMeta) {
+            window.AndroidCompat.setPendingWatchMeta(
+              el.getAttribute('data-st-title') || '',
+              el.getAttribute('data-st-poster') || ''
+            );
+          }
+        } catch (eM) {}
+        window.location.href = url;
+      }
+      return true;
+    }
+    if (action === 'pick-result') {
+      var pickUrl = el.getAttribute('data-st-url') || '';
+      if (pickUrl) {
+        try {
+          if (window.AndroidCompat && window.AndroidCompat.setPendingWatchMeta) {
+            window.AndroidCompat.setPendingWatchMeta(
+              el.getAttribute('data-st-title') || '',
+              el.getAttribute('data-st-poster') || ''
+            );
+          }
+        } catch (eM2) {}
+        window.location.href = pickUrl;
+      }
+      return true;
+    }
+    if (action === 'open-search') {
+      stOpenSearchModal('');
+      return true;
+    }
+    if (action === 'open-search-prefill') {
+      stOpenSearchModal(el.getAttribute('data-st-query') || '');
+      return true;
+    }
+    if (action === 'close-search') {
+      stCloseSearchModal();
+      return true;
+    }
+    if (action === 'close-picker') {
+      stResolveSeq++;
+      stClosePickerModal();
+      return true;
+    }
+    if (action === 'kbd-key') {
+      var k = el.getAttribute('data-st-key') || '';
+      if (k === 'ESPACO') {
+        if (stSearchQuery.length > 0 && stSearchQuery.charAt(stSearchQuery.length - 1) !== ' ') stSearchQuery += ' ';
+      } else if (k === 'APAGAR') {
+        stSearchQuery = stSearchQuery.slice(0, -1);
+      } else {
+        stSearchQuery += k.toLowerCase();
+      }
+      stUpdateSearchDisplay();
+      return true;
+    }
+    if (action === 'search-clear') {
+      stSearchQuery = '';
+      stUpdateSearchDisplay();
+      return true;
+    }
+    if (action === 'search-submit') {
+      var q = String(stSearchQuery || '').trim();
+      if (q.length >= 2) {
+        var sm = document.getElementById('rc-st-search-modal');
+        if (sm) sm.style.display = 'none';
+        stResolveAndPlay(q, 'movie', '', '', false);
+      }
+      return true;
+    }
+    if (action === 'open-tv') {
+      window.location.href = stFindTvChannelUrl();
+      return true;
+    }
+    if (action === 'classic-home') {
+      try { sessionStorage.setItem('rc_classic_home', '1'); } catch (eS) {}
+      var stHome = document.getElementById('rc-stremio-home');
+      if (stHome) stHome.remove();
+      document.documentElement.classList.remove('rc-stremio-active');
+      stInjectClassicRestoreButton();
+      candCache = null;
+      clearFocus();
+      setTimeout(function() { focusInitial(); }, 100);
+      return true;
+    }
+    if (action === 'stremio-home') {
+      try { sessionStorage.removeItem('rc_classic_home'); } catch (eS2) {}
+      var rb = document.getElementById('rc-st-restore-btn');
+      if (rb) rb.remove();
+      stBuildHomeDom();
+      return true;
+    }
+    return false;
+  };
+
+  window.__rcStremioOnCatalogData = function(rowId, jsonStr) {
+    try {
+      var metas = JSON.parse(jsonStr || '[]');
+      stCatalogData[rowId] = Array.isArray(metas) ? metas : [];
+      stRenderCatalogRow(rowId, stCatalogData[rowId]);
+    } catch (e) {
+      stRenderCatalogRow(rowId, []);
+    }
+  };
+
+  window.__rcStremioRefreshCw = function() {
+    if (document.getElementById('rc-stremio-home')) {
+      stRenderContinueWatching();
+    }
+  };
+
+  document.addEventListener('click', function(ev) {
+    var tgt = ev.target && ev.target.closest ? ev.target.closest('[data-rc-st-action]') : null;
+    if (tgt && window.__rcStremioActivate) {
+      ev.preventDefault();
+      window.__rcStremioActivate(tgt);
+    }
+  }, true);
+
+  try {
+    window.addEventListener('pageshow', function() {
+      if (document.getElementById('rc-stremio-home')) {
+        stRenderContinueWatching();
+      } else {
+        stSyncWatchPageMeta();
+      }
+    });
+  } catch (ePs) {}
+
+  if (stIsHomePage()) {
+    if (stClassicForced()) {
+      stInjectClassicRestoreButton();
+    } else {
+      stBuildHomeDom();
+    }
+  } else {
+    stSyncWatchPageMeta();
+    stAttachWebVideoProgressLoop();
   }
 })();

@@ -148,6 +148,14 @@ public class CoreController implements AppDelegate {
     private volatile boolean autoRecoveringDomain = false;
     private volatile boolean domainRecoveryExhausted = false;
     private int domainRecoverySeq = 0;
+    private WatchHistoryStore watchHistoryStore;
+    private CatalogFetcher catalogFetcher;
+    private volatile String currentWatchUrl = "";
+    private volatile String currentWatchTitle = "";
+    private volatile String currentWatchPoster = "";
+    private volatile String pendingWatchTitle = "";
+    private volatile String pendingWatchPoster = "";
+    private volatile long pendingWatchSetAtMs = 0L;
 
     private static final class TvChannelItem {
         final String url;
@@ -593,6 +601,8 @@ public class CoreController implements AppDelegate {
         this.activity = host.getActivity();
         this.otaConfig = host.getOtaConfig();
         this.lastUserInputMs = SystemClock.uptimeMillis();
+        this.watchHistoryStore = new WatchHistoryStore(activity);
+        this.catalogFetcher = new CatalogFetcher(activity);
 
         try {
             activity.requestWindowFeature(Window.FEATURE_NO_TITLE);
@@ -927,6 +937,27 @@ public class CoreController implements AppDelegate {
                     hideTvZapCurtain(true);
                 }
             }
+
+            @Override
+            public void onPlaybackProgress(long positionMs, long durationMs) {
+                if (watchHistoryStore == null) return;
+                String url = currentWatchUrl;
+                if (url == null || url.isEmpty() || isTvChannelsUrl(url) || tvZapModeActive) return;
+                String titleToSave = (currentWatchTitle != null && !currentWatchTitle.isEmpty())
+                        ? currentWatchTitle : pendingWatchTitle;
+                String posterToSave = (currentWatchPoster != null && !currentWatchPoster.isEmpty())
+                        ? currentWatchPoster : pendingWatchPoster;
+                watchHistoryStore.recordProgress(url, titleToSave, posterToSave, positionMs, durationMs);
+            }
+
+            @Override
+            public void onPlaybackCompleted() {
+                if (watchHistoryStore == null) return;
+                String url = currentWatchUrl;
+                if (url != null && !url.isEmpty() && !isTvChannelsUrl(url) && !tvZapModeActive) {
+                    watchHistoryStore.markCompleted(url);
+                }
+            }
         });
         rootLayout.addView(nativeVideoOverlay, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -1230,6 +1261,9 @@ public class CoreController implements AppDelegate {
                 if (isTvDevice && (isTvChannelsUrl(url) || tvZapModeActive)) {
                     view.evaluateJavascript("if (window.__rcTvNav && window.__rcTvNav.syncChannels) window.__rcTvNav.syncChannels();", null);
                 }
+                if (isTvDevice) {
+                    view.evaluateJavascript("if (window.__rcTvNav && window.__rcTvNav.refreshContinueWatching) window.__rcTvNav.refreshContinueWatching();", null);
+                }
             }
 
             @Override
@@ -1483,6 +1517,91 @@ public class CoreController implements AppDelegate {
                 }
             });
         }
+
+        @JavascriptInterface
+        public String getWatchHistoryJson() {
+            return (watchHistoryStore != null) ? watchHistoryStore.toJsonString() : "[]";
+        }
+
+        @JavascriptInterface
+        public int getResumePositionMs(final String pageUrl) {
+            if (watchHistoryStore == null || pageUrl == null || pageUrl.isEmpty() || isTvChannelsUrl(pageUrl)) {
+                return 0;
+            }
+            return watchHistoryStore.getResumePositionMs(pageUrl);
+        }
+
+        @JavascriptInterface
+        public void removeWatchHistory(final String urlOrKey) {
+            if (watchHistoryStore != null && urlOrKey != null) {
+                watchHistoryStore.remove(urlOrKey);
+            }
+        }
+
+        @JavascriptInterface
+        public void setPendingWatchMeta(final String title, final String poster) {
+            pendingWatchTitle = (title != null) ? title.trim() : "";
+            pendingWatchPoster = (poster != null) ? poster.trim() : "";
+            pendingWatchSetAtMs = SystemClock.uptimeMillis();
+        }
+
+        @JavascriptInterface
+        public void setCurrentPageMeta(final String pageUrl, final String title, final String poster, final boolean isHome) {
+            if (isHome) {
+                currentWatchUrl = "";
+                currentWatchTitle = "";
+                currentWatchPoster = "";
+                return;
+            }
+            currentWatchUrl = (pageUrl != null) ? pageUrl.trim() : "";
+            String cleanTitle = (title != null) ? title.trim() : "";
+            String cleanPoster = (poster != null) ? poster.trim() : "";
+            boolean hasFreshPending = !pendingWatchTitle.isEmpty()
+                    && (SystemClock.uptimeMillis() - pendingWatchSetAtMs) < 90000L;
+            currentWatchTitle = !cleanTitle.isEmpty() ? cleanTitle : pendingWatchTitle;
+            if (hasFreshPending && !pendingWatchPoster.isEmpty()) {
+                currentWatchPoster = pendingWatchPoster;
+            } else {
+                currentWatchPoster = cleanPoster;
+                if (!cleanPoster.isEmpty()) {
+                    pendingWatchPoster = cleanPoster;
+                }
+            }
+        }
+
+        @JavascriptInterface
+        public void reportWebVideoProgress(final String pageUrl, final String title, final String poster,
+                                           final long positionMs, final long durationMs) {
+            if (watchHistoryStore == null || pageUrl == null || pageUrl.isEmpty()
+                    || isTvChannelsUrl(pageUrl) || tvZapModeActive) {
+                return;
+            }
+            String safeTitle = (title != null && !title.trim().isEmpty()) ? title.trim() : currentWatchTitle;
+            String safePoster = (poster != null && !poster.trim().isEmpty()) ? poster.trim() : currentWatchPoster;
+            watchHistoryStore.recordProgress(pageUrl, safeTitle, safePoster, positionMs, durationMs);
+        }
+
+        @JavascriptInterface
+        public void fetchStremioCatalog(final String rowId, final String primaryUrl, final String fallbackUrl) {
+            if (catalogFetcher == null || rowId == null) return;
+            catalogFetcher.fetchAsync(rowId, primaryUrl, fallbackUrl, new CatalogFetcher.Callback() {
+                @Override
+                public void onResult(final String id, final String metasJson) {
+                    handler.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (isHostFinishing() || webView == null) return;
+                            String js = "if (window.__rcTvNav && window.__rcTvNav.onCatalogData) window.__rcTvNav.onCatalogData("
+                                    + JSONObject.quote(id != null ? id : "")
+                                    + ","
+                                    + JSONObject.quote(metasJson != null ? metasJson : "[]")
+                                    + ");";
+                            webView.evaluateJavascript(js, null);
+                        }
+                    });
+                }
+            });
+        }
     }
 
     private void resolveAndStartNativeCompat(final int seq, String videoSrc, String dataAntigoPath,
@@ -1572,7 +1691,20 @@ public class CoreController implements AppDelegate {
         if (webView != null) {
             webView.evaluateJavascript("if (window.__rcTvNav && window.__rcTvNav.stopWebPlayer) window.__rcTvNav.stopWebPlayer();", null);
         }
-        nativeVideoOverlay.startPlayback(primary, backup, title, headers);
+        currentWatchUrl = (pageUrl != null) ? pageUrl : "";
+        boolean hasFreshPending = !pendingWatchTitle.isEmpty()
+                && (SystemClock.uptimeMillis() - pendingWatchSetAtMs) < 90000L;
+        if (title != null && !title.trim().isEmpty()) {
+            currentWatchTitle = title.trim();
+        } else if (hasFreshPending) {
+            currentWatchTitle = pendingWatchTitle;
+        }
+        if (hasFreshPending && !pendingWatchPoster.isEmpty()) {
+            currentWatchPoster = pendingWatchPoster;
+        }
+        int resumeMs = (watchHistoryStore != null && pageUrl != null && !isTvChannelsUrl(pageUrl) && !tvZapModeActive)
+                ? watchHistoryStore.getResumePositionMs(pageUrl) : 0;
+        nativeVideoOverlay.startPlayback(primary, backup, title, headers, resumeMs);
     }
 
     private String resolveAbsoluteUrl(String baseUrl, String relPath) {
