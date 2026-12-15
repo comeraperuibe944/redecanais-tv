@@ -1,7 +1,20 @@
 {
-  "webVersion": 5,
-  "startUrl": "https://www.redecanais.bi",
+  "webVersion": 6,
+  "startUrl": "https://www.redecanais.ge",
   "googleFallbackUrl": "https://www.google.com/search?q=redecanais",
+  "knownMirrors": [
+    "https://www.redecanais.ge",
+    "https://www.redecanais.bi",
+    "https://www.redecanais.to",
+    "https://www.redecanais.la",
+    "https://www.redecanais.gs",
+    "https://www.redecanais.ps",
+    "https://www.redecanais.ee",
+    "https://www.redecanais.cz",
+    "https://www.redecanais.vg",
+    "https://www.redecanais.bz",
+    "https://www.redecanais.fi"
+  ],
   "blockedUrlPatterns": [
     "rt-aviso.js",
     "rt-aviso.css",

@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.UiModeManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
@@ -81,6 +82,25 @@ public class CoreController implements AppDelegate {
     private static final Pattern IFRAME_SRC_PATTERN = Pattern.compile(
             "<iframe[^>]+src=[\"']([^\"']+)[\"']",
             Pattern.CASE_INSENSITIVE);
+    private static final Pattern REDECANAIS_HOST_PATTERN = Pattern.compile(
+            "^(?:www\\.)?redecanais\\.[a-z0-9-]{2,15}$",
+            Pattern.CASE_INSENSITIVE);
+    private static final String DOMAIN_PREFS_NAME = "rc_domain_prefs";
+    private static final String KEY_SAVED_ORIGIN = "saved_origin";
+    private static final String KEY_SAVED_OTA_START = "saved_ota_start_url";
+    private static final String[] DEFAULT_MIRRORS = {
+            "https://www.redecanais.ge",
+            "https://www.redecanais.bi",
+            "https://www.redecanais.to",
+            "https://www.redecanais.la",
+            "https://www.redecanais.gs",
+            "https://www.redecanais.ps",
+            "https://www.redecanais.ee",
+            "https://www.redecanais.cz",
+            "https://www.redecanais.vg",
+            "https://www.redecanais.bz",
+            "https://www.redecanais.fi"
+    };
 
     private ShellHost host;
     private Activity activity;
@@ -124,6 +144,10 @@ public class CoreController implements AppDelegate {
     private long pageLoadStartMs = 0L;
     private long lastUserInputMs = 0L;
     private boolean pendingHotReload = false;
+    private boolean pageHadLoadError = false;
+    private volatile boolean autoRecoveringDomain = false;
+    private volatile boolean domainRecoveryExhausted = false;
+    private int domainRecoverySeq = 0;
 
     private static final class TvChannelItem {
         final String url;
@@ -365,11 +389,195 @@ public class CoreController implements AppDelegate {
         return activity == null || activity.isFinishing();
     }
 
-    private String getStartUrl() {
+    private String getOtaStartUrl() {
         OtaConfig cfg = otaConfig;
         return (cfg != null && cfg.startUrl != null && !cfg.startUrl.isEmpty())
                 ? cfg.startUrl
                 : OtaConfig.DEFAULT_START_URL;
+    }
+
+    private String getStartUrl() {
+        String otaStart = getOtaStartUrl();
+        if (activity != null) {
+            try {
+                SharedPreferences sp = activity.getSharedPreferences(DOMAIN_PREFS_NAME, Context.MODE_PRIVATE);
+                String savedOrigin = sp.getString(KEY_SAVED_ORIGIN, "");
+                String savedOtaStart = sp.getString(KEY_SAVED_OTA_START, "");
+                if (savedOrigin != null && !savedOrigin.isEmpty()
+                        && (savedOtaStart == null || savedOtaStart.isEmpty() || savedOtaStart.equalsIgnoreCase(otaStart))) {
+                    return savedOrigin;
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        return otaStart;
+    }
+
+    private String extractNormalizedRedeCanaisOrigin(String url) {
+        if (url == null || url.isEmpty()) return null;
+        try {
+            Uri uri = Uri.parse(url.trim());
+            String scheme = uri.getScheme();
+            if (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) return null;
+            String host = uri.getHost();
+            if (host == null || host.isEmpty()) return null;
+            String lowerHost = host.toLowerCase();
+            if (!REDECANAIS_HOST_PATTERN.matcher(lowerHost).matches()) return null;
+            if (!lowerHost.startsWith("www.")) {
+                lowerHost = "www." + lowerHost;
+            }
+            return "https://" + lowerHost;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private void rememberRedeCanaisOrigin(String url) {
+        if (activity == null) return;
+        String origin = extractNormalizedRedeCanaisOrigin(url);
+        if (origin == null) return;
+        try {
+            SharedPreferences sp = activity.getSharedPreferences(DOMAIN_PREFS_NAME, Context.MODE_PRIVATE);
+            String prev = sp.getString(KEY_SAVED_ORIGIN, "");
+            String otaStart = getOtaStartUrl();
+            String prevOta = sp.getString(KEY_SAVED_OTA_START, "");
+            if (!origin.equalsIgnoreCase(prev) || !otaStart.equalsIgnoreCase(prevOta)) {
+                sp.edit()
+                        .putString(KEY_SAVED_ORIGIN, origin)
+                        .putString(KEY_SAVED_OTA_START, otaStart)
+                        .apply();
+                Log.i("RcDomain", "Saved active RedeCanais domain: " + origin + " (prev=" + prev + ")");
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private List<String> collectMirrorCandidates(String failingUrl) {
+        ArrayList<String> out = new ArrayList<String>();
+        String failingOrigin = extractNormalizedRedeCanaisOrigin(failingUrl);
+        String otaStart = extractNormalizedRedeCanaisOrigin(getOtaStartUrl());
+        if (otaStart != null && !otaStart.equalsIgnoreCase(failingOrigin) && !out.contains(otaStart)) {
+            out.add(otaStart);
+        }
+        OtaConfig cfg = otaConfig;
+        if (cfg != null && cfg.rawConfigJson != null && !cfg.rawConfigJson.isEmpty()) {
+            try {
+                JSONObject obj = new JSONObject(cfg.rawConfigJson);
+                JSONArray arr = obj.optJSONArray("knownMirrors");
+                if (arr != null) {
+                    for (int i = 0; i < arr.length(); i++) {
+                        String norm = extractNormalizedRedeCanaisOrigin(arr.optString(i, ""));
+                        if (norm != null && !norm.equalsIgnoreCase(failingOrigin) && !out.contains(norm)) {
+                            out.add(norm);
+                        }
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        for (String def : DEFAULT_MIRRORS) {
+            String norm = extractNormalizedRedeCanaisOrigin(def);
+            if (norm != null && !norm.equalsIgnoreCase(failingOrigin) && !out.contains(norm)) {
+                out.add(norm);
+            }
+        }
+        return out;
+    }
+
+    private String probeMirrorOrigin(String candidateOrigin) {
+        String current = candidateOrigin;
+        for (int hop = 0; hop < 5; hop++) {
+            HttpURLConnection conn = null;
+            try {
+                URL u = new URL(current);
+                conn = (HttpURLConnection) u.openConnection();
+                conn.setRequestMethod("GET");
+                conn.setConnectTimeout(3500);
+                conn.setReadTimeout(3500);
+                conn.setInstanceFollowRedirects(false);
+                if (cachedUserAgent != null && !cachedUserAgent.isEmpty()) {
+                    conn.setRequestProperty("User-Agent", cachedUserAgent);
+                }
+                int code = conn.getResponseCode();
+                if (code >= 300 && code < 400) {
+                    String loc = conn.getHeaderField("Location");
+                    if (loc == null || loc.isEmpty()) return null;
+                    current = loc.startsWith("http") ? loc : resolveAbsoluteUrl(current, loc);
+                    continue;
+                }
+                boolean isCf = conn.getHeaderField("cf-ray") != null
+                        || conn.getHeaderField("cf-mitigated") != null;
+                if ((code >= 200 && code < 300) || (code == 403 && isCf)) {
+                    String finalOrigin = extractNormalizedRedeCanaisOrigin(current);
+                    return finalOrigin != null ? finalOrigin : candidateOrigin;
+                }
+                return null;
+            } catch (Exception e) {
+                return null;
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        }
+        return null;
+    }
+
+    private boolean tryAutoRecoverDomain(final String failingUrl, final String fallbackErrorMessage) {
+        if (isHostFinishing() || autoRecoveringDomain || domainRecoveryExhausted) {
+            return false;
+        }
+        if (extractNormalizedRedeCanaisOrigin(failingUrl) == null && failingUrl != null && !failingUrl.isEmpty()) {
+            return false;
+        }
+        final List<String> candidates = collectMirrorCandidates(failingUrl);
+        if (candidates.isEmpty()) {
+            return false;
+        }
+        autoRecoveringDomain = true;
+        final int seq = ++domainRecoverySeq;
+        if (isTvDevice) {
+            showHud("Endereço fora do ar • Buscando novo endereço do RedeCanais...", 5000);
+        }
+        Thread t = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                String foundOrigin = null;
+                for (String cand : candidates) {
+                    if (isHostFinishing() || seq != domainRecoverySeq) return;
+                    String working = probeMirrorOrigin(cand);
+                    if (working != null) {
+                        foundOrigin = working;
+                        break;
+                    }
+                }
+                final String winner = foundOrigin;
+                handler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (isHostFinishing() || seq != domainRecoverySeq) return;
+                        autoRecoveringDomain = false;
+                        if (winner != null) {
+                            domainRecoveryExhausted = false;
+                            rememberRedeCanaisOrigin(winner);
+                            Log.i("RcDomain", "Auto-recovered RedeCanais domain: " + winner);
+                            if (isTvDevice) {
+                                String hostOnly = Uri.parse(winner).getHost();
+                                showHud("Novo endereço encontrado: " + (hostOnly != null ? hostOnly : winner), 4000);
+                            }
+                            if (errorOverlay != null) errorOverlay.setVisibility(View.GONE);
+                            if (webView != null) {
+                                webView.loadUrl(winner);
+                            }
+                        } else {
+                            domainRecoveryExhausted = true;
+                            showErrorOverlay(fallbackErrorMessage);
+                        }
+                    }
+                });
+            }
+        }, "rc-domain-recovery");
+        t.setDaemon(true);
+        t.start();
+        return true;
     }
 
     private String getGoogleFallbackUrl() {
@@ -518,7 +726,17 @@ public class CoreController implements AppDelegate {
     @Override
     public void onWebOtaUpdated(OtaConfig newConfig) {
         if (newConfig == null) return;
+        OtaConfig prevConfig = this.otaConfig;
         this.otaConfig = newConfig;
+        boolean startChanged = prevConfig != null
+                && newConfig.startUrl != null
+                && !newConfig.startUrl.equalsIgnoreCase(prevConfig.startUrl);
+        if (startChanged && errorOverlay != null && errorOverlay.getVisibility() == View.VISIBLE && webView != null) {
+            domainRecoveryExhausted = false;
+            errorOverlay.setVisibility(View.GONE);
+            webView.loadUrl(newConfig.startUrl);
+            return;
+        }
         if (webView != null && !isPlaybackActive() && !verificationChallengeActive) {
             String cssLiteral = JSONObject.quote(newConfig.tvStyleCss != null ? newConfig.tvStyleCss : "");
             String patternsJson = buildChannelPatternsJson(newConfig);
@@ -628,7 +846,7 @@ public class CoreController implements AppDelegate {
         errorOverlay.addView(titleView);
 
         errorMessageView = new TextView(activity);
-        errorMessageView.setText("Não foi possível carregar redecanais.bi.\nVerifique sua conexão com a internet.");
+        errorMessageView.setText("Não foi possível carregar o RedeCanais.\nVerifique sua conexão com a internet ou busque o novo endereço.");
         errorMessageView.setTextColor(Color.parseColor("#DDDDDD"));
         errorMessageView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
         errorMessageView.setGravity(Gravity.CENTER);
@@ -875,8 +1093,9 @@ public class CoreController implements AppDelegate {
                 if (isBlockedUrl(full)) return true;
                 String scheme = uri.getScheme().toLowerCase();
                 if ("http".equals(scheme) || "https".equals(scheme)) {
-                    if ("redecanais.bi".equalsIgnoreCase(uri.getHost())) {
-                        Uri fixed = uri.buildUpon().scheme("https").authority("www.redecanais.bi").build();
+                    String hostLower = uri.getHost() != null ? uri.getHost().toLowerCase() : "";
+                    if (hostLower.startsWith("redecanais.") && REDECANAIS_HOST_PATTERN.matcher(hostLower).matches()) {
+                        Uri fixed = uri.buildUpon().scheme("https").authority("www." + hostLower).build();
                         webView.loadUrl(fixed.toString());
                         return true;
                     }
@@ -897,6 +1116,7 @@ public class CoreController implements AppDelegate {
                 compatLaunchSeq++;
                 pageInspectSeq++;
                 httpChallengeDetected = false;
+                pageHadLoadError = false;
                 userNavigatedOnCurrentPage = false;
                 pageFinishedOnce = false;
                 tvNavInstalledOnCurrentPage = false;
@@ -975,6 +1195,16 @@ public class CoreController implements AppDelegate {
                 Log.d("RcPerf", "pageFinished +" + (SystemClock.uptimeMillis() - pageLoadStartMs) + "ms url=" + url);
                 pageFinishedOnce = true;
                 progressBar.setVisibility(View.GONE);
+                if (!pageHadLoadError && !httpChallengeDetected && !verificationChallengeActive
+                        && (errorOverlay == null || errorOverlay.getVisibility() != View.VISIBLE)
+                        && !isCloudflareChallengeUrl(url)
+                        && !isCloudflareChallengeTitle(view != null ? view.getTitle() : null)) {
+                    String finishedOrigin = extractNormalizedRedeCanaisOrigin(url);
+                    if (finishedOrigin != null) {
+                        domainRecoveryExhausted = false;
+                        rememberRedeCanaisOrigin(url);
+                    }
+                }
                 handler.postDelayed(new Runnable() {
                     @Override
                     public void run() {
@@ -1028,8 +1258,13 @@ public class CoreController implements AppDelegate {
                         }
                     }
                     if (statusCode >= 500) {
-                        showErrorOverlay("O site parece fora do ar no momento (erro HTTP "
-                                + statusCode + ").\nTente novamente ou busque o novo endereço no Google.");
+                        pageHadLoadError = true;
+                        String errMsg = "O site parece fora do ar no momento (erro HTTP "
+                                + statusCode + ").\nTente novamente ou busque o novo endereço no Google.";
+                        String failUrl = request.getUrl() != null ? request.getUrl().toString() : null;
+                        if (!tryAutoRecoverDomain(failUrl, errMsg)) {
+                            showErrorOverlay(errMsg);
+                        }
                     }
                 }
             }
@@ -1037,10 +1272,15 @@ public class CoreController implements AppDelegate {
             @Override
             public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && request.isForMainFrame()) {
+                    pageHadLoadError = true;
                     CharSequence desc = error != null ? error.getDescription() : "";
                     int code = error != null ? error.getErrorCode() : 0;
-                    showErrorOverlay("Não foi possível carregar o site (" + desc + " / código " + code
-                            + ").\nSe o site estiver fora do ar, busque o novo endereço no Google.");
+                    String errMsg = "Não foi possível carregar o site (" + desc + " / código " + code
+                            + ").\nSe o site estiver fora do ar, busque o novo endereço no Google.";
+                    String failUrl = request.getUrl() != null ? request.getUrl().toString() : null;
+                    if (!tryAutoRecoverDomain(failUrl, errMsg)) {
+                        showErrorOverlay(errMsg);
+                    }
                 }
             }
 
@@ -1048,8 +1288,12 @@ public class CoreController implements AppDelegate {
             @Override
             public void onReceivedError(WebView view, int errorCode, String description, String failingUrl) {
                 if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
-                    showErrorOverlay("Não foi possível carregar o site (" + description + " / código " + errorCode
-                            + ").\nSe o site estiver fora do ar, busque o novo endereço no Google.");
+                    pageHadLoadError = true;
+                    String errMsg = "Não foi possível carregar o site (" + description + " / código " + errorCode
+                            + ").\nSe o site estiver fora do ar, busque o novo endereço no Google.";
+                    if (!tryAutoRecoverDomain(failingUrl, errMsg)) {
+                        showErrorOverlay(errMsg);
+                    }
                 }
             }
         });
@@ -1739,6 +1983,8 @@ public class CoreController implements AppDelegate {
     }
 
     private void reloadFromError() {
+        domainRecoveryExhausted = false;
+        autoRecoveringDomain = false;
         errorOverlay.setVisibility(View.GONE);
         String current = webView.getUrl();
         if (current == null || current.isEmpty() || "about:blank".equals(current)) {
