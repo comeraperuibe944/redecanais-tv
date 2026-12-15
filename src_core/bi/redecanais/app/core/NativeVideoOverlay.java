@@ -1,4 +1,4 @@
-package bi.redecanais.app;
+package bi.redecanais.app.core;
 
 import android.content.Context;
 import android.graphics.Color;
@@ -73,10 +73,6 @@ public class NativeVideoOverlay extends FrameLayout implements
         void onVideoReadyToShow();
     }
 
-    /**
-     * Centers the SurfaceView at exact target pixel dimensions, allowing clean symmetric
-     * overflow/cropping when dimensions exceed the display viewport (FILL_CROP / ZOOM_CROP).
-     */
     private static class VideoSurfaceContainer extends FrameLayout {
         private int targetW = 0;
         private int targetH = 0;
@@ -248,7 +244,6 @@ public class NativeVideoOverlay extends FrameLayout implements
         surfaceHolder = surfaceView.getHolder();
         surfaceHolder.addCallback(this);
 
-        // Loading spinner
         loadingSpinner = new ProgressBar(ctx);
         loadingSpinner.setIndeterminate(true);
         FrameLayout.LayoutParams spParams = new FrameLayout.LayoutParams(
@@ -256,7 +251,6 @@ public class NativeVideoOverlay extends FrameLayout implements
         spParams.gravity = Gravity.CENTER;
         addView(loadingSpinner, spParams);
 
-        // Top bar (title + aspect ratio badge + compatibility badge)
         topBar = new LinearLayout(ctx);
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
@@ -301,7 +295,6 @@ public class NativeVideoOverlay extends FrameLayout implements
         topParams.gravity = Gravity.TOP;
         addView(topBar, topParams);
 
-        // Center toast pill (Play/Pause, +10s, -10s, Aspect Ratio, Audio)
         centerToast = new TextView(ctx);
         centerToast.setTextColor(Color.WHITE);
         centerToast.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
@@ -318,7 +311,6 @@ public class NativeVideoOverlay extends FrameLayout implements
         ctParams.gravity = Gravity.CENTER;
         addView(centerToast, ctParams);
 
-        // Bottom control bar
         bottomBar = new LinearLayout(ctx);
         bottomBar.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable botGrad = new GradientDrawable(
@@ -1007,7 +999,6 @@ public class NativeVideoOverlay extends FrameLayout implements
             return true;
         }
 
-        // Direct 1-click Aspect Ratio / Crop shortcut (DPAD_UP or dedicated TV zoom/info/color keys)
         if (keyCode == KeyEvent.KEYCODE_DPAD_UP
                 || keyCode == KeyEvent.KEYCODE_TV_ZOOM_MODE
                 || keyCode == KeyEvent.KEYCODE_ZOOM_IN
@@ -1020,7 +1011,6 @@ public class NativeVideoOverlay extends FrameLayout implements
             return true;
         }
 
-        // Direct Audio track shortcut
         if (keyCode == KeyEvent.KEYCODE_MENU
                 || keyCode == KeyEvent.KEYCODE_MEDIA_AUDIO_TRACK
                 || keyCode == KeyEvent.KEYCODE_PROG_GREEN) {
@@ -1030,7 +1020,6 @@ public class NativeVideoOverlay extends FrameLayout implements
             return true;
         }
 
-        // DPAD_DOWN: show HUD -> focus option pills (Tela / Áudio) -> hide HUD
         if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
             if (action == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
                 if (bottomBar.getVisibility() != View.VISIBLE) {

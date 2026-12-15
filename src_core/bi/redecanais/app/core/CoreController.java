@@ -1,8 +1,9 @@
-package bi.redecanais.app;
+package bi.redecanais.app.core;
 
 import android.app.Activity;
 import android.app.UiModeManager;
 import android.content.Context;
+import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
@@ -42,7 +43,10 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
-import android.widget.Toast;
+
+import bi.redecanais.app.AppDelegate;
+import bi.redecanais.app.OtaConfig;
+import bi.redecanais.app.ShellHost;
 
 import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
@@ -60,101 +64,27 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 import org.json.JSONTokener;
 
-public class MainActivity extends Activity {
+public class CoreController implements AppDelegate {
 
-    private static final String START_URL = "https://www.redecanais.bi";
-    private static final String GOOGLE_FALLBACK_URL = "https://www.google.com/search?q=redecanais";
     private static final long LONG_PRESS_OK_MS = 550L;
     private static final long CURSOR_TICK_MS = 16L;
     private static final long PLAYER_CURSOR_AUTOHIDE_MS = 2500L;
+    private static final long HOT_RELOAD_IDLE_MS = 2500L;
+    private static final long TV_ZAP_DEBOUNCE_MS = 350L;
 
-    private static final String[] BLOCKED_URL_PATTERNS = {
-        "rt-aviso.js",
-        "rt-aviso.css",
-        "smooth-survey.com",
-        "excussblunger.com",
-        "zymicweanie.com",
-        "formicbine.com",
-        "tariffromanly.com",
-        "unknowndemerge.com",
-        "auletearces.com",
-        "aarems.org",
-        "attentivedetail.com",
-        "whos.amung.us",
-        "doubleclick.net",
-        "googlesyndication.com",
-        "googleadservices.com",
-        "popads.net",
-        "popcash.net",
-        "propellerads.com",
-        "hilltopads.net",
-        "exoclick.com",
-        "juicyads.com",
-        "adsterra.com",
-        "monetag.com",
-        "acscdn.com",
-        "tsyndicate.com",
-        "adtng.com",
-        "mc.yandex.ru",
-        "t.me/",
-        "chatbro.com",
-        "cbox.ws",
-        "tlk.io",
-        "disqus.com",
-        "disquscdn.com",
-        "connect.facebook.net",
-        "googletagmanager.com",
-        "google-analytics.com",
-        "histats.com",
-        "onesignal.com",
-        "crisp.chat",
-        "tawk.to",
-        "clarity.ms",
-        "hotjar.com",
-        "chatango.com",
-        "addthis.com",
-        "sharethis.com",
-        "platform.twitter.com",
-        "adskeeper",
-        "mgid.com",
-        "taboola.com",
-        "outbrain.com",
-        "revcontent.com",
-        "clickadu",
-        "trafficjunky",
-        "trafficstars",
-        "adcash",
-        "onclickalgo",
-        "onclkds",
-        "pushame",
-        "pushwhy",
-        "notifpush",
-        "webpush",
-        "pubfuture",
-        "admaven",
-        "betteradsystem",
-        "bidgear",
-        "galaksion",
-        "richpush",
-        "evadav",
-        "rollerads",
-        "alwingulla",
-        "dolohen",
-        "pemsrv",
-        "magsrv",
-        "realsrv",
-        "dtscout",
-        "acint.net",
-        "statcounter.com",
-        "liveinternet.ru",
-        "hotlog.ru",
-        "facebook.com/tr",
-        "fbevents.js",
-        "mc.yandex.com",
-        "waust.at",
-        "cloudflareinsights.com",
-        "scrolltofixed"
-    };
+    private static final Pattern DIRECT_MEDIA_URL_PATTERN = Pattern.compile(
+            "https?://[^\\s\"'<>\\\\]+\\.(?:mp4|m3u8)(?:[^\\s\"'<>\\\\]*)",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern ESCAPED_MEDIA_URL_PATTERN = Pattern.compile(
+            "https?:\\\\/\\\\/[^\\s\"'<>]+\\.(?:mp4|m3u8)(?:[^\\s\"'<>]*)",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern IFRAME_SRC_PATTERN = Pattern.compile(
+            "<iframe[^>]+src=[\"']([^\"']+)[\"']",
+            Pattern.CASE_INSENSITIVE);
+
+    private ShellHost host;
+    private Activity activity;
+    private volatile OtaConfig otaConfig;
 
     private FrameLayout rootLayout;
     private WebView webView;
@@ -176,6 +106,7 @@ public class MainActivity extends Activity {
     private WebChromeClient.CustomViewCallback customViewCallback;
 
     private boolean isTvDevice = false;
+    private boolean isFireTvDevice = false;
     private boolean cursorMode = false;
     private boolean playerFullscreen = false;
     private boolean dispatchingSyntheticTouch = false;
@@ -191,6 +122,9 @@ public class MainActivity extends Activity {
     private long lastMissingInjectMs = 0L;
     private long lastDpadVertKeyMs = 0L;
     private long pageLoadStartMs = 0L;
+    private long lastUserInputMs = 0L;
+    private boolean pendingHotReload = false;
+
     private static final class TvChannelItem {
         final String url;
         final String name;
@@ -204,29 +138,18 @@ public class MainActivity extends Activity {
     private final ArrayList<String> pageHistory = new ArrayList<String>();
     private boolean navigatingBack = false;
     private boolean zappingTvChannel = false;
-    private final List<TvChannelItem> tvChannelList = new ArrayList<>();
+    private final List<TvChannelItem> tvChannelList = new ArrayList<TvChannelItem>();
     private int currentTvChannelIndex = -1;
     private boolean tvZapModeActive = false;
     private boolean tvZapDebouncePending = false;
     private int tvZapSeq = 0;
     private int pendingFallbackZapDelta = 0;
     private long lastZapRepeatMs = 0L;
-    private static final long TV_ZAP_DEBOUNCE_MS = 350L;
     private String cachedUserAgent = "";
     private volatile String lastInterceptedMediaUrl = null;
     private int compatLaunchSeq = 0;
     private boolean compatLaunching = false;
-    private static final Pattern DIRECT_MEDIA_URL_PATTERN = Pattern.compile(
-            "https?://[^\\s\"'<>\\\\]+\\.(?:mp4|m3u8)(?:[^\\s\"'<>\\\\]*)",
-            Pattern.CASE_INSENSITIVE);
-    private static final Pattern ESCAPED_MEDIA_URL_PATTERN = Pattern.compile(
-            "https?:\\\\/\\\\/[^\\s\"'<>]+\\.(?:mp4|m3u8)(?:[^\\s\"'<>]*)",
-            Pattern.CASE_INSENSITIVE);
-    private static final Pattern IFRAME_SRC_PATTERN = Pattern.compile(
-            "<iframe[^>]+src=[\"']([^\"']+)[\"']",
-            Pattern.CASE_INSENSITIVE);
 
-    // Long-press OK handling to toggle Button Mode <-> Cursor Mode
     private final Handler handler = new Handler(Looper.getMainLooper());
     private boolean okKeyPressed = false;
     private boolean okLongPressTriggered = false;
@@ -249,7 +172,6 @@ public class MainActivity extends Activity {
         }
     };
 
-    // Smooth 60fps cursor movement when holding D-Pad in Cursor Mode or Player Fullscreen
     private int moveDirX = 0;
     private int moveDirY = 0;
     private float cursorSpeed = 0f;
@@ -257,7 +179,8 @@ public class MainActivity extends Activity {
     private final Runnable cursorMoveRunnable = new Runnable() {
         @Override
         public void run() {
-            boolean activeCursor = cursorMode || verificationChallengeActive || (playerFullscreen && cursorOverlay != null && cursorOverlay.isCursorVisible());
+            boolean activeCursor = cursorMode || verificationChallengeActive
+                    || (playerFullscreen && cursorOverlay != null && cursorOverlay.isCursorVisible());
             if (!activeCursor || (moveDirX == 0 && moveDirY == 0)) {
                 cursorSpeed = 0f;
                 return;
@@ -274,7 +197,6 @@ public class MainActivity extends Activity {
             if (playerFullscreen) {
                 schedulePlayerCursorAutoHide();
             } else if (customView == null && webView != null) {
-                // Auto-scroll WebView when cursor reaches top/bottom edge in catalog cursor mode
                 float h = cursorOverlay.getHeight();
                 float cy = cursorOverlay.getCursorY();
                 int scrollStep = Math.round(14f * density);
@@ -300,7 +222,7 @@ public class MainActivity extends Activity {
     private final Choreographer.FrameCallback springFrameCallback = new Choreographer.FrameCallback() {
         @Override
         public void doFrame(long frameTimeNanos) {
-            if (!springScrollRunning || isFinishing() || webView == null) {
+            if (!springScrollRunning || isHostFinishing() || webView == null) {
                 cancelNativeSmoothScroll();
                 return;
             }
@@ -324,14 +246,12 @@ public class MainActivity extends Activity {
             if (dt > 0.05f) dt = 0.05f;
             springLastFrameNanos = frameTimeNanos;
 
-            // Critically damped spring (omega = 12.5 rad/s): C1 velocity-continuous, zero overshoot
             float omega = 12.5f;
             float x = springCamY - springTargetY;
             float exp = (float) Math.exp(-omega * dt);
             float nextX = (x + (springCamVel + omega * x) * dt) * exp;
             float nextVel = (springCamVel - (springCamVel + omega * x) * omega * dt) * exp;
 
-            // Clamp speed so 1GB RAM TV GPU tile pre-paint never falls behind
             float newCamY;
             if (nextVel > springMaxVel) {
                 nextVel = springMaxVel;
@@ -357,42 +277,6 @@ public class MainActivity extends Activity {
             Choreographer.getInstance().postFrameCallback(this);
         }
     };
-
-    private void startNativeSmoothScroll(float cssTargetY, float cssViewportWidth, float cssDocHeight) {
-        if (webView == null || webView.getWidth() <= 0) return;
-        float scale = (cssViewportWidth > 0f) ? (webView.getWidth() / cssViewportWidth) : density;
-        if (scale <= 0.1f || scale > 8f) scale = density;
-        int maxPx = Math.max(0, Math.round(cssDocHeight * scale) - webView.getHeight());
-        float targetPx = Math.max(0f, Math.min(maxPx, cssTargetY * scale));
-        springMaxVel = 2200f * scale;
-        if (!springScrollRunning) {
-            int curY = webView.getScrollY();
-            if (Math.abs(targetPx - curY) <= 2f) return;
-            springCamY = curY;
-            springCamVel = 0f;
-            springTargetY = targetPx;
-            springLastFrameNanos = 0L;
-            springPrevScrollY = -1;
-            springStallFrames = 0;
-            springScrollRunning = true;
-            Choreographer.getInstance().postFrameCallback(springFrameCallback);
-        } else {
-            // Preserve current position & velocity (C1 continuous retargeting - zero stops/jumps!)
-            springTargetY = targetPx;
-            springStallFrames = 0;
-        }
-    }
-
-    private void cancelNativeSmoothScroll() {
-        if (springScrollRunning) {
-            springScrollRunning = false;
-            Choreographer.getInstance().removeFrameCallback(springFrameCallback);
-        }
-        springCamVel = 0f;
-        springLastFrameNanos = 0L;
-        springPrevScrollY = -1;
-        springStallFrames = 0;
-    }
 
     private final Runnable hideHudRunnable = new Runnable() {
         @Override
@@ -436,7 +320,7 @@ public class MainActivity extends Activity {
         @Override
         public void run() {
             tvZapDebouncePending = false;
-            if (isFinishing() || webView == null
+            if (isHostFinishing() || webView == null
                     || currentTvChannelIndex < 0 || currentTvChannelIndex >= tvChannelList.size()) {
                 return;
             }
@@ -459,16 +343,60 @@ public class MainActivity extends Activity {
         }
     };
 
-    @Override
-    protected void onCreate(Bundle savedInstanceState) {
-        super.onCreate(savedInstanceState);
-        requestWindowFeature(Window.FEATURE_NO_TITLE);
+    private final Runnable hotReloadCheckRunnable = new Runnable() {
+        @Override
+        public void run() {
+            scheduleHotReloadIfIdle();
+        }
+    };
 
-        density = getResources().getDisplayMetrics().density;
+    private final Runnable markHealthyRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (!isHostFinishing() && host != null) {
+                host.markBootHealthy();
+            }
+        }
+    };
+
+    public CoreController() {}
+
+    private boolean isHostFinishing() {
+        return activity == null || activity.isFinishing();
+    }
+
+    private String getStartUrl() {
+        OtaConfig cfg = otaConfig;
+        return (cfg != null && cfg.startUrl != null && !cfg.startUrl.isEmpty())
+                ? cfg.startUrl
+                : OtaConfig.DEFAULT_START_URL;
+    }
+
+    private String getGoogleFallbackUrl() {
+        OtaConfig cfg = otaConfig;
+        return (cfg != null && cfg.googleFallbackUrl != null && !cfg.googleFallbackUrl.isEmpty())
+                ? cfg.googleFallbackUrl
+                : OtaConfig.DEFAULT_GOOGLE_FALLBACK_URL;
+    }
+
+    @Override
+    public void onCreate(ShellHost host, Bundle savedInstanceState) {
+        this.host = host;
+        this.activity = host.getActivity();
+        this.otaConfig = host.getOtaConfig();
+        this.lastUserInputMs = SystemClock.uptimeMillis();
+
+        try {
+            activity.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        } catch (Exception ignored) {
+        }
+
+        density = activity.getResources().getDisplayMetrics().density;
+        isFireTvDevice = detectFireTvDevice();
         isTvDevice = detectTvDevice();
 
         if (isTvDevice) {
-            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            activity.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
             enterImmersiveMode();
         }
 
@@ -478,31 +406,193 @@ public class MainActivity extends Activity {
         if (savedInstanceState != null) {
             webView.restoreState(savedInstanceState);
         } else {
-            String initialUrl = (getIntent() != null) ? getIntent().getStringExtra("url") : null;
-            webView.loadUrl((initialUrl != null && !initialUrl.isEmpty()) ? initialUrl : START_URL);
+            String initialUrl = (activity.getIntent() != null) ? activity.getIntent().getStringExtra("url") : null;
+            webView.loadUrl((initialUrl != null && !initialUrl.isEmpty()) ? initialUrl : getStartUrl());
         }
 
         if (isTvDevice) {
             showHud("Controle remoto: Setas navegam pelos botões • OK abre • Segure OK para Modo Mouse", 5000);
         }
+
+        handler.postDelayed(markHealthyRunnable, 3000L);
+    }
+
+    private boolean detectFireTvDevice() {
+        try {
+            PackageManager pm = activity.getPackageManager();
+            if (pm.hasSystemFeature("amazon.hardware.fire_tv")) {
+                return true;
+            }
+        } catch (Exception ignored) {}
+        String mfg = Build.MANUFACTURER != null ? Build.MANUFACTURER : "";
+        String model = Build.MODEL != null ? Build.MODEL : "";
+        return "Amazon".equalsIgnoreCase(mfg) && model.toUpperCase().startsWith("AFT");
     }
 
     private boolean detectTvDevice() {
-        UiModeManager uiModeManager = (UiModeManager) getSystemService(Context.UI_MODE_SERVICE);
+        if (isFireTvDevice) return true;
+        UiModeManager uiModeManager = (UiModeManager) activity.getSystemService(Context.UI_MODE_SERVICE);
         if (uiModeManager != null && uiModeManager.getCurrentModeType() == Configuration.UI_MODE_TYPE_TELEVISION) {
             return true;
         }
-        PackageManager pm = getPackageManager();
+        PackageManager pm = activity.getPackageManager();
         return pm.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+                || pm.hasSystemFeature("amazon.hardware.fire_tv")
                 || !pm.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN);
     }
 
+    @Override
+    public void onNewIntent(Intent intent) {
+        if (intent == null || webView == null) return;
+        String url = intent.getStringExtra("url");
+        if (url != null && !url.isEmpty()) {
+            webView.loadUrl(url);
+        }
+    }
+
+    @Override
+    public void onStart() {
+    }
+
+    @Override
+    public void onResume() {
+        if (webView != null) {
+            webView.onResume();
+        }
+        if (isTvDevice || customView != null) {
+            enterImmersiveMode();
+        }
+    }
+
+    @Override
+    public void onPause() {
+        handler.removeCallbacks(tvZapNavigateRunnable);
+        tvZapDebouncePending = false;
+        pendingFallbackZapDelta = 0;
+        hideTvZapCurtain(false);
+        cancelNativeSmoothScroll();
+        stopCursorMovement();
+        handler.removeCallbacks(okLongPressRunnable);
+        flushCookies();
+        if (nativeVideoOverlay != null && nativeVideoOverlay.isActive()) {
+            nativeVideoOverlay.stopAndClose();
+        }
+        if (webView != null) {
+            webView.onPause();
+        }
+    }
+
+    @Override
+    public void onStop() {
+    }
+
+    @Override
+    public void onDestroy() {
+        cancelNativeSmoothScroll();
+        stopCursorMovement();
+        handler.removeCallbacksAndMessages(null);
+        if (webView != null) {
+            webView.destroy();
+        }
+    }
+
+    @Override
+    public void onSaveInstanceState(Bundle outState) {
+        if (webView != null) {
+            webView.saveState(outState);
+        }
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+    }
+
+    @Override
+    public boolean isPlaybackActive() {
+        return playerFullscreen
+                || customView != null
+                || (nativeVideoOverlay != null && nativeVideoOverlay.isActive())
+                || tvZapModeActive;
+    }
+
+    @Override
+    public void onWebOtaUpdated(OtaConfig newConfig) {
+        if (newConfig == null) return;
+        this.otaConfig = newConfig;
+        if (webView != null && !isPlaybackActive() && !verificationChallengeActive) {
+            String cssLiteral = JSONObject.quote(newConfig.tvStyleCss != null ? newConfig.tvStyleCss : "");
+            String patternsJson = buildChannelPatternsJson(newConfig);
+            webView.evaluateJavascript(
+                    "(function(){try{"
+                    + "window.__rcTvStyleCss=" + cssLiteral + ";"
+                    + "window.__rcTvChannelPatterns=" + patternsJson + ";"
+                    + "var st=document.getElementById('rc-tv-nav-style');"
+                    + "if(st)st.textContent=window.__rcTvStyleCss;"
+                    + "if(window.__rcTvNav&&window.__rcTvNav.cleanup)window.__rcTvNav.cleanup(true);"
+                    + "}catch(e){}})()", null);
+        }
+    }
+
+    @Override
+    public void onDexOtaReady(int newDexVersion) {
+        Log.i("RcOta", "New core dex v" + newDexVersion + " staged, scheduling silent hot reload");
+        pendingHotReload = true;
+        scheduleHotReloadIfIdle();
+    }
+
+    private void scheduleHotReloadIfIdle() {
+        handler.removeCallbacks(hotReloadCheckRunnable);
+        if (!pendingHotReload || host == null || isHostFinishing()) return;
+        if (isPlaybackActive()) return;
+        long idleMs = SystemClock.uptimeMillis() - lastUserInputMs;
+        if (idleMs >= HOT_RELOAD_IDLE_MS) {
+            pendingHotReload = false;
+            host.requestHotReload();
+        } else {
+            handler.postDelayed(hotReloadCheckRunnable, HOT_RELOAD_IDLE_MS - idleMs + 50L);
+        }
+    }
+
+    private void startNativeSmoothScroll(float cssTargetY, float cssViewportWidth, float cssDocHeight) {
+        if (webView == null || webView.getWidth() <= 0) return;
+        float scale = (cssViewportWidth > 0f) ? (webView.getWidth() / cssViewportWidth) : density;
+        if (scale <= 0.1f || scale > 8f) scale = density;
+        int maxPx = Math.max(0, Math.round(cssDocHeight * scale) - webView.getHeight());
+        float targetPx = Math.max(0f, Math.min(maxPx, cssTargetY * scale));
+        springMaxVel = 2200f * scale;
+        if (!springScrollRunning) {
+            int curY = webView.getScrollY();
+            if (Math.abs(targetPx - curY) <= 2f) return;
+            springCamY = curY;
+            springCamVel = 0f;
+            springTargetY = targetPx;
+            springLastFrameNanos = 0L;
+            springPrevScrollY = -1;
+            springStallFrames = 0;
+            springScrollRunning = true;
+            Choreographer.getInstance().postFrameCallback(springFrameCallback);
+        } else {
+            springTargetY = targetPx;
+            springStallFrames = 0;
+        }
+    }
+
+    private void cancelNativeSmoothScroll() {
+        if (springScrollRunning) {
+            springScrollRunning = false;
+            Choreographer.getInstance().removeFrameCallback(springFrameCallback);
+        }
+        springCamVel = 0f;
+        springLastFrameNanos = 0L;
+        springPrevScrollY = -1;
+        springStallFrames = 0;
+    }
+
     private void buildLayout() {
-        rootLayout = new FrameLayout(this);
+        rootLayout = new FrameLayout(activity);
         rootLayout.setBackgroundColor(Color.BLACK);
 
-        // 1. Main WebView
-        webView = new WebView(this);
+        webView = new WebView(activity);
         webView.setBackgroundColor(Color.BLACK);
         webView.setFocusable(true);
         webView.setFocusableInTouchMode(true);
@@ -510,8 +600,7 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
 
-        // 2. Thin top loading bar
-        progressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        progressBar = new ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal);
         progressBar.setMax(100);
         progressBar.setVisibility(View.GONE);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
@@ -523,8 +612,7 @@ public class MainActivity extends Activity {
         pbParams.gravity = Gravity.TOP;
         rootLayout.addView(progressBar, pbParams);
 
-        // 3. Offline / Error overlay (TV & Mobile friendly)
-        errorOverlay = new LinearLayout(this);
+        errorOverlay = new LinearLayout(activity);
         errorOverlay.setOrientation(LinearLayout.VERTICAL);
         errorOverlay.setGravity(Gravity.CENTER);
         errorOverlay.setBackgroundColor(Color.parseColor("#111111"));
@@ -532,14 +620,14 @@ public class MainActivity extends Activity {
         errorOverlay.setPadding(pad, pad, pad, pad);
         errorOverlay.setVisibility(View.GONE);
 
-        TextView titleView = new TextView(this);
+        TextView titleView = new TextView(activity);
         titleView.setText("RedeCanais");
         titleView.setTextColor(Color.parseColor("#E50914"));
         titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 28);
         titleView.setGravity(Gravity.CENTER);
         errorOverlay.addView(titleView);
 
-        errorMessageView = new TextView(this);
+        errorMessageView = new TextView(activity);
         errorMessageView.setText("Não foi possível carregar redecanais.bi.\nVerifique sua conexão com a internet.");
         errorMessageView.setTextColor(Color.parseColor("#DDDDDD"));
         errorMessageView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
@@ -551,11 +639,11 @@ public class MainActivity extends Activity {
         msgParams.bottomMargin = Math.round(24 * density);
         errorOverlay.addView(errorMessageView, msgParams);
 
-        LinearLayout btnRow = new LinearLayout(this);
+        LinearLayout btnRow = new LinearLayout(activity);
         btnRow.setOrientation(LinearLayout.HORIZONTAL);
         btnRow.setGravity(Gravity.CENTER);
 
-        retryBtn = new Button(this);
+        retryBtn = new Button(activity);
         retryBtn.setText("Tentar novamente");
         retryBtn.setTextColor(Color.WHITE);
         retryBtn.setAllCaps(false);
@@ -574,7 +662,7 @@ public class MainActivity extends Activity {
         retryParams.rightMargin = Math.round(16 * density);
         btnRow.addView(retryBtn, retryParams);
 
-        googleSearchBtn = new Button(this);
+        googleSearchBtn = new Button(activity);
         googleSearchBtn.setText("Buscar RedeCanais no Google");
         googleSearchBtn.setTextColor(Color.WHITE);
         googleSearchBtn.setAllCaps(false);
@@ -596,16 +684,14 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
 
-        // 4. Fullscreen video container
-        fullscreenContainer = new FrameLayout(this);
+        fullscreenContainer = new FrameLayout(activity);
         fullscreenContainer.setBackgroundColor(Color.BLACK);
         fullscreenContainer.setVisibility(View.GONE);
         rootLayout.addView(fullscreenContainer, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
 
-        // 4b. Native hardware compatibility video player overlay (always used as primary player)
-        nativeVideoOverlay = new NativeVideoOverlay(this);
+        nativeVideoOverlay = new NativeVideoOverlay(activity);
         nativeVideoOverlay.setListener(new NativeVideoOverlay.Listener() {
             @Override
             public void onCompatPlayerClosed() {
@@ -614,6 +700,7 @@ public class MainActivity extends Activity {
                 playerFullscreen = false;
                 hideTvZapCurtain(false);
                 performBackOrExit();
+                scheduleHotReloadIfIdle();
             }
 
             @Override
@@ -627,14 +714,13 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
 
-        // 4c. Pure black immersive TV zapping curtain (channel number & name only)
-        tvZapCurtain = new LinearLayout(this);
+        tvZapCurtain = new LinearLayout(activity);
         tvZapCurtain.setOrientation(LinearLayout.VERTICAL);
         tvZapCurtain.setGravity(Gravity.CENTER);
         tvZapCurtain.setBackgroundColor(Color.BLACK);
         tvZapCurtain.setVisibility(View.GONE);
 
-        tvZapCounterView = new TextView(this);
+        tvZapCounterView = new TextView(activity);
         tvZapCounterView.setTextColor(Color.parseColor("#9AA3B2"));
         tvZapCounterView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
         tvZapCounterView.setGravity(Gravity.CENTER);
@@ -644,7 +730,7 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        tvZapNameView = new TextView(this);
+        tvZapNameView = new TextView(activity);
         tvZapNameView.setTextColor(Color.WHITE);
         tvZapNameView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 34);
         tvZapNameView.setGravity(Gravity.CENTER);
@@ -660,14 +746,12 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
 
-        // 5. Virtual mouse cursor overlay (always on top, even over fullscreen video)
-        cursorOverlay = new CursorOverlayView(this);
+        cursorOverlay = new CursorOverlayView(activity);
         rootLayout.addView(cursorOverlay, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
 
-        // 6. Discrete HUD pill for TV mode notifications
-        hudBanner = new TextView(this);
+        hudBanner = new TextView(activity);
         hudBanner.setTextColor(Color.WHITE);
         hudBanner.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         hudBanner.setGravity(Gravity.CENTER);
@@ -687,7 +771,7 @@ public class MainActivity extends Activity {
         hudParams.rightMargin = Math.round(20 * density);
         rootLayout.addView(hudBanner, hudParams);
 
-        setContentView(rootLayout);
+        activity.setContentView(rootLayout);
     }
 
     private void configureWebView() {
@@ -708,7 +792,7 @@ public class MainActivity extends Activity {
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
 
         if (isTvDevice) {
-            int screenW = getResources().getDisplayMetrics().widthPixels;
+            int screenW = activity.getResources().getDisplayMetrics().widthPixels;
             float dipW = (density > 0f) ? (screenW / density) : screenW;
             float tvScale = Math.max(0.4f, Math.min(1.5f, dipW / 1280f));
             tvViewportContent = String.format(java.util.Locale.US, "width=1280, initial-scale=%.4f", tvScale);
@@ -720,7 +804,6 @@ public class MainActivity extends Activity {
             settings.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
         }
 
-        // Keep WebView's authentic User-Agent untouched so UA and Chromium Client Hints stay consistent
         String defaultUa = settings.getUserAgentString();
         if (defaultUa != null) {
             cachedUserAgent = defaultUa;
@@ -738,8 +821,11 @@ public class MainActivity extends Activity {
             private boolean isBlockedUrl(String url) {
                 if (url == null) return false;
                 String lower = url.toLowerCase();
-                for (String pat : BLOCKED_URL_PATTERNS) {
-                    if (lower.contains(pat)) return true;
+                OtaConfig cfg = otaConfig;
+                if (cfg != null) {
+                    for (String pat : cfg.blockedUrlPatterns) {
+                        if (lower.contains(pat)) return true;
+                    }
                 }
                 return false;
             }
@@ -752,9 +838,9 @@ public class MainActivity extends Activity {
                         return new WebResourceResponse("text/plain", "utf-8", new ByteArrayInputStream(new byte[0]));
                     }
                     if (!pageFinishedOnce) {
-                        String host = request.getUrl().getHost();
+                        String hostName = request.getUrl().getHost();
                         String path = request.getUrl().getPath();
-                        String lowerHost = host != null ? host.toLowerCase() : "";
+                        String lowerHost = hostName != null ? hostName.toLowerCase() : "";
                         String lowerPath = path != null ? path.toLowerCase() : "";
                         if ((!lowerHost.contains("redecanais")
                                 && !lowerPath.endsWith(".jpg") && !lowerPath.endsWith(".jpeg")
@@ -774,8 +860,7 @@ public class MainActivity extends Activity {
 
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-                Uri uri = request.getUrl();
-                return handleUriOverride(uri);
+                return handleUriOverride(request.getUrl());
             }
 
             @SuppressWarnings("deprecation")
@@ -790,7 +875,6 @@ public class MainActivity extends Activity {
                 if (isBlockedUrl(full)) return true;
                 String scheme = uri.getScheme().toLowerCase();
                 if ("http".equals(scheme) || "https".equals(scheme)) {
-                    // Apex redecanais.bi has no DNS A/AAAA record; auto-route to www.redecanais.bi
                     if ("redecanais.bi".equalsIgnoreCase(uri.getHost())) {
                         Uri fixed = uri.buildUpon().scheme("https").authority("www.redecanais.bi").build();
                         webView.loadUrl(fixed.toString());
@@ -801,7 +885,6 @@ public class MainActivity extends Activity {
                 if ("about".equals(scheme) || "data".equals(scheme) || "blob".equals(scheme)) {
                     return false;
                 }
-                // Block non-HTTP app/intent redirects (common in popups) so the user stays in the app
                 return true;
             }
 
@@ -872,6 +955,7 @@ public class MainActivity extends Activity {
                     handler.removeCallbacks(tvZapNavigateRunnable);
                     hideTvZapCurtain(false);
                     progressBar.setVisibility(View.VISIBLE);
+                    scheduleHotReloadIfIdle();
                 }
             }
 
@@ -1003,7 +1087,7 @@ public class MainActivity extends Activity {
                         ViewGroup.LayoutParams.MATCH_PARENT));
                 fullscreenContainer.setVisibility(View.VISIBLE);
                 webView.setVisibility(View.INVISIBLE);
-                getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                activity.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                 enterImmersiveMode();
             }
 
@@ -1043,9 +1127,9 @@ public class MainActivity extends Activity {
         handler.post(new Runnable() {
             @Override
             public void run() {
-                if (isFinishing() || nativeVideoOverlay == null) return;
+                if (isHostFinishing() || nativeVideoOverlay == null) return;
                 if (!playerFullscreen || compatLaunching || nativeVideoOverlay.isActive()) return;
-                String pageUrl = (webView != null && webView.getUrl() != null) ? webView.getUrl() : START_URL;
+                String pageUrl = (webView != null && webView.getUrl() != null) ? webView.getUrl() : getStartUrl();
                 String title = (webView != null && webView.getTitle() != null) ? webView.getTitle() : "";
                 String cookies = CookieManager.getInstance().getCookie(pageUrl);
                 startResolvedCompatPlayback(reqUrl, null, pageUrl, title, cachedUserAgent, cookies);
@@ -1059,7 +1143,7 @@ public class MainActivity extends Activity {
             handler.post(new Runnable() {
                 @Override
                 public void run() {
-                    if (isFinishing() || webView == null || playerFullscreen || cursorMode || verificationChallengeActive) return;
+                    if (isHostFinishing() || webView == null || playerFullscreen || cursorMode || verificationChallengeActive) return;
                     startNativeSmoothScroll(cssTargetY, cssViewportWidth, cssDocHeight);
                 }
             });
@@ -1078,7 +1162,7 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void syncTvChannels(final String jsonList, final int currentIdx) {
             if (jsonList == null || jsonList.isEmpty()) return;
-            final ArrayList<TvChannelItem> parsed = new ArrayList<>();
+            final ArrayList<TvChannelItem> parsed = new ArrayList<TvChannelItem>();
             try {
                 JSONArray arr = new JSONArray(jsonList);
                 for (int i = 0; i < arr.length(); i++) {
@@ -1096,7 +1180,7 @@ public class MainActivity extends Activity {
             handler.post(new Runnable() {
                 @Override
                 public void run() {
-                    if (isFinishing()) return;
+                    if (isHostFinishing()) return;
                     boolean replaced = false;
                     if (tvChannelList.isEmpty() || parsed.size() >= tvChannelList.size()) {
                         tvChannelList.clear();
@@ -1125,11 +1209,11 @@ public class MainActivity extends Activity {
         public void launchCompatPlayer(final String videoSrc, final String dataAntigoPath,
                                        final String iframeSrc, final String pageUrl, final String title) {
             final String ua = cachedUserAgent;
-            final String cookies = CookieManager.getInstance().getCookie(pageUrl != null ? pageUrl : START_URL);
+            final String cookies = CookieManager.getInstance().getCookie(pageUrl != null ? pageUrl : getStartUrl());
             handler.post(new Runnable() {
                 @Override
                 public void run() {
-                    if (isFinishing() || nativeVideoOverlay == null || tvZapDebouncePending) return;
+                    if (isHostFinishing() || nativeVideoOverlay == null || tvZapDebouncePending) return;
                     if (nativeVideoOverlay.isActive() && !compatLaunching) return;
                     handler.removeCallbacks(tvZapWebRevealRunnable);
                     cancelNativeSmoothScroll();
@@ -1138,7 +1222,7 @@ public class MainActivity extends Activity {
                     stopCursorMovement();
                     handler.removeCallbacks(playerCursorAutoHideRunnable);
                     if (cursorOverlay != null) cursorOverlay.setCursorVisible(false);
-                    getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                    activity.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                     enterImmersiveMode();
                     boolean hasFastSource = (dataAntigoPath != null && !dataAntigoPath.isEmpty())
                             || isValidDirectVideoSrc(videoSrc)
@@ -1206,7 +1290,7 @@ public class MainActivity extends Activity {
         handler.post(new Runnable() {
             @Override
             public void run() {
-                if (isFinishing() || nativeVideoOverlay == null || seq != compatLaunchSeq) return;
+                if (isHostFinishing() || nativeVideoOverlay == null || seq != compatLaunchSeq) return;
                 compatLaunching = false;
                 if (primary == null || primary.isEmpty()) {
                     nativeVideoOverlay.cancelWithoutClosingPage();
@@ -1222,10 +1306,11 @@ public class MainActivity extends Activity {
 
     private void startResolvedCompatPlayback(String primary, String backup, String pageUrl,
                                              String title, String ua, String cookies) {
-        if (isFinishing() || nativeVideoOverlay == null) return;
+        if (isHostFinishing() || nativeVideoOverlay == null) return;
         Map<String, String> headers = new HashMap<String, String>();
         if (ua != null && !ua.isEmpty()) headers.put("User-Agent", ua);
-        String originRef = "https://www.redecanais.bi/";
+        String originRef = getStartUrl();
+        if (!originRef.endsWith("/")) originRef = originRef + "/";
         try {
             Uri u = Uri.parse(pageUrl);
             if (u.getScheme() != null && u.getHost() != null) {
@@ -1238,7 +1323,7 @@ public class MainActivity extends Activity {
         stopCursorMovement();
         handler.removeCallbacks(playerCursorAutoHideRunnable);
         if (cursorOverlay != null) cursorOverlay.setCursorVisible(false);
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        activity.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         enterImmersiveMode();
         if (webView != null) {
             webView.evaluateJavascript("if (window.__rcTvNav && window.__rcTvNav.stopWebPlayer) window.__rcTvNav.stopWebPlayer();", null);
@@ -1247,15 +1332,16 @@ public class MainActivity extends Activity {
     }
 
     private String resolveAbsoluteUrl(String baseUrl, String relPath) {
+        String start = getStartUrl();
         try {
-            Uri base = Uri.parse(baseUrl != null ? baseUrl : START_URL);
+            Uri base = Uri.parse(baseUrl != null ? baseUrl : start);
             if (relPath.startsWith("//")) {
                 return base.getScheme() + ":" + relPath;
             }
             String origin = base.getScheme() + "://" + base.getAuthority();
             return relPath.startsWith("/") ? (origin + relPath) : (origin + "/" + relPath);
         } catch (Exception e) {
-            return START_URL + (relPath.startsWith("/") ? relPath : ("/" + relPath));
+            return start + (relPath.startsWith("/") ? relPath : ("/" + relPath));
         }
     }
 
@@ -1390,7 +1476,7 @@ public class MainActivity extends Activity {
                 new ValueCallback<String>() {
                     @Override
                     public void onReceiveValue(String value) {
-                        if (isFinishing() || webView == null || seq != pageInspectSeq) return;
+                        if (isHostFinishing() || webView == null || seq != pageInspectSeq) return;
                         if (httpChallengeDetected || (value != null && value.contains("cf"))) {
                             enterVerificationMode();
                             return;
@@ -1424,7 +1510,7 @@ public class MainActivity extends Activity {
         webView.evaluateJavascript("window.__rcTvNavInstalled ? 'yes' : 'no'", new ValueCallback<String>() {
             @Override
             public void onReceiveValue(String value) {
-                if (isFinishing() || webView == null || verificationChallengeActive || httpChallengeDetected) return;
+                if (isHostFinishing() || webView == null || verificationChallengeActive || httpChallengeDetected) return;
                 if (value == null || !value.contains("yes")) {
                     injectTvNavigationScript();
                 }
@@ -1446,7 +1532,8 @@ public class MainActivity extends Activity {
         lastEarlyViewportTryMs = now;
         final int seq = pageInspectSeq;
         String vpVal = tvViewportContent;
-        String cssLiteral = JSONObject.quote(TvNavigationJs.TV_STYLE_CSS);
+        OtaConfig cfg = otaConfig;
+        String cssLiteral = JSONObject.quote((cfg != null && cfg.tvStyleCss != null) ? cfg.tvStyleCss : "");
         view.evaluateJavascript(
                 "(function(){try{"
                 + "var t=(document.title||'').toLowerCase();"
@@ -1486,11 +1573,27 @@ public class MainActivity extends Activity {
                 });
     }
 
-    private void injectTvNavigationScript() {
-        if (webView != null) {
-            tvNavInstalledOnCurrentPage = true;
-            webView.evaluateJavascript("window.__rcTvViewport='" + tvViewportContent + "';" + TvNavigationJs.INJECT_SCRIPT, null);
+    private String buildChannelPatternsJson(OtaConfig cfg) {
+        JSONArray arr = new JSONArray();
+        if (cfg != null && cfg.tvChannelUrlPatterns != null) {
+            for (String p : cfg.tvChannelUrlPatterns) {
+                arr.put(p);
+            }
         }
+        return arr.toString();
+    }
+
+    private void injectTvNavigationScript() {
+        if (webView == null) return;
+        OtaConfig cfg = otaConfig;
+        if (cfg == null || cfg.tvNavJs == null || cfg.tvNavJs.isEmpty()) return;
+        tvNavInstalledOnCurrentPage = true;
+        String cssLiteral = JSONObject.quote(cfg.tvStyleCss != null ? cfg.tvStyleCss : "");
+        String patternsJson = buildChannelPatternsJson(cfg);
+        String prefix = "window.__rcTvViewport='" + tvViewportContent + "';"
+                + "window.__rcTvStyleCss=" + cssLiteral + ";"
+                + "window.__rcTvChannelPatterns=" + patternsJson + ";";
+        webView.evaluateJavascript(prefix + cfg.tvNavJs, null);
     }
 
     private String normalizeUrl(String url) {
@@ -1518,7 +1621,6 @@ public class MainActivity extends Activity {
         if (navigatingBack) {
             navigatingBack = false;
             if (pageHistory.isEmpty() || !normalizeUrl(pageHistory.get(pageHistory.size() - 1)).equals(norm)) {
-                // Keep stack aligned with current page
                 pageHistory.add(url);
             }
             return;
@@ -1563,7 +1665,7 @@ public class MainActivity extends Activity {
                 new ValueCallback<String>() {
                     @Override
                     public void onReceiveValue(String value) {
-                        if (isFinishing() || seq != pageInspectSeq || zSeq != tvZapSeq || tvZapDebouncePending) {
+                        if (isHostFinishing() || seq != pageInspectSeq || zSeq != tvZapSeq || tvZapDebouncePending) {
                             return;
                         }
                         boolean active = "true".equals(value);
@@ -1573,7 +1675,7 @@ public class MainActivity extends Activity {
                             cancelNativeSmoothScroll();
                             stopCursorMovement();
                             if (cursorOverlay != null) cursorOverlay.setCursorVisible(false);
-                            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                            activity.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                             enterImmersiveMode();
                             if (isTvDevice && !compatLaunching && (nativeVideoOverlay == null || !nativeVideoOverlay.isActive())) {
                                 String curUrl = (webView != null) ? webView.getUrl() : null;
@@ -1581,7 +1683,10 @@ public class MainActivity extends Activity {
                                     handler.removeCallbacks(tvZapWebRevealRunnable);
                                     handler.postDelayed(tvZapWebRevealRunnable, 900L);
                                 } else if (isTvChannelsUrl(curUrl)) {
-                                    showHud("TV ao Vivo • Use CH+ / CH- para trocar de canal", 3600);
+                                    String msg = isFireTvDevice
+                                            ? "TV ao Vivo • Use Avançar / Voltar ou CH+ / CH- para trocar de canal"
+                                            : "TV ao Vivo • Use CH+ / CH- para trocar de canal";
+                                    showHud(msg, 3600);
                                 }
                             }
                         } else if (!active) {
@@ -1602,7 +1707,7 @@ public class MainActivity extends Activity {
         if (errorMessageView != null && details != null) {
             errorMessageView.setText(details);
         }
-        errorFocusedIndex = 1; // Highlight "Buscar RedeCanais no Google" or switch with arrows
+        errorFocusedIndex = 1;
         updateErrorButtonFocus();
         errorOverlay.setVisibility(View.VISIBLE);
     }
@@ -1630,14 +1735,14 @@ public class MainActivity extends Activity {
 
     private void openGoogleFallbackSearch() {
         errorOverlay.setVisibility(View.GONE);
-        webView.loadUrl(GOOGLE_FALLBACK_URL);
+        webView.loadUrl(getGoogleFallbackUrl());
     }
 
     private void reloadFromError() {
         errorOverlay.setVisibility(View.GONE);
         String current = webView.getUrl();
         if (current == null || current.isEmpty() || "about:blank".equals(current)) {
-            webView.loadUrl(START_URL);
+            webView.loadUrl(getStartUrl());
         } else {
             webView.reload();
         }
@@ -1654,13 +1759,14 @@ public class MainActivity extends Activity {
         }
         webView.setVisibility(View.VISIBLE);
         if (!isTvDevice) {
-            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
             exitImmersiveMode();
         }
+        scheduleHotReloadIfIdle();
     }
 
     private void enterImmersiveMode() {
-        View decor = getWindow().getDecorView();
+        View decor = activity.getWindow().getDecorView();
         decor.setSystemUiVisibility(
                 View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
                         | View.SYSTEM_UI_FLAG_FULLSCREEN
@@ -1671,12 +1777,11 @@ public class MainActivity extends Activity {
     }
 
     private void exitImmersiveMode() {
-        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_VISIBLE);
+        activity.getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_VISIBLE);
     }
 
     private void toggleCursorMode() {
         if (playerFullscreen || customView != null) {
-            // Inside video player, never lock permanent cursorMode — simply show/hide the auto-hiding cursor
             cursorMode = false;
             stopCursorMovement();
             if (cursorOverlay != null) {
@@ -1749,7 +1854,7 @@ public class MainActivity extends Activity {
         handler.postDelayed(new Runnable() {
             @Override
             public void run() {
-                if (isFinishing()) return;
+                if (isHostFinishing()) return;
                 long eventTime = SystemClock.uptimeMillis();
                 MotionEvent up = MotionEvent.obtain(downTime, eventTime, MotionEvent.ACTION_UP, x, y, 0);
                 up.setSource(InputDevice.SOURCE_TOUCHSCREEN);
@@ -1771,7 +1876,6 @@ public class MainActivity extends Activity {
                     @Override
                     public void onReceiveValue(String raw) {
                         if (raw != null && (raw.contains("paused") || raw.contains("played"))) {
-                            // Wake up player's native control bar gently on pause/play
                             dispatchSyntheticHover(webView.getWidth() / 2f, webView.getHeight() * 0.85f);
                         } else {
                             View target = (customView != null) ? fullscreenContainer : webView;
@@ -1786,7 +1890,6 @@ public class MainActivity extends Activity {
             if (cursorOverlay != null && cursorOverlay.isCursorVisible()) {
                 float h = cursorOverlay.getHeight();
                 float cy = cursorOverlay.getCursorY();
-                // If cursor is resting over the middle video canvas (not top/bottom control bars), OK toggles Play/Pause cleanly!
                 if (h > 0 && cy > h * 0.16f && cy < h * 0.76f) {
                     cursorOverlay.setCursorVisible(false);
                     handler.removeCallbacks(playerCursorAutoHideRunnable);
@@ -1833,7 +1936,7 @@ public class MainActivity extends Activity {
 
     private void showSoftKeyboard() {
         webView.requestFocus();
-        InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+        InputMethodManager imm = (InputMethodManager) activity.getSystemService(Context.INPUT_METHOD_SERVICE);
         if (imm != null) {
             imm.showSoftInput(webView, InputMethodManager.SHOW_IMPLICIT);
         }
@@ -1841,6 +1944,7 @@ public class MainActivity extends Activity {
 
     @Override
     public boolean dispatchTouchEvent(MotionEvent ev) {
+        lastUserInputMs = SystemClock.uptimeMillis();
         if (!dispatchingSyntheticTouch && ev.getAction() == MotionEvent.ACTION_DOWN) {
             cancelNativeSmoothScroll();
             if (cursorMode) {
@@ -1852,12 +1956,19 @@ public class MainActivity extends Activity {
                 webView.evaluateJavascript("if (window.__rcTvNav) window.__rcTvNav.clearFocus();", null);
             }
         }
-        return super.dispatchTouchEvent(ev);
+        return host.superDispatchTouchEvent(ev);
     }
 
     private boolean isTvChannelsUrl(String url) {
         if (url == null) return false;
         String lower = url.toLowerCase();
+        OtaConfig cfg = otaConfig;
+        if (cfg != null) {
+            for (String pat : cfg.tvChannelUrlPatterns) {
+                if (lower.contains(pat)) return true;
+            }
+            return false;
+        }
         return lower.contains("/canais-de-tv")
                 || lower.contains("/tv-ao-vivo")
                 || lower.contains("-ao-vivo")
@@ -2031,7 +2142,7 @@ public class MainActivity extends Activity {
                     public void onReceiveValue(String raw) {
                         Log.d("RcPerf", "zap delta=" + delta + " url="
                                 + (webView != null ? webView.getUrl() : "") + " raw=" + raw);
-                        if (isFinishing() || zSeq != tvZapSeq || tvZapDebouncePending) {
+                        if (isHostFinishing() || zSeq != tvZapSeq || tvZapDebouncePending) {
                             return;
                         }
                         boolean handled = false;
@@ -2060,7 +2171,7 @@ public class MainActivity extends Activity {
                                     handler.postDelayed(new Runnable() {
                                         @Override
                                         public void run() {
-                                            if (!isFinishing() && webView != null && pendingFallbackZapDelta != 0) {
+                                            if (!isHostFinishing() && webView != null && pendingFallbackZapDelta != 0) {
                                                 webView.evaluateJavascript(
                                                         "if (window.__rcTvNav && window.__rcTvNav.syncChannels) window.__rcTvNav.syncChannels();",
                                                         null);
@@ -2079,13 +2190,15 @@ public class MainActivity extends Activity {
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
+        lastUserInputMs = SystemClock.uptimeMillis();
         int keyCode = event.getKeyCode();
         int action = event.getAction();
+        String curUrl = (webView != null) ? webView.getUrl() : null;
         boolean curtainVisible = (tvZapCurtain != null && tvZapCurtain.getVisibility() == View.VISIBLE);
+        boolean inLiveTvContext = tvZapModeActive || curtainVisible || isTvChannelsUrl(curUrl);
         boolean inPlayerOrTvChannels = playerFullscreen || customView != null
                 || (nativeVideoOverlay != null && nativeVideoOverlay.isActive())
-                || tvZapModeActive || curtainVisible
-                || isTvChannelsUrl(webView != null ? webView.getUrl() : null);
+                || inLiveTvContext;
 
         if (inPlayerOrTvChannels && (keyCode == KeyEvent.KEYCODE_CHANNEL_UP || keyCode == KeyEvent.KEYCODE_PAGE_UP)) {
             if (action == KeyEvent.ACTION_DOWN) {
@@ -2108,6 +2221,28 @@ public class MainActivity extends Activity {
             return true;
         }
 
+        // Fire TV Stick remote: Fast-Forward / Next and Rewind / Previous zap channels in Live TV
+        if (inLiveTvContext && (keyCode == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD || keyCode == KeyEvent.KEYCODE_MEDIA_NEXT)) {
+            if (action == KeyEvent.ACTION_DOWN) {
+                long now = SystemClock.uptimeMillis();
+                if (event.getRepeatCount() == 0 || (now - lastZapRepeatMs) >= 180L) {
+                    lastZapRepeatMs = now;
+                    zapTvChannel(1);
+                }
+            }
+            return true;
+        }
+        if (inLiveTvContext && (keyCode == KeyEvent.KEYCODE_MEDIA_REWIND || keyCode == KeyEvent.KEYCODE_MEDIA_PREVIOUS)) {
+            if (action == KeyEvent.ACTION_DOWN) {
+                long now = SystemClock.uptimeMillis();
+                if (event.getRepeatCount() == 0 || (now - lastZapRepeatMs) >= 180L) {
+                    lastZapRepeatMs = now;
+                    zapTvChannel(-1);
+                }
+            }
+            return true;
+        }
+
         if (curtainVisible && (keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_DPAD_DOWN
                 || keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT
                 || keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER
@@ -2119,7 +2254,6 @@ public class MainActivity extends Activity {
             return nativeVideoOverlay.handleKeyEvent(event);
         }
 
-        // When offline error overlay is visible, navigate between Retry and Google Search buttons
         if (errorOverlay != null && errorOverlay.getVisibility() == View.VISIBLE) {
             if ((keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_UP) && action == KeyEvent.ACTION_DOWN) {
                 errorFocusedIndex = 0;
@@ -2144,10 +2278,9 @@ public class MainActivity extends Activity {
                 handleBackNavigation();
                 return true;
             }
-            return super.dispatchKeyEvent(event);
+            return host.superDispatchKeyEvent(event);
         }
 
-        // Inside fullscreen web player, INFO / Yellow key switches to Native Compatibility Player on demand
         if ((playerFullscreen || customView != null)
                 && (keyCode == KeyEvent.KEYCODE_INFO || keyCode == KeyEvent.KEYCODE_PROG_YELLOW)) {
             if (action == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
@@ -2156,7 +2289,6 @@ public class MainActivity extends Activity {
             return true;
         }
 
-        // Toggle Cursor Mode via Menu / Info / Yellow remote key
         if (keyCode == KeyEvent.KEYCODE_MENU || keyCode == KeyEvent.KEYCODE_INFO
                 || keyCode == KeyEvent.KEYCODE_PROG_YELLOW) {
             if (action == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
@@ -2165,7 +2297,6 @@ public class MainActivity extends Activity {
             return true;
         }
 
-        // Fast page scrolling via Channel Up/Down or Page Up/Down
         if (keyCode == KeyEvent.KEYCODE_CHANNEL_UP || keyCode == KeyEvent.KEYCODE_PAGE_UP) {
             if (action == KeyEvent.ACTION_DOWN) {
                 webView.evaluateJavascript("if (window.__rcTvNav) window.__rcTvNav.scrollPage(-0.75);", null);
@@ -2179,7 +2310,6 @@ public class MainActivity extends Activity {
             return true;
         }
 
-        // Dedicated Play/Pause remote key always pauses/resumes video cleanly
         if (keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE || keyCode == KeyEvent.KEYCODE_MEDIA_PLAY
                 || keyCode == KeyEvent.KEYCODE_MEDIA_PAUSE) {
             if (action == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
@@ -2188,7 +2318,6 @@ public class MainActivity extends Activity {
             return true;
         }
 
-        // OK / Enter: short press clicks, long press toggles Cursor Mode
         if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER
                 || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER) {
             if (action == KeyEvent.ACTION_DOWN) {
@@ -2218,7 +2347,6 @@ public class MainActivity extends Activity {
             }
         }
 
-        // D-Pad directional navigation
         if (keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_DPAD_DOWN
                 || keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
             if (cursorMode || verificationChallengeActive) {
@@ -2228,7 +2356,6 @@ public class MainActivity extends Activity {
                 return handleCursorDpad(keyCode, action);
             }
             if (playerFullscreen || customView != null) {
-                // Inside video player: arrows move ONLY the auto-hiding mouse cursor (zero UI+seek conflict!)
                 if (action == KeyEvent.ACTION_DOWN && cursorOverlay != null && !cursorOverlay.isCursorVisible()) {
                     cursorOverlay.setCursorVisible(true);
                     dispatchSyntheticHover(cursorOverlay.getCursorX(), cursorOverlay.getCursorY());
@@ -2272,7 +2399,6 @@ public class MainActivity extends Activity {
             return true;
         }
 
-        // Back button
         if (keyCode == KeyEvent.KEYCODE_BACK) {
             if (action == KeyEvent.ACTION_UP) {
                 handleBackNavigation();
@@ -2280,7 +2406,7 @@ public class MainActivity extends Activity {
             return true;
         }
 
-        return super.dispatchKeyEvent(event);
+        return host.superDispatchKeyEvent(event);
     }
 
     private boolean handleCursorDpad(int keyCode, int action) {
@@ -2320,7 +2446,6 @@ public class MainActivity extends Activity {
             }
         }
         if (playerFullscreen || tvZapModeActive || (tvZapCurtain != null && tvZapCurtain.getVisibility() == View.VISIBLE)) {
-            // Exit fullscreen watch page immediately via clean top-level history (never stuck in iframe redirects!)
             handler.removeCallbacks(tvZapNavigateRunnable);
             tvZapModeActive = false;
             tvZapDebouncePending = false;
@@ -2332,6 +2457,7 @@ public class MainActivity extends Activity {
             hideTvZapCurtain(false);
             if (cursorOverlay != null) cursorOverlay.setCursorVisible(false);
             performBackOrExit();
+            scheduleHotReloadIfIdle();
             return;
         }
         if (errorOverlay != null && errorOverlay.getVisibility() == View.VISIBLE) {
@@ -2340,7 +2466,6 @@ public class MainActivity extends Activity {
             return;
         }
         if (webView != null) {
-            // If side menu (#myNavmenu) or a modal is open, close it instead of leaving the page
             webView.evaluateJavascript("window.__rcTvNav ? window.__rcTvNav.closeOverlay() : false",
                     new ValueCallback<String>() {
                         @Override
@@ -2376,54 +2501,5 @@ public class MainActivity extends Activity {
         if (webView.canGoBack()) {
             webView.goBack();
         }
-    }
-
-    @Override
-    protected void onSaveInstanceState(Bundle outState) {
-        super.onSaveInstanceState(outState);
-        if (webView != null) {
-            webView.saveState(outState);
-        }
-    }
-
-    @Override
-    protected void onResume() {
-        super.onResume();
-        if (webView != null) {
-            webView.onResume();
-        }
-        if (isTvDevice || customView != null) {
-            enterImmersiveMode();
-        }
-    }
-
-    @Override
-    protected void onPause() {
-        handler.removeCallbacks(tvZapNavigateRunnable);
-        tvZapDebouncePending = false;
-        pendingFallbackZapDelta = 0;
-        hideTvZapCurtain(false);
-        cancelNativeSmoothScroll();
-        stopCursorMovement();
-        handler.removeCallbacks(okLongPressRunnable);
-        flushCookies();
-        if (nativeVideoOverlay != null && nativeVideoOverlay.isActive()) {
-            nativeVideoOverlay.stopAndClose();
-        }
-        if (webView != null) {
-            webView.onPause();
-        }
-        super.onPause();
-    }
-
-    @Override
-    protected void onDestroy() {
-        cancelNativeSmoothScroll();
-        stopCursorMovement();
-        handler.removeCallbacksAndMessages(null);
-        if (webView != null) {
-            webView.destroy();
-        }
-        super.onDestroy();
     }
 }

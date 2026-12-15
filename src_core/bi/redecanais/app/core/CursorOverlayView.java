@@ -1,4 +1,4 @@
-package bi.redecanais.app;
+package bi.redecanais.app.core;
 
 import android.content.Context;
 import android.graphics.Canvas;

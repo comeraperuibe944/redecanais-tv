@@ -1,4 +1,5 @@
 build/
 *.keystore
+*.pem
 *.apk
 *.idsig
