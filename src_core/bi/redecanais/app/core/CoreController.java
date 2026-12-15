@@ -657,10 +657,6 @@ public class CoreController implements AppDelegate {
             webView.loadUrl((initialUrl != null && !initialUrl.isEmpty()) ? initialUrl : getStartUrl());
         }
 
-        if (isTvDevice) {
-            showHud("Controle remoto: Setas navegam pelos botões • OK abre • Segure OK para Modo Mouse", 5000);
-        }
-
         handler.postDelayed(markHealthyRunnable, 3000L);
     }
 
