@@ -414,11 +414,11 @@
     }
 
     if (document.documentElement.classList.contains('rc-stremio-active')) {
-      var stRoot = document.getElementById('rc-stremio-home');
-      if (stRoot) {
-        var stBtns = stRoot.querySelectorAll('.rc-st-btn');
-        for (var sb = 0; sb < stBtns.length; sb++) add(stBtns[sb]);
-        var stCards = stRoot.querySelectorAll('.rc-st-card');
+      var stMain = document.getElementById('rc-st-main');
+      if (stMain) {
+        var stPills = stMain.querySelectorAll('.rc-st-search-pill');
+        for (var sp = 0; sp < stPills.length; sp++) add(stPills[sp]);
+        var stCards = stMain.querySelectorAll('.rc-st-card');
         for (var sc = 0; sc < stCards.length; sc++) add(stCards[sc]);
         return list;
       }
@@ -1269,6 +1269,32 @@
     if (dir === 'up' || dir === 'down' || dir === 'left' || dir === 'right') {
       stUserHasNavigated = true;
     }
+    if (currentEl && currentEl.classList && currentEl.classList.contains('rc-st-rail-btn')) {
+      var railBtns = document.querySelectorAll('#rc-st-rail .rc-st-rail-btn');
+      var rIdx = -1;
+      for (var rbi = 0; rbi < railBtns.length; rbi++) {
+        if (railBtns[rbi] === currentEl) { rIdx = rbi; break; }
+      }
+      if (dir === 'up' || dir === 'down') {
+        var nextRi = rIdx + (dir === 'down' ? 1 : -1);
+        if (nextRi >= 0 && nextRi < railBtns.length) {
+          setFocus(railBtns[nextRi], dir);
+          return 'moved';
+        }
+        return 'edge';
+      }
+      if (dir === 'left') return 'edge';
+      if (dir === 'right') {
+        var targetRight = (stLastBoardCard && stLastBoardCard.isConnected && isVisible(stLastBoardCard))
+          ? stLastBoardCard
+          : (document.querySelector('#rc-st-main .rc-st-card') || document.querySelector('#rc-st-main .rc-st-search-pill'));
+        if (targetRight) {
+          setFocus(targetRight, 'right');
+          return 'moved';
+        }
+        return 'edge';
+      }
+    }
     var hasNativeSpring = !!(window.AndroidCompat && window.AndroidCompat.smoothScrollTo);
     if ((dir === 'up' || dir === 'down') && scrollInFlight && !hasNativeSpring) {
       queuedVertDir = dir;
@@ -1315,6 +1341,17 @@
       if (nextCol >= 0 && nextCol < curRow.items.length) {
         setFocus(curRow.items[nextCol].el, dir);
         return 'moved';
+      }
+      if (dir === 'left' && document.documentElement.classList.contains('rc-stremio-active')
+          && (currentEl.classList.contains('rc-st-card') || currentEl.classList.contains('rc-st-search-pill'))) {
+        if (currentEl.classList.contains('rc-st-card')) {
+          stLastBoardCard = currentEl;
+        }
+        var railFocus = document.querySelector('#rc-st-rail .rc-st-rail-btn.is-active') || document.querySelector('#rc-st-rail .rc-st-rail-btn');
+        if (railFocus) {
+          setFocus(railFocus, 'left');
+          return 'moved';
+        }
       }
       if (curRow.kind === 'carousel') {
         if (trySlideCarousel(dir)) return 'carousel';
@@ -1473,35 +1510,35 @@
   var ST_CATALOGS = [
     {
       id: 'trending_movies',
-      title: 'Em Alta no Cinema',
+      title: 'Populares - Filmes',
       type: 'movie',
       primary: 'https://tmdb.elfhosted.com/%7B%22language%22%3A%22pt-BR%22%7D/catalog/movie/tmdb.trending.json',
       fallback: 'https://v3-cinemeta.strem.io/catalog/movie/top.json'
     },
     {
       id: 'trending_series',
-      title: 'S\u00e9ries em Alta',
+      title: 'Populares - S\u00e9ries',
       type: 'series',
       primary: 'https://tmdb.elfhosted.com/%7B%22language%22%3A%22pt-BR%22%7D/catalog/series/tmdb.trending.json',
       fallback: 'https://v3-cinemeta.strem.io/catalog/series/top.json'
     },
     {
       id: 'top_movies',
-      title: 'Filmes Aclamados (IMDb)',
+      title: 'Aclamados - Filmes',
       type: 'movie',
       primary: 'https://tmdb.elfhosted.com/%7B%22language%22%3A%22pt-BR%22%7D/catalog/movie/tmdb.top.json',
       fallback: 'https://v3-cinemeta.strem.io/catalog/movie/imdbRating.json'
     },
     {
       id: 'top_series',
-      title: 'Melhores S\u00e9ries',
+      title: 'Aclamadas - S\u00e9ries',
       type: 'series',
       primary: 'https://tmdb.elfhosted.com/%7B%22language%22%3A%22pt-BR%22%7D/catalog/series/tmdb.top.json',
       fallback: 'https://v3-cinemeta.strem.io/catalog/series/imdbRating.json'
     },
     {
       id: 'action',
-      title: 'A\u00e7\u00e3o e Aventura',
+      title: 'A\u00e7\u00e3o',
       type: 'movie',
       primary: 'https://tmdb.elfhosted.com/%7B%22language%22%3A%22pt-BR%22%7D/catalog/movie/tmdb.top/genre=A%C3%A7%C3%A3o.json',
       fallback: 'https://v3-cinemeta.strem.io/catalog/movie/top/genre=Action.json'
@@ -1522,14 +1559,14 @@
     },
     {
       id: 'horror',
-      title: 'Terror e Suspense',
+      title: 'Terror',
       type: 'movie',
       primary: 'https://tmdb.elfhosted.com/%7B%22language%22%3A%22pt-BR%22%7D/catalog/movie/tmdb.top/genre=Terror.json',
       fallback: 'https://v3-cinemeta.strem.io/catalog/movie/top/genre=Horror.json'
     },
     {
       id: 'animation',
-      title: 'Anima\u00e7\u00e3o e Fam\u00edlia',
+      title: 'Anima\u00e7\u00e3o',
       type: 'movie',
       primary: 'https://tmdb.elfhosted.com/%7B%22language%22%3A%22pt-BR%22%7D/catalog/movie/tmdb.top/genre=Anima%C3%A7%C3%A3o.json',
       fallback: 'https://v3-cinemeta.strem.io/catalog/movie/top/genre=Animation.json'
@@ -1544,10 +1581,10 @@
   ];
 
   var stCatalogData = {};
-  var stHeroSetByFocus = false;
   var stUserHasNavigated = false;
   var stSearchQuery = '';
   var stPrevFocusEl = null;
+  var stLastBoardCard = null;
   var stResolveSeq = 0;
   var stModalClosedAt = 0;
 
@@ -1623,38 +1660,6 @@
     return location.origin + '/canais-de-tv';
   }
 
-  function stUpdateHero(info) {
-    if (!info) return;
-    var bgEl = document.getElementById('rc-st-hero-bg');
-    var kickEl = document.getElementById('rc-st-hero-kicker');
-    var titleEl = document.getElementById('rc-st-hero-title');
-    var metaEl = document.getElementById('rc-st-hero-meta');
-    var descEl = document.getElementById('rc-st-hero-desc');
-    var hintEl = document.getElementById('rc-st-hero-hint');
-    if (!titleEl) return;
-
-    var imgUrl = info.background || info.poster || '';
-    if (bgEl) {
-      bgEl.style.backgroundImage = imgUrl ? ('url("' + imgUrl.replace(/"/g, '') + '")') : 'none';
-    }
-    if (kickEl) {
-      kickEl.textContent = info.kicker || (info.type === 'series' ? 'S\u00e9rie Recomendada' : 'Filme Recomendado');
-    }
-    titleEl.textContent = info.name || '';
-    var parts = [];
-    if (info.releaseInfo) parts.push(info.releaseInfo);
-    if (info.imdbRating) parts.push('\u2605 IMDb ' + info.imdbRating);
-    if (info.genres && info.genres.length > 0) parts.push(info.genres.join(' \u2022 '));
-    if (info.resumeLabel) parts.push(info.resumeLabel);
-    if (metaEl) metaEl.textContent = parts.join('   \u2022   ');
-    if (descEl) {
-      descEl.textContent = info.description || 'Pressione OK para localizar e assistir automaticamente no RedeCanais.';
-    }
-    if (hintEl) {
-      hintEl.textContent = info.isResume ? '\u25b6 OK para retomar reprodu\u00e7\u00e3o' : '\u25b6 OK para assistir no RedeCanais';
-    }
-  }
-
   function stCreateCardEl(item, isResume) {
     var card = document.createElement('div');
     card.className = 'rc-st-card';
@@ -1663,19 +1668,13 @@
       card.setAttribute('data-st-url', item.url || '');
       card.setAttribute('data-st-title', item.title || '');
       card.setAttribute('data-st-poster', item.poster || '');
-      card.setAttribute('data-st-pos', String(item.positionMs || 0));
-      card.setAttribute('data-st-dur', String(item.durationMs || 0));
-      card.setAttribute('data-st-pct', String(item.progressPct || 0));
     } else {
       card.setAttribute('data-rc-st-action', 'open-catalog-item');
       card.setAttribute('data-st-title', item.name || '');
       card.setAttribute('data-st-type', item.type || 'movie');
       card.setAttribute('data-st-poster', item.poster || '');
       card.setAttribute('data-st-bg', item.background || '');
-      card.setAttribute('data-st-imdb', item.imdbRating || '');
       card.setAttribute('data-st-year', item.releaseInfo || '');
-      card.setAttribute('data-st-genres', (item.genres && item.genres.join) ? item.genres.join(', ') : '');
-      card.setAttribute('data-st-desc', item.description || '');
     }
 
     var wrap = document.createElement('div');
@@ -1698,18 +1697,8 @@
       wrap.appendChild(img);
     }
 
-    var typeBadge = document.createElement('div');
-    typeBadge.className = 'rc-st-badge-type';
-    typeBadge.textContent = isResume ? 'RETOMAR' : (item.type === 'series' ? 'S\u00c9RIE' : 'FILME');
-    wrap.appendChild(typeBadge);
-
     if (isResume) {
       var pct = Math.max(2, Math.min(99, parseInt(item.progressPct || 0, 10) || 0));
-      var pctBadge = document.createElement('div');
-      pctBadge.className = 'rc-st-badge-imdb';
-      pctBadge.textContent = pct + '%';
-      wrap.appendChild(pctBadge);
-
       var progBg = document.createElement('div');
       progBg.className = 'rc-st-prog-bg';
       var progFill = document.createElement('div');
@@ -1717,36 +1706,14 @@
       progFill.style.width = pct + '%';
       progBg.appendChild(progFill);
       wrap.appendChild(progBg);
-    } else if (item.imdbRating) {
-      var ratingBadge = document.createElement('div');
-      ratingBadge.className = 'rc-st-badge-imdb';
-      ratingBadge.textContent = '\u2605 ' + item.imdbRating;
-      wrap.appendChild(ratingBadge);
     }
 
     card.appendChild(wrap);
 
-    var meta = document.createElement('div');
-    meta.className = 'rc-st-card-meta';
     var titleDiv = document.createElement('div');
     titleDiv.className = 'rc-st-card-title';
     titleDiv.textContent = displayTitle;
-    meta.appendChild(titleDiv);
-
-    var subDiv = document.createElement('div');
-    subDiv.className = 'rc-st-card-sub';
-    if (isResume) {
-      var posStr = stFormatDurationSec((item.positionMs || 0) / 1000);
-      var durStr = (item.durationMs > 0) ? (' / ' + stFormatDurationSec(item.durationMs / 1000)) : '';
-      subDiv.textContent = 'Em ' + posStr + durStr;
-    } else {
-      var subParts = [];
-      if (item.releaseInfo) subParts.push(item.releaseInfo);
-      if (item.genres && item.genres.length > 0) subParts.push(item.genres[0]);
-      subDiv.textContent = subParts.join(' \u2022 ') || (item.type === 'series' ? 'S\u00e9rie' : 'Filme');
-    }
-    meta.appendChild(subDiv);
-    card.appendChild(meta);
+    card.appendChild(titleDiv);
     return card;
   }
 
@@ -1774,17 +1741,6 @@
     }
     sec.style.display = 'block';
     candCache = null;
-    if (!stHeroSetByFocus) {
-      var first = arr[0];
-      stUpdateHero({
-        kicker: 'Continuar Assistindo',
-        name: first.title || '',
-        poster: first.poster || '',
-        background: first.poster || '',
-        resumeLabel: 'Parou em ' + stFormatDurationSec((first.positionMs || 0) / 1000) + ' (' + (first.progressPct || 0) + '%)',
-        isResume: true
-      });
-    }
   }
 
   function stRenderCatalogRow(rowId, metas) {
@@ -1803,9 +1759,6 @@
     if (sec) sec.style.display = 'block';
     candCache = null;
 
-    if (!stHeroSetByFocus && rowId === 'trending_movies' && metas[0]) {
-      stUpdateHero(metas[0]);
-    }
     if (!stUserHasNavigated && document.documentElement.classList.contains('rc-stremio-active')) {
       var cwCard = document.querySelector('#rc-st-cw-track .rc-st-card');
       var topMovieCard = document.querySelector('#rc-st-track-trending_movies .rc-st-card');
@@ -1822,33 +1775,44 @@
     var root = document.createElement('div');
     root.id = 'rc-stremio-home';
 
+    var rail = document.createElement('div');
+    rail.id = 'rc-st-rail';
+    rail.innerHTML =
+      '<div class="rc-st-brand-mark">' +
+        '<svg width="30" height="30" viewBox="0 0 32 32" fill="none">' +
+          '<path d="M16 2L30 16L16 30L2 16L16 2Z" fill="#7B5BF5"/>' +
+          '<path d="M13 10.5L22 16L13 21.5V10.5Z" fill="#FFFFFF"/>' +
+        '</svg>' +
+      '</div>' +
+      '<button type="button" class="rc-st-rail-btn is-active" data-rc-st-action="rail-home">' +
+        '<svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg>' +
+        '<span class="rc-st-rail-tip">In\u00edcio</span>' +
+      '</button>' +
+      '<button type="button" class="rc-st-rail-btn" data-rc-st-action="open-search">' +
+        '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>' +
+        '<span class="rc-st-rail-tip">Buscar</span>' +
+      '</button>' +
+      '<button type="button" class="rc-st-rail-btn" data-rc-st-action="open-tv">' +
+        '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="14" rx="2" ry="2"/><polyline points="17 2 12 7 7 2"/></svg>' +
+        '<span class="rc-st-rail-tip">Canais TV</span>' +
+      '</button>' +
+      '<button type="button" class="rc-st-rail-btn" data-rc-st-action="classic-home">' +
+        '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>' +
+        '<span class="rc-st-rail-tip">Site Original</span>' +
+      '</button>';
+    root.appendChild(rail);
+
+    var main = document.createElement('div');
+    main.id = 'rc-st-main';
+
     var topbar = document.createElement('div');
     topbar.className = 'rc-st-topbar';
     topbar.innerHTML =
-      '<div class="rc-st-brand">' +
-        '<span class="rc-st-logo">Rede<span class="rc-st-logo-accent">Canais</span></span>' +
-        '<span class="rc-st-pill-tag">CAT\u00c1LOGO STREMIO</span>' +
-      '</div>' +
-      '<div class="rc-st-actions">' +
-        '<button type="button" class="rc-st-btn rc-st-btn-primary" data-rc-st-action="open-search">\ud83d\udd0d Buscar</button>' +
-        '<button type="button" class="rc-st-btn" data-rc-st-action="open-tv">Canais TV</button>' +
-        '<button type="button" class="rc-st-btn" data-rc-st-action="classic-home">Site Original</button>' +
-      '</div>';
-    root.appendChild(topbar);
-
-    var hero = document.createElement('div');
-    hero.className = 'rc-st-hero';
-    hero.innerHTML =
-      '<div id="rc-st-hero-bg" class="rc-st-hero-bg"></div>' +
-      '<div class="rc-st-hero-grad"></div>' +
-      '<div class="rc-st-hero-content">' +
-        '<div id="rc-st-hero-kicker" class="rc-st-hero-kicker">Recomenda\u00e7\u00f5es para TV</div>' +
-        '<h1 id="rc-st-hero-title" class="rc-st-hero-title">Carregando cat\u00e1logo...</h1>' +
-        '<div id="rc-st-hero-meta" class="rc-st-hero-meta">TMDB Brasil \u2022 IMDb</div>' +
-        '<p id="rc-st-hero-desc" class="rc-st-hero-desc">Navegue com as setas pelos filmes e s\u00e9ries abaixo e pressione OK para assistir.</p>' +
-        '<span id="rc-st-hero-hint" class="rc-st-hero-hint">\u25b6 OK no card para assistir no RedeCanais</span>' +
-      '</div>';
-    root.appendChild(hero);
+      '<button type="button" class="rc-st-search-pill" data-rc-st-action="open-search">' +
+        '<span>Buscar filmes ou s\u00e9ries...</span>' +
+        '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>' +
+      '</button>';
+    main.appendChild(topbar);
 
     var cwSec = document.createElement('div');
     cwSec.id = 'rc-st-cw-sec';
@@ -1857,20 +1821,21 @@
     cwSec.innerHTML =
       '<div class="rc-st-sec-title">Continuar Assistindo</div>' +
       '<div id="rc-st-cw-track" class="rc-st-row-track"></div>';
-    root.appendChild(cwSec);
+    main.appendChild(cwSec);
 
     for (var i = 0; i < ST_CATALOGS.length; i++) {
       var cat = ST_CATALOGS[i];
       var sec = document.createElement('div');
       sec.className = 'rc-st-section';
       var skels = '';
-      for (var s = 0; s < 6; s++) skels += '<div class="rc-st-skeleton"></div>';
+      for (var s = 0; s < 8; s++) skels += '<div class="rc-st-skeleton"></div>';
       sec.innerHTML =
         '<div class="rc-st-sec-title">' + stEscapeHtml(cat.title) + '</div>' +
         '<div id="rc-st-track-' + cat.id + '" class="rc-st-row-track">' + skels + '</div>';
-      root.appendChild(sec);
+      main.appendChild(sec);
     }
 
+    root.appendChild(main);
     document.body.appendChild(root);
     document.documentElement.classList.add('rc-stremio-active');
     if (window.AndroidCompat && window.AndroidCompat.setCurrentPageMeta) {
@@ -2067,7 +2032,7 @@
       modal.className = 'rc-st-modal-backdrop';
       document.body.appendChild(modal);
     }
-    if (currentEl && currentEl.classList && currentEl.classList.contains('rc-st-card')) {
+    if (currentEl && currentEl.classList && (currentEl.classList.contains('rc-st-card') || currentEl.classList.contains('rc-st-search-pill') || currentEl.classList.contains('rc-st-rail-btn'))) {
       stPrevFocusEl = currentEl;
     }
     var listHtml = '';
@@ -2188,7 +2153,7 @@
   }
 
   function stOpenSearchModal(prefill) {
-    if (currentEl && currentEl.classList && currentEl.classList.contains('rc-st-card')) {
+    if (currentEl && currentEl.classList && (currentEl.classList.contains('rc-st-card') || currentEl.classList.contains('rc-st-search-pill') || currentEl.classList.contains('rc-st-rail-btn'))) {
       stPrevFocusEl = currentEl;
     }
     var picker = document.getElementById('rc-st-picker-modal');
@@ -2212,7 +2177,7 @@
         kbdHtml += '<div class="rc-st-kbd-row">';
         for (var k = 0; k < rowsDef[r].length; k++) {
           var keyVal = rowsDef[r][k];
-          var label = keyVal === 'ESPACO' ? 'Espa\u00e7o' : (keyVal === 'APAGAR' ? '\u232b Apagar' : keyVal);
+          var label = keyVal === 'ESPACO' ? 'Espa\u00e7o' : (keyVal === 'APAGAR' ? 'Apagar' : keyVal);
           kbdHtml += '<button type="button" class="rc-st-key" data-rc-st-action="kbd-key" data-st-key="' + keyVal + '">' + label + '</button>';
         }
         kbdHtml += '</div>';
@@ -2319,41 +2284,15 @@
 
   window.__rcStremioOnCardFocus = function(card) {
     if (!card) return;
-    stHeroSetByFocus = true;
+    stLastBoardCard = card;
     var track = card.closest('.rc-st-row-track');
     if (track) {
-      var targetLeft = card.offsetLeft - 42;
+      var targetLeft = card.offsetLeft - 6;
       var maxLeft = Math.max(0, track.scrollWidth - track.clientWidth);
       if (targetLeft < 0) targetLeft = 0;
       if (targetLeft > maxLeft) targetLeft = maxLeft;
       track.scrollLeft = targetLeft;
       candCache = null;
-    }
-    var action = card.getAttribute('data-rc-st-action');
-    if (action === 'resume-watch') {
-      var pos = parseFloat(card.getAttribute('data-st-pos') || '0');
-      var pct = card.getAttribute('data-st-pct') || '0';
-      stUpdateHero({
-        kicker: 'Continuar Assistindo',
-        name: card.getAttribute('data-st-title') || '',
-        poster: card.getAttribute('data-st-poster') || '',
-        background: card.getAttribute('data-st-poster') || '',
-        resumeLabel: 'Parou em ' + stFormatDurationSec(pos / 1000) + ' (' + pct + '%)',
-        isResume: true
-      });
-    } else if (action === 'open-catalog-item') {
-      var gRaw = card.getAttribute('data-st-genres') || '';
-      stUpdateHero({
-        type: card.getAttribute('data-st-type') || 'movie',
-        name: card.getAttribute('data-st-title') || '',
-        poster: card.getAttribute('data-st-poster') || '',
-        background: card.getAttribute('data-st-bg') || card.getAttribute('data-st-poster') || '',
-        imdbRating: card.getAttribute('data-st-imdb') || '',
-        releaseInfo: card.getAttribute('data-st-year') || '',
-        genres: gRaw ? gRaw.split(', ') : [],
-        description: card.getAttribute('data-st-desc') || '',
-        isResume: false
-      });
     }
   };
 
@@ -2462,6 +2401,12 @@
     }
     if (action === 'open-tv') {
       window.location.href = stFindTvChannelUrl();
+      return true;
+    }
+    if (action === 'rail-home') {
+      animateCameraTo(null, 0);
+      var firstCard = document.querySelector('#rc-st-cw-track .rc-st-card') || document.querySelector('#rc-st-main .rc-st-card');
+      if (firstCard) setFocus(firstCard, 'init');
       return true;
     }
     if (action === 'classic-home') {
