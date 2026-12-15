@@ -509,10 +509,10 @@ public class NativeVideoOverlay extends FrameLayout implements
         handler.removeCallbacks(hideHudRunnable);
         handler.removeCallbacks(hideCenterToastRunnable);
         releasePlayer();
-        setVisibility(View.GONE);
         if (listener != null) {
             listener.onCompatPlayerClosed();
         }
+        setVisibility(View.GONE);
     }
 
     private String cleanTitle(String title) {

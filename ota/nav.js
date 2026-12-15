@@ -1642,17 +1642,33 @@
       defaultHome: 'stremio',
       autoPlaySingle: true
     };
+    function isValidScale(v) {
+      return v === 'sm' || v === 'md' || v === 'lg' || v === 'xl';
+    }
     try {
-      var raw = localStorage.getItem('rc_st_settings_v1');
+      var raw = localStorage.getItem('rc_st_settings_v2');
       if (raw) {
         var parsed = JSON.parse(raw);
         if (parsed && typeof parsed === 'object') {
-          if (parsed.uiScale) defs.uiScale = parsed.uiScale;
-          if (parsed.fontScale) defs.fontScale = parsed.fontScale;
+          if (isValidScale(parsed.uiScale)) defs.uiScale = parsed.uiScale;
+          if (isValidScale(parsed.fontScale)) defs.fontScale = parsed.fontScale;
           if (typeof parsed.showImdb === 'boolean') defs.showImdb = parsed.showImdb;
           if (parsed.defaultHome) defs.defaultHome = parsed.defaultHome;
           if (typeof parsed.autoPlaySingle === 'boolean') defs.autoPlaySingle = parsed.autoPlaySingle;
         }
+      } else {
+        var legacyRaw = localStorage.getItem('rc_st_settings_v1');
+        if (legacyRaw) {
+          var legacy = JSON.parse(legacyRaw);
+          if (legacy && typeof legacy === 'object') {
+            if (typeof legacy.showImdb === 'boolean') defs.showImdb = legacy.showImdb;
+            if (legacy.defaultHome) defs.defaultHome = legacy.defaultHome;
+            if (typeof legacy.autoPlaySingle === 'boolean') defs.autoPlaySingle = legacy.autoPlaySingle;
+          }
+        }
+        try {
+          localStorage.setItem('rc_st_settings_v2', JSON.stringify(defs));
+        } catch (eSave) {}
       }
     } catch (e) {}
     stSettings = defs;
@@ -1662,7 +1678,7 @@
   function stSaveSettings() {
     if (!stSettings) return;
     try {
-      localStorage.setItem('rc_st_settings_v1', JSON.stringify(stSettings));
+      localStorage.setItem('rc_st_settings_v2', JSON.stringify(stSettings));
     } catch (e) {}
   }
 
@@ -1671,7 +1687,7 @@
     var docEl = document.documentElement;
     if (!docEl) return;
     docEl.classList.remove('rc-scale-sm', 'rc-scale-md', 'rc-scale-lg', 'rc-scale-xl');
-    docEl.classList.remove('rc-font-md', 'rc-font-lg', 'rc-font-xl');
+    docEl.classList.remove('rc-font-sm', 'rc-font-md', 'rc-font-lg', 'rc-font-xl');
     docEl.classList.add('rc-scale-' + (stSettings.uiScale || 'md'));
     docEl.classList.add('rc-font-' + (stSettings.fontScale || 'md'));
     if (stSettings.showImdb) {
@@ -1884,12 +1900,6 @@
     var rail = document.createElement('div');
     rail.id = 'rc-st-rail';
     rail.innerHTML =
-      '<div class="rc-st-brand-mark">' +
-        '<svg width="36" height="36" viewBox="0 0 32 32" fill="none">' +
-          '<path d="M16 2L30 16L16 30L2 16L16 2Z" fill="#7B5BF5"/>' +
-          '<path d="M13 10.5L22 16L13 21.5V10.5Z" fill="#FFFFFF"/>' +
-        '</svg>' +
-      '</div>' +
       '<button type="button" class="rc-st-rail-btn is-active" data-rc-st-action="rail-home">' +
         '<svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor"><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg>' +
         '<span class="rc-st-rail-tip">In\u00edcio</span>' +
@@ -2175,8 +2185,7 @@
         '<p class="rc-st-modal-sub">' + stEscapeHtml(statusText) + '</p>' +
         listHtml +
         '<div class="rc-st-modal-actions" style="margin-top:12px;">' +
-          '<button type="button" class="rc-st-btn rc-st-btn-primary" data-rc-st-action="open-search-prefill" data-st-query="' + stEscapeHtml(queryUsed || '') + '">Buscar outro nome</button>' +
-          '<button type="button" class="rc-st-btn" data-rc-st-action="close-picker">Fechar</button>' +
+          '<button type="button" class="rc-st-btn rc-st-btn-primary" data-rc-st-action="close-picker">Fechar</button>' +
         '</div>' +
       '</div>';
     modal.style.display = 'flex';
@@ -2204,9 +2213,14 @@
     function finalizeResults(results) {
       if (seq !== stResolveSeq) return;
       if (!results || results.length === 0) {
+        var notFoundMsg = (type === 'series')
+          ? 'Esta s\u00e9rie ainda n\u00e3o foi lan\u00e7ada nos streamings, n\u00e3o \u00e9 poss\u00edvel assistir no momento.'
+          : ((type === 'search')
+            ? 'Este t\u00edtulo ainda n\u00e3o foi lan\u00e7ado nos streamings, n\u00e3o \u00e9 poss\u00edvel assistir no momento.'
+            : 'Este filme ainda n\u00e3o foi lan\u00e7ado nos streamings, n\u00e3o \u00e9 poss\u00edvel assistir no momento.');
         stShowPickerModal(
           title,
-          'Nenhum resultado encontrado no RedeCanais para este t\u00edtulo.',
+          notFoundMsg,
           [],
           title,
           posterHint
@@ -2225,6 +2239,9 @@
         try {
           if (window.AndroidCompat && window.AndroidCompat.setPendingWatchMeta) {
             window.AndroidCompat.setPendingWatchMeta(top.title || title, posterHint || top.poster || '');
+          }
+          if (window.AndroidCompat && window.AndroidCompat.beginMediaTransition) {
+            window.AndroidCompat.beginMediaTransition(top.title || title || '');
           }
         } catch (eM) {}
         window.location.href = top.url;
@@ -2350,13 +2367,14 @@
     if (val === 'sm') return 'Compacto';
     if (val === 'lg') return 'Grande';
     if (val === 'xl') return 'Extra Grande';
-    return 'Padr\u00e3o TV';
+    return 'Padr\u00e3o';
   }
 
   function stLabelForFont(val) {
+    if (val === 'sm') return 'Compacto';
     if (val === 'lg') return 'Grande';
-    if (val === 'xl') return 'Muito Grande';
-    return 'Normal';
+    if (val === 'xl') return 'Extra Grande';
+    return 'Padr\u00e3o';
   }
 
   function stRenderSettingsRows(focusKey) {
@@ -2478,7 +2496,7 @@
       stSaveSettings();
       stApplySettings();
     } else if (key === 'fontScale') {
-      stSettings.fontScale = nextInArray(['md', 'lg', 'xl'], stSettings.fontScale);
+      stSettings.fontScale = nextInArray(['sm', 'md', 'lg', 'xl'], stSettings.fontScale);
       stSaveSettings();
       stApplySettings();
     } else if (key === 'showImdb') {
@@ -2709,6 +2727,9 @@
               el.getAttribute('data-st-poster') || ''
             );
           }
+          if (window.AndroidCompat && window.AndroidCompat.beginMediaTransition) {
+            window.AndroidCompat.beginMediaTransition(el.getAttribute('data-st-title') || '');
+          }
         } catch (eM) {}
         window.location.href = url;
       }
@@ -2724,6 +2745,9 @@
               el.getAttribute('data-st-poster') || ''
             );
           }
+          if (window.AndroidCompat && window.AndroidCompat.beginMediaTransition) {
+            window.AndroidCompat.beginMediaTransition(el.getAttribute('data-st-title') || '');
+          }
         } catch (eM2) {}
         window.location.href = pickUrl;
       }
@@ -2731,10 +2755,6 @@
     }
     if (action === 'open-search') {
       stOpenSearchModal('');
-      return true;
-    }
-    if (action === 'open-search-prefill') {
-      stOpenSearchModal(el.getAttribute('data-st-query') || '');
       return true;
     }
     if (action === 'close-search') {
@@ -2768,7 +2788,7 @@
       if (q.length >= 2) {
         var sm = document.getElementById('rc-st-search-modal');
         if (sm) sm.style.display = 'none';
-        stResolveAndPlay(q, 'movie', '', '', false);
+        stResolveAndPlay(q, 'search', '', '', false);
       }
       return true;
     }
