@@ -902,7 +902,19 @@
     catch (eW) { try { window.scrollTo(0, clamped); } catch (eW2) {} onScrollFlightDone(); }
   }
 
+  function isStremioModalOpen() {
+    var ids = ['rc-st-picker-modal', 'rc-st-search-modal', 'rc-st-settings-modal'];
+    for (var i = 0; i < ids.length; i++) {
+      var m = document.getElementById(ids[i]);
+      if (m && m.style.display !== 'none') return true;
+    }
+    return false;
+  }
+
   function animateCameraTo(container, targetY) {
+    if (!container && isStremioModalOpen()) {
+      return;
+    }
     if (!container && window.AndroidCompat && window.AndroidCompat.smoothScrollTo) {
       var maxS = getDocMaxScroll();
       var clamped = Math.max(0, Math.min(maxS, Math.round(targetY)));
@@ -939,6 +951,21 @@
           var er = el.getBoundingClientRect();
           var navTarget = nav.scrollTop + (er.top - nr.top) - (nr.height - er.height) / 2;
           animateCameraTo(nav, navTarget);
+        }
+        return;
+      }
+      var modalEl = el.closest && el.closest('.rc-st-modal-backdrop, .modal.in, .modal.show');
+      if (modalEl) {
+        if (window.__rcScrollGuardTimer) {
+          clearTimeout(window.__rcScrollGuardTimer);
+          window.__rcScrollGuardTimer = null;
+        }
+        var msp = findScrollParent(el);
+        if (msp && modalEl.contains(msp)) {
+          var msr = msp.getBoundingClientRect();
+          var mer = el.getBoundingClientRect();
+          var mTarget = msp.scrollTop + (mer.top - msr.top) - (msr.height - mer.height) / 2;
+          animateCameraTo(msp, mTarget);
         }
         return;
       }
@@ -989,7 +1016,7 @@
     }
     window.__rcScrollGuardTimer = setTimeout(function() {
       window.__rcScrollGuardTimer = null;
-      if (scrollInFlight || pendingScrollY !== null || (nativeTargetY !== null && (Date.now() - nativeTargetTs) < 650) || !currentEl || !currentEl.isConnected || playerFullscreenActive) return;
+      if (scrollInFlight || pendingScrollY !== null || (nativeTargetY !== null && (Date.now() - nativeTargetTs) < 650) || !currentEl || !currentEl.isConnected || playerFullscreenActive || isStremioModalOpen() || (currentEl.closest && currentEl.closest('.rc-st-modal-backdrop, #rc-st-rail, #myNavmenu'))) return;
       try {
         var vh2 = getViewportHeight();
         var r2 = currentEl.getBoundingClientRect();
@@ -1609,6 +1636,10 @@
       }
     }
 
+    if (isStremioModalOpen() || (currentEl && currentEl.closest && currentEl.closest('.rc-st-modal-backdrop, .modal.in, .modal.show, #myNavmenu'))) {
+      return 'edge';
+    }
+
     var step = Math.round(getViewportHeight() * 0.5);
     var baseY = (nativeTargetY !== null && (Date.now() - nativeTargetTs) < 600)
       ? nativeTargetY
@@ -1711,6 +1742,20 @@
     setFocusEl: function(el, dir) { setFocus(el, dir || 'init'); },
     scrollPage: function(factor) {
       if (playerFullscreenActive) return;
+      if (isStremioModalOpen()) {
+        var openIds = ['rc-st-picker-modal', 'rc-st-search-modal', 'rc-st-settings-modal'];
+        for (var oi = 0; oi < openIds.length; oi++) {
+          var om = document.getElementById(openIds[oi]);
+          if (om && om.style.display !== 'none') {
+            var mbox = om.querySelector('.rc-st-modal-box');
+            if (mbox && mbox.scrollHeight > mbox.clientHeight + 8) {
+              animateCameraTo(mbox, (mbox.scrollTop || 0) + Math.round(mbox.clientHeight * factor));
+            }
+            break;
+          }
+        }
+        return;
+      }
       var baseY = (nativeTargetY !== null && (Date.now() - nativeTargetTs) < 600)
         ? nativeTargetY
         : ((pendingScrollY !== null && pendingScrollContainer === null)
@@ -2984,6 +3029,7 @@
   }
 
   function stShowPickerModal(title, statusText, items, queryUsed, posterHint) {
+    cancelCamera();
     var modal = document.getElementById('rc-st-picker-modal');
     if (!modal) {
       modal = document.createElement('div');
@@ -3119,6 +3165,7 @@
   }
 
   function stOpenSearchModal(prefill) {
+    cancelCamera();
     if (currentEl && currentEl.classList && (currentEl.classList.contains('rc-st-card') || currentEl.classList.contains('rc-st-search-pill') || currentEl.classList.contains('rc-st-rail-btn'))) {
       stPrevFocusEl = currentEl;
     }
@@ -3393,6 +3440,7 @@
   window.__rcStremioCycleSetting = stCycleSettingRow;
 
   function stOpenSettingsModal() {
+    cancelCamera();
     if (currentEl && currentEl.classList && (currentEl.classList.contains('rc-st-card') || currentEl.classList.contains('rc-st-search-pill') || currentEl.classList.contains('rc-st-rail-btn'))) {
       stPrevFocusEl = currentEl;
     }
