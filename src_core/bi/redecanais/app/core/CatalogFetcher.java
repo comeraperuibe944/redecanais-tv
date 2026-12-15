@@ -26,7 +26,7 @@ import java.util.concurrent.Executors;
 public final class CatalogFetcher {
     private static final String TAG = "RcCatalogFetcher";
     private static final long CACHE_TTL_MS = 6L * 60L * 60L * 1000L; // 6 hours
-    private static final int MAX_ITEMS_PER_ROW = 24;
+    private static final int MAX_ITEMS_PER_ROW = 48;
     private static final int CONNECT_TIMEOUT_MS = 8000;
     private static final int READ_TIMEOUT_MS = 10000;
 
@@ -35,7 +35,7 @@ public final class CatalogFetcher {
     }
 
     private final File cacheDir;
-    private final ExecutorService executor = Executors.newFixedThreadPool(3);
+    private final ExecutorService executor = Executors.newFixedThreadPool(4);
 
     public CatalogFetcher(Context context) {
         this.cacheDir = new File(context.getCacheDir(), "catalog_cache");
@@ -71,7 +71,7 @@ public final class CatalogFetcher {
     }
 
     public String fetchSync(String rowId, String primaryUrl, String fallbackUrl) {
-        String cacheKey = sha256Hex((rowId != null ? rowId : "") + "|" + (primaryUrl != null ? primaryUrl : ""));
+        String cacheKey = sha256Hex("v2|" + (rowId != null ? rowId : "") + "|" + (primaryUrl != null ? primaryUrl : ""));
         File cacheFile = new File(cacheDir, cacheKey + ".json");
 
         String cached = readFreshCache(cacheFile, CACHE_TTL_MS);
@@ -79,9 +79,9 @@ public final class CatalogFetcher {
             return cached;
         }
 
-        String normalized = tryFetchAndNormalize(primaryUrl);
+        String normalized = fetchWithOptionalPage2(primaryUrl);
         if (normalized == null && fallbackUrl != null && !fallbackUrl.trim().isEmpty()) {
-            normalized = tryFetchAndNormalize(fallbackUrl);
+            normalized = fetchWithOptionalPage2(fallbackUrl);
         }
 
         if (normalized != null) {
@@ -93,7 +93,47 @@ public final class CatalogFetcher {
         return stale != null ? stale : "[]";
     }
 
-    private String tryFetchAndNormalize(String urlStr) {
+    private String fetchWithOptionalPage2(String urlStr) {
+        String raw1 = fetchRawJson(urlStr);
+        if (raw1 == null) return null;
+        JSONArray metas1 = extractRawMetas(raw1);
+        if (metas1 == null || metas1.length() == 0) return null;
+
+        JSONArray combined = metas1;
+        if (metas1.length() < 30) {
+            String page2Url = buildPage2Url(urlStr);
+            if (page2Url != null) {
+                String raw2 = fetchRawJson(page2Url);
+                JSONArray metas2 = (raw2 != null) ? extractRawMetas(raw2) : null;
+                if (metas2 != null && metas2.length() > 0) {
+                    combined = new JSONArray();
+                    for (int i = 0; i < metas1.length(); i++) {
+                        combined.put(metas1.opt(i));
+                    }
+                    for (int j = 0; j < metas2.length(); j++) {
+                        combined.put(metas2.opt(j));
+                    }
+                }
+            }
+        }
+        return normalizeMetasArray(combined);
+    }
+
+    private static String buildPage2Url(String urlStr) {
+        if (urlStr == null) return null;
+        String trimmed = urlStr.trim();
+        if (!trimmed.contains("tmdb.elfhosted.com") || !trimmed.endsWith(".json")) {
+            return null;
+        }
+        String base = trimmed.substring(0, trimmed.length() - 5);
+        if (base.contains("skip=")) return null;
+        if (base.contains("/genre=")) {
+            return base + "&skip=20.json";
+        }
+        return base + "/skip=20.json";
+    }
+
+    private String fetchRawJson(String urlStr) {
         if (urlStr == null || urlStr.trim().isEmpty()) return null;
         HttpURLConnection conn = null;
         try {
@@ -118,8 +158,7 @@ public final class CatalogFetcher {
                 bos.write(buf, 0, n);
             }
             is.close();
-            String raw = new String(bos.toByteArray(), "UTF-8");
-            return normalizeMetasJson(raw);
+            return new String(bos.toByteArray(), "UTF-8");
         } catch (Throwable t) {
             Log.w(TAG, "Fetch failed for " + urlStr + ": " + t.getMessage());
             return null;
@@ -130,14 +169,23 @@ public final class CatalogFetcher {
         }
     }
 
-    private String normalizeMetasJson(String rawJson) {
+    private static JSONArray extractRawMetas(String rawJson) {
         try {
             JSONObject root = new JSONObject(rawJson);
-            JSONArray metas = root.optJSONArray("metas");
+            return root.optJSONArray("metas");
+        } catch (Throwable t) {
+            Log.w(TAG, "Parse error reading catalog JSON", t);
+            return null;
+        }
+    }
+
+    private String normalizeMetasArray(JSONArray metas) {
+        try {
             if (metas == null || metas.length() == 0) return null;
 
             List<JSONObject> preferred = new ArrayList<JSONObject>();
             List<JSONObject> secondary = new ArrayList<JSONObject>();
+            java.util.HashSet<String> seenKeys = new java.util.HashSet<String>();
 
             for (int i = 0; i < metas.length(); i++) {
                 JSONObject item = metas.optJSONObject(i);
@@ -146,11 +194,15 @@ public final class CatalogFetcher {
                 String poster = item.optString("poster", "").trim();
                 if (name.isEmpty() || poster.isEmpty()) continue;
 
+                String id = item.optString("id", "").trim();
+                String dedupeKey = !id.isEmpty() ? id : name.toLowerCase();
+                if (!seenKeys.add(dedupeKey)) continue;
+
                 double rating = parseRating(item.optString("imdbRating", ""));
                 JSONObject compact = compactMeta(item);
-                if (rating >= 5.8d) {
+                if (rating >= 5.6d) {
                     preferred.add(compact);
-                } else if (rating == 0.0d || rating >= 5.0d) {
+                } else if (rating == 0.0d || rating >= 4.8d) {
                     secondary.add(compact);
                 }
             }
@@ -159,7 +211,7 @@ public final class CatalogFetcher {
             for (int i = 0; i < preferred.size() && out.length() < MAX_ITEMS_PER_ROW; i++) {
                 out.put(preferred.get(i));
             }
-            if (out.length() < 12) {
+            if (out.length() < 32) {
                 for (int i = 0; i < secondary.size() && out.length() < MAX_ITEMS_PER_ROW; i++) {
                     out.put(secondary.get(i));
                 }

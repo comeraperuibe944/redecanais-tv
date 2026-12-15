@@ -1010,10 +1010,15 @@
         document.activeElement.blur();
       }
     } catch (e) {}
+    var isStHorizCard = (moveDir === 'left' || moveDir === 'right')
+      && el.classList && el.classList.contains('rc-st-card')
+      && document.documentElement.classList.contains('rc-stremio-active');
     if (el.classList && el.classList.contains('rc-st-card') && window.__rcStremioOnCardFocus) {
       window.__rcStremioOnCardFocus(el, moveDir);
     }
-    scrollElementComfortably(el, moveDir);
+    if (!isStHorizCard) {
+      scrollElementComfortably(el, moveDir);
+    }
   }
 
   function focusInitial() {
@@ -1349,6 +1354,129 @@
       return focusInitial() ? 'focused' : 'none';
     }
 
+    if (document.documentElement.classList.contains('rc-stremio-active')
+        && currentEl && currentEl.isConnected
+        && (currentEl.classList.contains('rc-st-card') || currentEl.classList.contains('rc-st-search-pill'))) {
+      var pMod = document.getElementById('rc-st-picker-modal');
+      var sMod = document.getElementById('rc-st-search-modal');
+      var gMod = document.getElementById('rc-st-settings-modal');
+      var anyModalOpen = (pMod && pMod.style.display !== 'none')
+        || (sMod && sMod.style.display !== 'none')
+        || (gMod && gMod.style.display !== 'none');
+      if (!anyModalOpen && !isMenuOpen()) {
+        if (dir === 'left' || dir === 'right') {
+          if (currentEl.classList.contains('rc-st-card')) {
+            var sib = (dir === 'right') ? currentEl.nextElementSibling : currentEl.previousElementSibling;
+            while (sib && (!sib.classList || !sib.classList.contains('rc-st-card'))) {
+              sib = (dir === 'right') ? sib.nextElementSibling : sib.previousElementSibling;
+            }
+            if (sib) {
+              setFocus(sib, dir);
+              return 'moved';
+            }
+            if (dir === 'left') {
+              stLastBoardCard = currentEl;
+              var rBtn = document.querySelector('#rc-st-rail .rc-st-rail-btn.is-active') || document.querySelector('#rc-st-rail .rc-st-rail-btn');
+              if (rBtn) {
+                setFocus(rBtn, 'left');
+                return 'moved';
+              }
+            }
+            return 'edge';
+          }
+          if (currentEl.classList.contains('rc-st-search-pill')) {
+            if (dir === 'left') {
+              var rBtn2 = document.querySelector('#rc-st-rail .rc-st-rail-btn.is-active') || document.querySelector('#rc-st-rail .rc-st-rail-btn');
+              if (rBtn2) {
+                setFocus(rBtn2, 'left');
+                return 'moved';
+              }
+            }
+            return 'edge';
+          }
+        }
+        if (dir === 'up' || dir === 'down') {
+          var stMainEl = document.getElementById('rc-st-main');
+          if (stMainEl) {
+            var boardRows = [];
+            var pillEl = stMainEl.querySelector('.rc-st-search-pill');
+            if (pillEl) boardRows.push({ kind: 'pill', el: pillEl });
+            var secEls = stMainEl.getElementsByClassName('rc-st-section');
+            for (var si2 = 0; si2 < secEls.length; si2++) {
+              if (secEls[si2].style.display === 'none') continue;
+              var trk = secEls[si2].querySelector('.rc-st-row-track');
+              if (!trk) continue;
+              var innerEl = trk.firstElementChild;
+              var cardHost = (innerEl && innerEl.classList && innerEl.classList.contains('rc-st-row-inner')) ? innerEl : trk;
+              var firstCardInRow = cardHost.querySelector('.rc-st-card');
+              if (firstCardInRow) {
+                boardRows.push({ kind: 'track', track: trk, host: cardHost });
+              }
+            }
+            var curBoardIdx = -1;
+            var curTrackRef = currentEl.classList.contains('rc-st-card') ? currentEl.closest('.rc-st-row-track') : null;
+            for (var bi = 0; bi < boardRows.length; bi++) {
+              if (boardRows[bi].kind === 'pill' && boardRows[bi].el === currentEl) { curBoardIdx = bi; break; }
+              if (boardRows[bi].kind === 'track' && boardRows[bi].track === curTrackRef) { curBoardIdx = bi; break; }
+            }
+            if (curBoardIdx >= 0) {
+              var nextBoardIdx = curBoardIdx + (dir === 'down' ? 1 : -1);
+              if (nextBoardIdx >= 0 && nextBoardIdx < boardRows.length) {
+                var dst = boardRows[nextBoardIdx];
+                if (dst.kind === 'pill') {
+                  setFocus(dst.el, dir);
+                  return 'moved';
+                }
+                if (window.__rcStremioEnsureRows) {
+                  window.__rcStremioEnsureRows(nextBoardIdx);
+                }
+                var dstTrack = dst.track;
+                var rem = dstTrack.__rcLastFocusCard;
+                if (rem && rem.isConnected && rem.closest('.rc-st-row-track') === dstTrack) {
+                  setFocus(rem, dir);
+                  return 'moved';
+                }
+                var dstCards = dst.host.getElementsByClassName('rc-st-card');
+                if (dstCards.length > 0) {
+                  var dstX = dstTrack.__rcScrollX || 0;
+                  var dstViewW = Math.max(120, dstTrack.clientWidth - 18);
+                  if (curBoardIdx === 0) {
+                    var firstVis = dstCards[0];
+                    for (var fv = 0; fv < dstCards.length; fv++) {
+                      if (dstCards[fv].offsetLeft >= dstX - 2) { firstVis = dstCards[fv]; break; }
+                    }
+                    setFocus(firstVis, dir);
+                    return 'moved';
+                  }
+                  var srcX = curTrackRef ? (curTrackRef.__rcScrollX || 0) : 0;
+                  var srcRelCx = (currentEl.offsetLeft - srcX) + (currentEl.offsetWidth || 200) / 2;
+                  var bestC = dstCards[0];
+                  var bestDiff = Infinity;
+                  var bestFallback = dstCards[0];
+                  var bestFallbackDiff = Infinity;
+                  for (var dc = 0; dc < dstCards.length; dc++) {
+                    var candC = dstCards[dc];
+                    var cL = candC.offsetLeft - dstX;
+                    var cW = candC.offsetWidth || 200;
+                    var cR = cL + cW;
+                    var diff = Math.abs((cL + cW / 2) - srcRelCx);
+                    if (cL >= -2 && cR <= dstViewW + 2) {
+                      if (diff < bestDiff) { bestDiff = diff; bestC = candC; }
+                    } else if (cR > 8 && cL < dstViewW - 8) {
+                      if (diff < bestFallbackDiff) { bestFallbackDiff = diff; bestFallback = candC; }
+                    }
+                  }
+                  setFocus(bestDiff < Infinity ? bestC : bestFallback, dir);
+                  return 'moved';
+                }
+              }
+              return 'edge';
+            }
+          }
+        }
+      }
+    }
+
     var curRect = currentEl.getBoundingClientRect();
     var cx = curRect.left + curRect.width / 2;
     var list = getCandidates();
@@ -1551,80 +1679,215 @@
   }
 
   // ==== Stremio-inspired Home & Watch Metadata Module (Strict ES5) ====
+  var ST_TMDB_BASE = 'https://tmdb.elfhosted.com/%7B%22language%22%3A%22pt-BR%22%7D/catalog/';
   var ST_CATALOGS = [
     {
       id: 'trending_movies',
-      title: 'Populares - Filmes',
+      title: 'Em Alta - Filmes',
       type: 'movie',
-      primary: 'https://tmdb.elfhosted.com/%7B%22language%22%3A%22pt-BR%22%7D/catalog/movie/tmdb.trending.json',
+      primary: ST_TMDB_BASE + 'movie/tmdb.trending.json',
       fallback: 'https://v3-cinemeta.strem.io/catalog/movie/top.json'
     },
     {
       id: 'trending_series',
-      title: 'Populares - S\u00e9ries',
+      title: 'Em Alta - S\u00e9ries',
       type: 'series',
-      primary: 'https://tmdb.elfhosted.com/%7B%22language%22%3A%22pt-BR%22%7D/catalog/series/tmdb.trending.json',
+      primary: ST_TMDB_BASE + 'series/tmdb.trending.json',
       fallback: 'https://v3-cinemeta.strem.io/catalog/series/top.json'
     },
     {
       id: 'top_movies',
-      title: 'Aclamados - Filmes',
+      title: 'Aclamados pela Cr\u00edtica - Filmes',
       type: 'movie',
-      primary: 'https://tmdb.elfhosted.com/%7B%22language%22%3A%22pt-BR%22%7D/catalog/movie/tmdb.top.json',
+      primary: ST_TMDB_BASE + 'movie/tmdb.top.json',
       fallback: 'https://v3-cinemeta.strem.io/catalog/movie/imdbRating.json'
     },
     {
       id: 'top_series',
-      title: 'Aclamadas - S\u00e9ries',
+      title: 'Aclamadas pela Cr\u00edtica - S\u00e9ries',
       type: 'series',
-      primary: 'https://tmdb.elfhosted.com/%7B%22language%22%3A%22pt-BR%22%7D/catalog/series/tmdb.top.json',
+      primary: ST_TMDB_BASE + 'series/tmdb.top.json',
       fallback: 'https://v3-cinemeta.strem.io/catalog/series/imdbRating.json'
     },
     {
       id: 'action',
       title: 'A\u00e7\u00e3o',
       type: 'movie',
-      primary: 'https://tmdb.elfhosted.com/%7B%22language%22%3A%22pt-BR%22%7D/catalog/movie/tmdb.top/genre=A%C3%A7%C3%A3o.json',
+      primary: ST_TMDB_BASE + 'movie/tmdb.top/genre=A%C3%A7%C3%A3o.json',
       fallback: 'https://v3-cinemeta.strem.io/catalog/movie/top/genre=Action.json'
+    },
+    {
+      id: 'thriller',
+      title: 'Suspense e Tens\u00e3o',
+      type: 'movie',
+      primary: ST_TMDB_BASE + 'movie/tmdb.top/genre=Thriller.json',
+      fallback: 'https://v3-cinemeta.strem.io/catalog/movie/top/genre=Thriller.json'
     },
     {
       id: 'scifi',
       title: 'Fic\u00e7\u00e3o Cient\u00edfica',
       type: 'movie',
-      primary: 'https://tmdb.elfhosted.com/%7B%22language%22%3A%22pt-BR%22%7D/catalog/movie/tmdb.top/genre=Fic%C3%A7%C3%A3o%20cient%C3%ADfica.json',
+      primary: ST_TMDB_BASE + 'movie/tmdb.top/genre=Fic%C3%A7%C3%A3o%20cient%C3%ADfica.json',
       fallback: 'https://v3-cinemeta.strem.io/catalog/movie/top/genre=Sci-Fi.json'
+    },
+    {
+      id: 'adventure',
+      title: 'Aventura',
+      type: 'movie',
+      primary: ST_TMDB_BASE + 'movie/tmdb.top/genre=Aventura.json',
+      fallback: 'https://v3-cinemeta.strem.io/catalog/movie/top/genre=Adventure.json'
+    },
+    {
+      id: 'series_action',
+      title: 'S\u00e9ries de A\u00e7\u00e3o e Aventura',
+      type: 'series',
+      primary: ST_TMDB_BASE + 'series/tmdb.top/genre=Action%20%26%20Adventure.json',
+      fallback: 'https://v3-cinemeta.strem.io/catalog/series/top/genre=Action.json'
     },
     {
       id: 'comedy',
       title: 'Com\u00e9dia',
       type: 'movie',
-      primary: 'https://tmdb.elfhosted.com/%7B%22language%22%3A%22pt-BR%22%7D/catalog/movie/tmdb.top/genre=Com%C3%A9dia.json',
+      primary: ST_TMDB_BASE + 'movie/tmdb.top/genre=Com%C3%A9dia.json',
       fallback: 'https://v3-cinemeta.strem.io/catalog/movie/top/genre=Comedy.json'
     },
     {
       id: 'horror',
       title: 'Terror',
       type: 'movie',
-      primary: 'https://tmdb.elfhosted.com/%7B%22language%22%3A%22pt-BR%22%7D/catalog/movie/tmdb.top/genre=Terror.json',
+      primary: ST_TMDB_BASE + 'movie/tmdb.top/genre=Terror.json',
       fallback: 'https://v3-cinemeta.strem.io/catalog/movie/top/genre=Horror.json'
     },
     {
-      id: 'animation',
-      title: 'Anima\u00e7\u00e3o',
+      id: 'crime',
+      title: 'Crime e Investiga\u00e7\u00e3o',
       type: 'movie',
-      primary: 'https://tmdb.elfhosted.com/%7B%22language%22%3A%22pt-BR%22%7D/catalog/movie/tmdb.top/genre=Anima%C3%A7%C3%A3o.json',
+      primary: ST_TMDB_BASE + 'movie/tmdb.top/genre=Crime.json',
+      fallback: 'https://v3-cinemeta.strem.io/catalog/movie/top/genre=Crime.json'
+    },
+    {
+      id: 'series_scifi',
+      title: 'S\u00e9ries de Fic\u00e7\u00e3o e Fantasia',
+      type: 'series',
+      primary: ST_TMDB_BASE + 'series/tmdb.top/genre=Sci-Fi%20%26%20Fantasy.json',
+      fallback: 'https://v3-cinemeta.strem.io/catalog/series/top/genre=Sci-Fi.json'
+    },
+    {
+      id: 'animation',
+      title: 'Anima\u00e7\u00e3o - Filmes',
+      type: 'movie',
+      primary: ST_TMDB_BASE + 'movie/tmdb.top/genre=Anima%C3%A7%C3%A3o.json',
       fallback: 'https://v3-cinemeta.strem.io/catalog/movie/top/genre=Animation.json'
+    },
+    {
+      id: 'series_animation',
+      title: 'Animes e Anima\u00e7\u00f5es - S\u00e9ries',
+      type: 'series',
+      primary: ST_TMDB_BASE + 'series/tmdb.top/genre=Anima%C3%A7%C3%A3o.json',
+      fallback: 'https://v3-cinemeta.strem.io/catalog/series/top/genre=Animation.json'
     },
     {
       id: 'drama',
       title: 'Drama',
       type: 'movie',
-      primary: 'https://tmdb.elfhosted.com/%7B%22language%22%3A%22pt-BR%22%7D/catalog/movie/tmdb.top/genre=Drama.json',
+      primary: ST_TMDB_BASE + 'movie/tmdb.top/genre=Drama.json',
       fallback: 'https://v3-cinemeta.strem.io/catalog/movie/top/genre=Drama.json'
+    },
+    {
+      id: 'fantasy',
+      title: 'Fantasia',
+      type: 'movie',
+      primary: ST_TMDB_BASE + 'movie/tmdb.top/genre=Fantasia.json',
+      fallback: 'https://v3-cinemeta.strem.io/catalog/movie/top/genre=Fantasy.json'
+    },
+    {
+      id: 'series_crime',
+      title: 'S\u00e9ries Policiais e Crime',
+      type: 'series',
+      primary: ST_TMDB_BASE + 'series/tmdb.top/genre=Crime.json',
+      fallback: 'https://v3-cinemeta.strem.io/catalog/series/top/genre=Crime.json'
+    },
+    {
+      id: 'mystery',
+      title: 'Mist\u00e9rio',
+      type: 'movie',
+      primary: ST_TMDB_BASE + 'movie/tmdb.top/genre=Mist%C3%A9rio.json',
+      fallback: 'https://v3-cinemeta.strem.io/catalog/movie/top/genre=Mystery.json'
+    },
+    {
+      id: 'series_mystery',
+      title: 'S\u00e9ries de Mist\u00e9rio e Suspense',
+      type: 'series',
+      primary: ST_TMDB_BASE + 'series/tmdb.top/genre=Mist%C3%A9rio.json',
+      fallback: 'https://v3-cinemeta.strem.io/catalog/series/top/genre=Mystery.json'
+    },
+    {
+      id: 'romance',
+      title: 'Romance',
+      type: 'movie',
+      primary: ST_TMDB_BASE + 'movie/tmdb.top/genre=Romance.json',
+      fallback: 'https://v3-cinemeta.strem.io/catalog/movie/top/genre=Romance.json'
+    },
+    {
+      id: 'family',
+      title: 'Para Assistir em Fam\u00edlia',
+      type: 'movie',
+      primary: ST_TMDB_BASE + 'movie/tmdb.top/genre=Fam%C3%ADlia.json',
+      fallback: 'https://v3-cinemeta.strem.io/catalog/movie/top/genre=Family.json'
+    },
+    {
+      id: 'series_comedy',
+      title: 'S\u00e9ries de Com\u00e9dia',
+      type: 'series',
+      primary: ST_TMDB_BASE + 'series/tmdb.top/genre=Com%C3%A9dia.json',
+      fallback: 'https://v3-cinemeta.strem.io/catalog/series/top/genre=Comedy.json'
+    },
+    {
+      id: 'series_drama',
+      title: 'S\u00e9ries de Drama',
+      type: 'series',
+      primary: ST_TMDB_BASE + 'series/tmdb.top/genre=Drama.json',
+      fallback: 'https://v3-cinemeta.strem.io/catalog/series/top/genre=Drama.json'
+    },
+    {
+      id: 'war',
+      title: 'Guerra e \u00c9picos',
+      type: 'movie',
+      primary: ST_TMDB_BASE + 'movie/tmdb.top/genre=Guerra.json',
+      fallback: 'https://v3-cinemeta.strem.io/catalog/movie/top/genre=War.json'
+    },
+    {
+      id: 'history',
+      title: 'Baseados em Hist\u00f3ria',
+      type: 'movie',
+      primary: ST_TMDB_BASE + 'movie/tmdb.top/genre=Hist%C3%B3ria.json',
+      fallback: 'https://v3-cinemeta.strem.io/catalog/movie/top/genre=History.json'
+    },
+    {
+      id: 'documentary',
+      title: 'Document\u00e1rios - Filmes',
+      type: 'movie',
+      primary: ST_TMDB_BASE + 'movie/tmdb.top/genre=Document%C3%A1rio.json',
+      fallback: 'https://v3-cinemeta.strem.io/catalog/movie/top/genre=Documentary.json'
+    },
+    {
+      id: 'series_doc',
+      title: 'S\u00e9ries Documentais',
+      type: 'series',
+      primary: ST_TMDB_BASE + 'series/tmdb.top/genre=Document%C3%A1rio.json',
+      fallback: 'https://v3-cinemeta.strem.io/catalog/series/top/genre=Documentary.json'
+    },
+    {
+      id: 'western',
+      title: 'Faroeste e Cl\u00e1ssicos',
+      type: 'movie',
+      primary: ST_TMDB_BASE + 'movie/tmdb.top/genre=Faroeste.json',
+      fallback: 'https://v3-cinemeta.strem.io/catalog/movie/top/genre=Western.json'
     }
   ];
 
   var stCatalogData = {};
+  var stCatalogFetched = {};
   var stUserHasNavigated = false;
   var stSearchQuery = '';
   var stPrevFocusEl = null;
@@ -1634,6 +1897,28 @@
   var stSettings = null;
   var stActionFeedback = {};
   var stTvNavPending = false;
+
+  function stRequestCatalogIndex(idx) {
+    if (idx < 0 || idx >= ST_CATALOGS.length) return;
+    var c = ST_CATALOGS[idx];
+    if (!c) return;
+    if (stCatalogData[c.id]) {
+      stRenderCatalogRow(c.id, stCatalogData[c.id]);
+      return;
+    }
+    if (stCatalogFetched[c.id]) return;
+    stCatalogFetched[c.id] = true;
+    if (window.AndroidCompat && window.AndroidCompat.fetchStremioCatalog) {
+      window.AndroidCompat.fetchStremioCatalog(c.id, c.primary, c.fallback);
+    }
+  }
+
+  window.__rcStremioEnsureRows = function(nearRowIdx) {
+    var base = Math.max(0, (nearRowIdx || 0) - 1);
+    for (var k = base; k < base + 6 && k < ST_CATALOGS.length; k++) {
+      stRequestCatalogIndex(k);
+    }
+  };
 
   function stLoadSettings() {
     var defs = {
@@ -1857,6 +2142,7 @@
       var img = document.createElement('img');
       img.className = 'rc-st-poster';
       img.decoding = 'async';
+      try { img.loading = 'lazy'; } catch (eL) {}
       img.src = posterUrl;
       img.onerror = function() { this.style.display = 'none'; };
       wrap.appendChild(img);
@@ -1887,6 +2173,17 @@
     return card;
   }
 
+  function stEnsureTrackInner(track) {
+    var inner = track.firstElementChild;
+    if (!inner || !inner.classList || !inner.classList.contains('rc-st-row-inner')) {
+      track.innerHTML = '';
+      inner = document.createElement('div');
+      inner.className = 'rc-st-row-inner';
+      track.appendChild(inner);
+    }
+    return inner;
+  }
+
   function stRenderContinueWatching() {
     var sec = document.getElementById('rc-st-cw-sec');
     var track = document.getElementById('rc-st-cw-track');
@@ -1899,16 +2196,24 @@
     } catch (e) {}
     var arr = [];
     try { arr = JSON.parse(raw); } catch (e2) { arr = []; }
+    var inner = stEnsureTrackInner(track);
     if (!Array.isArray(arr) || arr.length === 0) {
       sec.style.display = 'none';
-      track.innerHTML = '';
+      inner.innerHTML = '';
+      track.__rcScrollX = 0;
+      inner.style.transform = 'translate3d(0, 0, 0)';
       candCache = null;
       return;
     }
-    track.innerHTML = '';
+    var frag = document.createDocumentFragment();
     for (var i = 0; i < arr.length; i++) {
-      track.appendChild(stCreateCardEl(arr[i], true));
+      frag.appendChild(stCreateCardEl(arr[i], true));
     }
+    inner.innerHTML = '';
+    inner.appendChild(frag);
+    track.__rcScrollX = 0;
+    track.__rcLastFocusCard = null;
+    inner.style.transform = 'translate3d(0, 0, 0)';
     sec.style.display = 'block';
     candCache = null;
   }
@@ -1917,15 +2222,21 @@
     var track = document.getElementById('rc-st-track-' + rowId);
     if (!track) return;
     var sec = track.closest('.rc-st-section');
+    var inner = stEnsureTrackInner(track);
     if (!Array.isArray(metas) || metas.length === 0) {
       if (sec) sec.style.display = 'none';
       candCache = null;
       return;
     }
-    track.innerHTML = '';
+    var frag = document.createDocumentFragment();
     for (var i = 0; i < metas.length; i++) {
-      track.appendChild(stCreateCardEl(metas[i], false));
+      frag.appendChild(stCreateCardEl(metas[i], false));
     }
+    inner.innerHTML = '';
+    inner.appendChild(frag);
+    track.__rcScrollX = 0;
+    track.__rcLastFocusCard = null;
+    inner.style.transform = 'translate3d(0, 0, 0)';
     if (sec) sec.style.display = 'block';
     candCache = null;
 
@@ -1991,20 +2302,22 @@
     cwSec.style.display = 'none';
     cwSec.innerHTML =
       '<div class="rc-st-sec-title">Continuar Assistindo</div>' +
-      '<div id="rc-st-cw-track" class="rc-st-row-track"></div>';
+      '<div id="rc-st-cw-track" class="rc-st-row-track"><div class="rc-st-row-inner"></div></div>';
     main.appendChild(cwSec);
 
+    var skelHtml = '';
+    for (var s = 0; s < 6; s++) skelHtml += '<div class="rc-st-skeleton"></div>';
+    var secFrag = document.createDocumentFragment();
     for (var i = 0; i < ST_CATALOGS.length; i++) {
       var cat = ST_CATALOGS[i];
       var sec = document.createElement('div');
       sec.className = 'rc-st-section';
-      var skels = '';
-      for (var s = 0; s < 8; s++) skels += '<div class="rc-st-skeleton"></div>';
       sec.innerHTML =
         '<div class="rc-st-sec-title">' + stEscapeHtml(cat.title) + '</div>' +
-        '<div id="rc-st-track-' + cat.id + '" class="rc-st-row-track">' + skels + '</div>';
-      main.appendChild(sec);
+        '<div id="rc-st-track-' + cat.id + '" class="rc-st-row-track"><div class="rc-st-row-inner">' + skelHtml + '</div></div>';
+      secFrag.appendChild(sec);
     }
+    main.appendChild(secFrag);
 
     root.appendChild(main);
     document.body.appendChild(root);
@@ -2014,14 +2327,20 @@
     }
 
     stRenderContinueWatching();
-    for (var j = 0; j < ST_CATALOGS.length; j++) {
-      var c = ST_CATALOGS[j];
-      if (stCatalogData[c.id]) {
-        stRenderCatalogRow(c.id, stCatalogData[c.id]);
-      } else if (window.AndroidCompat && window.AndroidCompat.fetchStremioCatalog) {
-        window.AndroidCompat.fetchStremioCatalog(c.id, c.primary, c.fallback);
-      }
+    for (var j = 0; j < 6 && j < ST_CATALOGS.length; j++) {
+      stRequestCatalogIndex(j);
     }
+    (function scheduleRemaining(startIdx) {
+      if (startIdx >= ST_CATALOGS.length) return;
+      setTimeout(function() {
+        if (!document.getElementById('rc-stremio-home')) return;
+        for (var b = startIdx; b < startIdx + 6 && b < ST_CATALOGS.length; b++) {
+          stRequestCatalogIndex(b);
+        }
+        scheduleRemaining(startIdx + 6);
+      }, 320);
+    })(6);
+
     candCache = null;
     try {
       if (window.AndroidCompat && window.AndroidCompat.onStremioHomeReady) {
@@ -2589,12 +2908,19 @@
         }
       } catch (e4) {}
       stCatalogData = {};
-      for (var j = 0; j < ST_CATALOGS.length; j++) {
-        var c = ST_CATALOGS[j];
-        if (window.AndroidCompat && window.AndroidCompat.fetchStremioCatalog) {
-          window.AndroidCompat.fetchStremioCatalog(c.id, c.primary, c.fallback);
-        }
+      stCatalogFetched = {};
+      for (var j = 0; j < 6 && j < ST_CATALOGS.length; j++) {
+        stRequestCatalogIndex(j);
       }
+      (function scheduleRefetch(startIdx) {
+        if (startIdx >= ST_CATALOGS.length) return;
+        setTimeout(function() {
+          for (var b = startIdx; b < startIdx + 6 && b < ST_CATALOGS.length; b++) {
+            stRequestCatalogIndex(b);
+          }
+          scheduleRefetch(startIdx + 6);
+        }, 320);
+      })(6);
       stActionFeedback.refreshCatalogs = 'Atualizando...';
     }
 
@@ -2701,88 +3027,41 @@
     }, 5000);
   }
 
-  function stAnimateTrackScroll(track, targetLeft) {
-    if (!track) return;
-    var maxLeft = Math.max(0, track.scrollWidth - track.clientWidth);
-    var clamped = Math.max(0, Math.min(maxLeft, Math.round(targetLeft)));
-    track.__rcTargetScrollLeft = clamped;
-    if (Math.abs(clamped - track.scrollLeft) <= 1 && !track.__rcAnimRaf) {
-      track.scrollLeft = clamped;
-      track.__rcTargetScrollLeft = null;
-      return;
-    }
-    if (typeof window.requestAnimationFrame !== 'function') {
-      track.scrollLeft = clamped;
-      track.__rcTargetScrollLeft = null;
-      candCache = null;
-      return;
-    }
-    if (track.__rcAnimRaf) return;
-    track.__rcAnimPos = track.scrollLeft;
-    track.__rcAnimVel = 0;
-    track.__rcAnimLastTs = 0;
-    function step(ts) {
-      if (!track || !track.isConnected || typeof track.__rcTargetScrollLeft !== 'number') {
-        if (track) {
-          track.__rcAnimRaf = 0;
-          track.__rcTargetScrollLeft = null;
-        }
-        return;
-      }
-      var target = track.__rcTargetScrollLeft;
-      var dt = track.__rcAnimLastTs ? ((ts - track.__rcAnimLastTs) / 1000) : (1 / 60);
-      if (dt < 0.004) dt = 0.004;
-      if (dt > 0.05) dt = 0.05;
-      track.__rcAnimLastTs = ts;
-
-      var omega = 14.5;
-      var x = track.__rcAnimPos - target;
-      var exp = Math.exp(-omega * dt);
-      var nextX = (x + (track.__rcAnimVel + omega * x) * dt) * exp;
-      var nextVel = (track.__rcAnimVel - (track.__rcAnimVel + omega * x) * omega * dt) * exp;
-      track.__rcAnimPos = target + nextX;
-      track.__rcAnimVel = nextVel;
-
-      if (Math.abs(track.__rcAnimPos - target) <= 0.6 && Math.abs(track.__rcAnimVel) < 12) {
-        track.scrollLeft = target;
-        track.__rcAnimRaf = 0;
-        track.__rcTargetScrollLeft = null;
-        track.__rcAnimVel = 0;
-        candCache = null;
-        return;
-      }
-      track.scrollLeft = track.__rcAnimPos;
-      track.__rcAnimRaf = window.requestAnimationFrame(step);
-    }
-    track.__rcAnimRaf = window.requestAnimationFrame(step);
-  }
-
   window.__rcStremioOnCardFocus = function(card, moveDir) {
     if (!card) return;
     stLastBoardCard = card;
     var track = card.closest('.rc-st-row-track');
     if (track) {
       track.__rcLastFocusCard = card;
-      var baseScroll = (typeof track.__rcTargetScrollLeft === 'number') ? track.__rcTargetScrollLeft : track.scrollLeft;
+      var inner = track.firstElementChild;
+      var useGpu = !!(inner && inner.classList && inner.classList.contains('rc-st-row-inner'));
+      var curX = useGpu ? (track.__rcScrollX || 0) : track.scrollLeft;
       var cardLeft = card.offsetLeft;
-      var cardWidth = card.offsetWidth || card.getBoundingClientRect().width;
+      var cardWidth = card.offsetWidth || 232;
       var cardRight = cardLeft + cardWidth;
-      var relLeft = cardLeft - baseScroll;
-      var relRight = cardRight - baseScroll;
+      var viewW = Math.max(120, track.clientWidth - 18);
+      var relLeft = cardLeft - curX;
+      var relRight = cardRight - curX;
       var isVertOrInit = (moveDir === 'up' || moveDir === 'down' || moveDir === 'init');
-      if (isVertOrInit && relLeft >= 0 && relRight <= track.clientWidth) {
+      if (isVertOrInit && relLeft >= 0 && relRight <= viewW) {
         return;
       }
-      var pad = 8;
-      var maxLeft = Math.max(0, track.scrollWidth - track.clientWidth);
-      var newScroll = baseScroll;
-      if (relLeft < pad) {
-        newScroll = Math.max(0, cardLeft - pad);
-      } else if (relRight > track.clientWidth - pad) {
-        newScroll = Math.min(maxLeft, cardRight - (track.clientWidth - pad));
+      var contentW = useGpu ? inner.scrollWidth : track.scrollWidth;
+      var maxX = Math.max(0, contentW - viewW);
+      var newX = curX;
+      if (relLeft < 0) {
+        newX = Math.max(0, cardLeft);
+      } else if (relRight > viewW) {
+        newX = Math.min(maxX, cardRight - viewW);
       }
-      if (Math.abs(newScroll - baseScroll) > 1 || (typeof track.__rcTargetScrollLeft === 'number' && Math.abs(newScroll - track.scrollLeft) > 1)) {
-        stAnimateTrackScroll(track, Math.round(newScroll));
+      newX = Math.round(newX);
+      if (Math.abs(newX - curX) > 1) {
+        if (useGpu) {
+          track.__rcScrollX = newX;
+          inner.style.transform = 'translate3d(' + (-newX) + 'px, 0, 0)';
+        } else {
+          track.scrollLeft = newX;
+        }
         candCache = null;
       }
     }
