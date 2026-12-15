@@ -451,6 +451,8 @@ html.rc-stremio-active body > :not(#rc-stremio-home):not(#rc-st-search-modal):no
   overflow: hidden;
   background: #191633;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
 }
 
 .rc-st-card[data-rc-focus="1"] .rc-st-poster-wrap {
@@ -528,6 +530,7 @@ html.rc-show-imdb .rc-st-imdb-tag {
   line-height: 1.28;
   max-height: 60px;
   overflow: hidden;
+  transition: color 0.16s ease;
 }
 
 .rc-st-card[data-rc-focus="1"] .rc-st-card-title {

@@ -2701,30 +2701,88 @@
     }, 5000);
   }
 
+  function stAnimateTrackScroll(track, targetLeft) {
+    if (!track) return;
+    var maxLeft = Math.max(0, track.scrollWidth - track.clientWidth);
+    var clamped = Math.max(0, Math.min(maxLeft, Math.round(targetLeft)));
+    track.__rcTargetScrollLeft = clamped;
+    if (Math.abs(clamped - track.scrollLeft) <= 1 && !track.__rcAnimRaf) {
+      track.scrollLeft = clamped;
+      track.__rcTargetScrollLeft = null;
+      return;
+    }
+    if (typeof window.requestAnimationFrame !== 'function') {
+      track.scrollLeft = clamped;
+      track.__rcTargetScrollLeft = null;
+      candCache = null;
+      return;
+    }
+    if (track.__rcAnimRaf) return;
+    track.__rcAnimPos = track.scrollLeft;
+    track.__rcAnimVel = 0;
+    track.__rcAnimLastTs = 0;
+    function step(ts) {
+      if (!track || !track.isConnected || typeof track.__rcTargetScrollLeft !== 'number') {
+        if (track) {
+          track.__rcAnimRaf = 0;
+          track.__rcTargetScrollLeft = null;
+        }
+        return;
+      }
+      var target = track.__rcTargetScrollLeft;
+      var dt = track.__rcAnimLastTs ? ((ts - track.__rcAnimLastTs) / 1000) : (1 / 60);
+      if (dt < 0.004) dt = 0.004;
+      if (dt > 0.05) dt = 0.05;
+      track.__rcAnimLastTs = ts;
+
+      var omega = 14.5;
+      var x = track.__rcAnimPos - target;
+      var exp = Math.exp(-omega * dt);
+      var nextX = (x + (track.__rcAnimVel + omega * x) * dt) * exp;
+      var nextVel = (track.__rcAnimVel - (track.__rcAnimVel + omega * x) * omega * dt) * exp;
+      track.__rcAnimPos = target + nextX;
+      track.__rcAnimVel = nextVel;
+
+      if (Math.abs(track.__rcAnimPos - target) <= 0.6 && Math.abs(track.__rcAnimVel) < 12) {
+        track.scrollLeft = target;
+        track.__rcAnimRaf = 0;
+        track.__rcTargetScrollLeft = null;
+        track.__rcAnimVel = 0;
+        candCache = null;
+        return;
+      }
+      track.scrollLeft = track.__rcAnimPos;
+      track.__rcAnimRaf = window.requestAnimationFrame(step);
+    }
+    track.__rcAnimRaf = window.requestAnimationFrame(step);
+  }
+
   window.__rcStremioOnCardFocus = function(card, moveDir) {
     if (!card) return;
     stLastBoardCard = card;
     var track = card.closest('.rc-st-row-track');
     if (track) {
       track.__rcLastFocusCard = card;
-      var tr = track.getBoundingClientRect();
-      var cr = card.getBoundingClientRect();
-      var relLeft = cr.left - tr.left;
-      var relRight = cr.right - tr.left;
+      var baseScroll = (typeof track.__rcTargetScrollLeft === 'number') ? track.__rcTargetScrollLeft : track.scrollLeft;
+      var cardLeft = card.offsetLeft;
+      var cardWidth = card.offsetWidth || card.getBoundingClientRect().width;
+      var cardRight = cardLeft + cardWidth;
+      var relLeft = cardLeft - baseScroll;
+      var relRight = cardRight - baseScroll;
       var isVertOrInit = (moveDir === 'up' || moveDir === 'down' || moveDir === 'init');
       if (isVertOrInit && relLeft >= 0 && relRight <= track.clientWidth) {
         return;
       }
       var pad = 8;
       var maxLeft = Math.max(0, track.scrollWidth - track.clientWidth);
-      var newScroll = track.scrollLeft;
+      var newScroll = baseScroll;
       if (relLeft < pad) {
-        newScroll = Math.max(0, track.scrollLeft + relLeft - pad);
+        newScroll = Math.max(0, cardLeft - pad);
       } else if (relRight > track.clientWidth - pad) {
-        newScroll = Math.min(maxLeft, track.scrollLeft + (relRight - (track.clientWidth - pad)));
+        newScroll = Math.min(maxLeft, cardRight - (track.clientWidth - pad));
       }
-      if (Math.abs(newScroll - track.scrollLeft) > 1) {
-        track.scrollLeft = Math.round(newScroll);
+      if (Math.abs(newScroll - baseScroll) > 1 || (typeof track.__rcTargetScrollLeft === 'number' && Math.abs(newScroll - track.scrollLeft) > 1)) {
+        stAnimateTrackScroll(track, Math.round(newScroll));
         candCache = null;
       }
     }
