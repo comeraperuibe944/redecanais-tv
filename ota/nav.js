@@ -930,6 +930,7 @@
 
   function scrollElementComfortably(el, moveDir) {
     if (!el || !el.isConnected) return;
+    if (el.closest && el.closest('#rc-st-rail')) return;
     try {
       var nav = el.closest('#myNavmenu');
       if (nav) {
@@ -1010,7 +1011,7 @@
       }
     } catch (e) {}
     if (el.classList && el.classList.contains('rc-st-card') && window.__rcStremioOnCardFocus) {
-      window.__rcStremioOnCardFocus(el);
+      window.__rcStremioOnCardFocus(el, moveDir);
     }
     scrollElementComfortably(el, moveDir);
   }
@@ -1268,15 +1269,20 @@
         }
       }
       var tr = targetRow.car.getBoundingClientRect();
-      var visPool = [];
+      var fullVisPool = [];
+      var partVisPool = [];
       for (var vi = 0; vi < items.length; vi++) {
         var vr = items[vi].rect;
-        if (vr.right > tr.left + 8 && vr.left < tr.right - 8) {
-          visPool.push(items[vi]);
+        if (vr.left >= tr.left + 2 && vr.right <= tr.right - 2) {
+          fullVisPool.push(items[vi]);
+        } else if (vr.right > tr.left + 8 && vr.left < tr.right - 8) {
+          partVisPool.push(items[vi]);
         }
       }
-      if (visPool.length > 0) {
-        pool = visPool;
+      if (fullVisPool.length > 0) {
+        pool = fullVisPool;
+      } else if (partVisPool.length > 0) {
+        pool = partVisPool;
       }
       if (fromHeader) {
         return pool[0].el;
@@ -1627,6 +1633,7 @@
   var stModalClosedAt = 0;
   var stSettings = null;
   var stActionFeedback = {};
+  var stTvNavPending = false;
 
   function stLoadSettings() {
     var defs = {
@@ -1636,17 +1643,33 @@
       defaultHome: 'stremio',
       autoPlaySingle: true
     };
+    function isValidScale(v) {
+      return v === 'sm' || v === 'md' || v === 'lg' || v === 'xl';
+    }
     try {
-      var raw = localStorage.getItem('rc_st_settings_v1');
+      var raw = localStorage.getItem('rc_st_settings_v2');
       if (raw) {
         var parsed = JSON.parse(raw);
         if (parsed && typeof parsed === 'object') {
-          if (parsed.uiScale) defs.uiScale = parsed.uiScale;
-          if (parsed.fontScale) defs.fontScale = parsed.fontScale;
+          if (isValidScale(parsed.uiScale)) defs.uiScale = parsed.uiScale;
+          if (isValidScale(parsed.fontScale)) defs.fontScale = parsed.fontScale;
           if (typeof parsed.showImdb === 'boolean') defs.showImdb = parsed.showImdb;
           if (parsed.defaultHome) defs.defaultHome = parsed.defaultHome;
           if (typeof parsed.autoPlaySingle === 'boolean') defs.autoPlaySingle = parsed.autoPlaySingle;
         }
+      } else {
+        var legacyRaw = localStorage.getItem('rc_st_settings_v1');
+        if (legacyRaw) {
+          var legacy = JSON.parse(legacyRaw);
+          if (legacy && typeof legacy === 'object') {
+            if (typeof legacy.showImdb === 'boolean') defs.showImdb = legacy.showImdb;
+            if (legacy.defaultHome) defs.defaultHome = legacy.defaultHome;
+            if (typeof legacy.autoPlaySingle === 'boolean') defs.autoPlaySingle = legacy.autoPlaySingle;
+          }
+        }
+        try {
+          localStorage.setItem('rc_st_settings_v2', JSON.stringify(defs));
+        } catch (eSave) {}
       }
     } catch (e) {}
     stSettings = defs;
@@ -1656,7 +1679,7 @@
   function stSaveSettings() {
     if (!stSettings) return;
     try {
-      localStorage.setItem('rc_st_settings_v1', JSON.stringify(stSettings));
+      localStorage.setItem('rc_st_settings_v2', JSON.stringify(stSettings));
     } catch (e) {}
   }
 
@@ -1665,7 +1688,7 @@
     var docEl = document.documentElement;
     if (!docEl) return;
     docEl.classList.remove('rc-scale-sm', 'rc-scale-md', 'rc-scale-lg', 'rc-scale-xl');
-    docEl.classList.remove('rc-font-md', 'rc-font-lg', 'rc-font-xl');
+    docEl.classList.remove('rc-font-sm', 'rc-font-md', 'rc-font-lg', 'rc-font-xl');
     docEl.classList.add('rc-scale-' + (stSettings.uiScale || 'md'));
     docEl.classList.add('rc-font-' + (stSettings.fontScale || 'md'));
     if (stSettings.showImdb) {
@@ -1745,13 +1768,61 @@
   }
 
   function stFindTvChannelUrl() {
-    var link = document.querySelector('#myNavmenu a[href*="canais"], header a[href*="canais"], a[href*="canais-de-tv"], a[href*="tv-ao-vivo"]');
-    if (link && link.getAttribute('href')) {
-      try {
-        return new URL(link.getAttribute('href'), location.origin).href;
-      } catch (e) {}
+    var selectors = ['#myNavmenu a[href]', 'header a[href]', 'a[href]'];
+    var bestPathMatch = '';
+    var bestTextMatch = '';
+    for (var si = 0; si < selectors.length; si++) {
+      var links = document.querySelectorAll(selectors[si]);
+      for (var li = 0; li < links.length; li++) {
+        var a = links[li];
+        if (!a || (a.closest && a.closest('#rc-stremio-home, #rc-st-search-modal, #rc-st-picker-modal, #rc-st-settings-modal'))) {
+          continue;
+        }
+        var rawHref = (a.getAttribute('href') || '').trim();
+        var lowRaw = rawHref.toLowerCase();
+        if (!rawHref || rawHref === '#' || lowRaw.indexOf('javascript:') === 0 || lowRaw.indexOf('mailto:') === 0) {
+          continue;
+        }
+        if (lowRaw.indexOf('t.me/') !== -1 || lowRaw.indexOf('/iptv') !== -1 ||
+            lowRaw.indexOf('redisex') !== -1 || lowRaw.indexOf('redesex') !== -1) {
+          continue;
+        }
+        var u;
+        try {
+          u = new URL(rawHref, location.origin);
+        } catch (eU) {
+          continue;
+        }
+        if (u.protocol !== 'http:' && u.protocol !== 'https:') continue;
+        var pathLow = (u.pathname || '/').toLowerCase();
+        var normPath = pathLow.length > 1 ? pathLow.replace(/\/+$/, '') : pathLow;
+        if (!normPath || normPath === '/' || normPath === '/index.html' || normPath === '/index.php') {
+          continue;
+        }
+        if (normPath.indexOf('sex') !== -1) continue;
+
+        if (normPath === '/canais-de-tv' || normPath === '/canais-de-tv.html' || normPath === '/canais-de-tv.php' ||
+            normPath === '/tv-ao-vivo' || normPath === '/tv-ao-vivo.html' || normPath === '/tv-ao-vivo.php' ||
+            normPath === '/canais' || normPath === '/canais.html' ||
+            normPath === '/canais-ao-vivo' || normPath === '/tv-online' ||
+            normPath.indexOf('/browse-canais') === 0 || normPath.indexOf('/browse-tv') === 0 ||
+            (pathLow.indexOf('/canais/') === 0 && !/_[0-9a-f]{6,16}\.html?$/i.test(normPath))) {
+          return u.href;
+        }
+
+        if (!bestPathMatch && (normPath.indexOf('canais') !== -1 || normPath.indexOf('tv-ao-vivo') !== -1 || normPath.indexOf('tv-online') !== -1)) {
+          bestPathMatch = u.href;
+        }
+
+        if (!bestTextMatch && si <= 1) {
+          var txt = ((a.textContent || '') + ' ' + (a.getAttribute('title') || '')).toLowerCase().replace(/\s+/g, ' ').trim();
+          if (txt && (txt.indexOf('canais') !== -1 || txt.indexOf('tv ao vivo') !== -1 || txt.indexOf('ao vivo') !== -1 || txt.indexOf('tv online') !== -1)) {
+            bestTextMatch = u.href;
+          }
+        }
+      }
     }
-    return location.origin + '/canais-de-tv';
+    return bestPathMatch || bestTextMatch || (location.origin + '/canais-de-tv');
   }
 
   function stCreateCardEl(item, isResume) {
@@ -1878,12 +1949,6 @@
     var rail = document.createElement('div');
     rail.id = 'rc-st-rail';
     rail.innerHTML =
-      '<div class="rc-st-brand-mark">' +
-        '<svg width="36" height="36" viewBox="0 0 32 32" fill="none">' +
-          '<path d="M16 2L30 16L16 30L2 16L16 2Z" fill="#7B5BF5"/>' +
-          '<path d="M13 10.5L22 16L13 21.5V10.5Z" fill="#FFFFFF"/>' +
-        '</svg>' +
-      '</div>' +
       '<button type="button" class="rc-st-rail-btn is-active" data-rc-st-action="rail-home">' +
         '<svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor"><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg>' +
         '<span class="rc-st-rail-tip">In\u00edcio</span>' +
@@ -2169,8 +2234,7 @@
         '<p class="rc-st-modal-sub">' + stEscapeHtml(statusText) + '</p>' +
         listHtml +
         '<div class="rc-st-modal-actions" style="margin-top:12px;">' +
-          '<button type="button" class="rc-st-btn rc-st-btn-primary" data-rc-st-action="open-search-prefill" data-st-query="' + stEscapeHtml(queryUsed || '') + '">Buscar outro nome</button>' +
-          '<button type="button" class="rc-st-btn" data-rc-st-action="close-picker">Fechar</button>' +
+          '<button type="button" class="rc-st-btn rc-st-btn-primary" data-rc-st-action="close-picker">Fechar</button>' +
         '</div>' +
       '</div>';
     modal.style.display = 'flex';
@@ -2198,9 +2262,14 @@
     function finalizeResults(results) {
       if (seq !== stResolveSeq) return;
       if (!results || results.length === 0) {
+        var notFoundMsg = (type === 'series')
+          ? 'Esta s\u00e9rie ainda n\u00e3o foi lan\u00e7ada nos streamings, n\u00e3o \u00e9 poss\u00edvel assistir no momento.'
+          : ((type === 'search')
+            ? 'Este t\u00edtulo ainda n\u00e3o foi lan\u00e7ado nos streamings, n\u00e3o \u00e9 poss\u00edvel assistir no momento.'
+            : 'Este filme ainda n\u00e3o foi lan\u00e7ado nos streamings, n\u00e3o \u00e9 poss\u00edvel assistir no momento.');
         stShowPickerModal(
           title,
-          'Nenhum resultado encontrado no RedeCanais para este t\u00edtulo.',
+          notFoundMsg,
           [],
           title,
           posterHint
@@ -2219,6 +2288,9 @@
         try {
           if (window.AndroidCompat && window.AndroidCompat.setPendingWatchMeta) {
             window.AndroidCompat.setPendingWatchMeta(top.title || title, posterHint || top.poster || '');
+          }
+          if (window.AndroidCompat && window.AndroidCompat.beginMediaTransition) {
+            window.AndroidCompat.beginMediaTransition(top.title || title || '');
           }
         } catch (eM) {}
         window.location.href = top.url;
@@ -2344,13 +2416,14 @@
     if (val === 'sm') return 'Compacto';
     if (val === 'lg') return 'Grande';
     if (val === 'xl') return 'Extra Grande';
-    return 'Padr\u00e3o TV';
+    return 'Padr\u00e3o';
   }
 
   function stLabelForFont(val) {
+    if (val === 'sm') return 'Compacto';
     if (val === 'lg') return 'Grande';
-    if (val === 'xl') return 'Muito Grande';
-    return 'Normal';
+    if (val === 'xl') return 'Extra Grande';
+    return 'Padr\u00e3o';
   }
 
   function stRenderSettingsRows(focusKey) {
@@ -2472,7 +2545,7 @@
       stSaveSettings();
       stApplySettings();
     } else if (key === 'fontScale') {
-      stSettings.fontScale = nextInArray(['md', 'lg', 'xl'], stSettings.fontScale);
+      stSettings.fontScale = nextInArray(['sm', 'md', 'lg', 'xl'], stSettings.fontScale);
       stSaveSettings();
       stApplySettings();
     } else if (key === 'showImdb') {
@@ -2628,26 +2701,88 @@
     }, 5000);
   }
 
-  window.__rcStremioOnCardFocus = function(card) {
+  function stAnimateTrackScroll(track, targetLeft) {
+    if (!track) return;
+    var maxLeft = Math.max(0, track.scrollWidth - track.clientWidth);
+    var clamped = Math.max(0, Math.min(maxLeft, Math.round(targetLeft)));
+    track.__rcTargetScrollLeft = clamped;
+    if (Math.abs(clamped - track.scrollLeft) <= 1 && !track.__rcAnimRaf) {
+      track.scrollLeft = clamped;
+      track.__rcTargetScrollLeft = null;
+      return;
+    }
+    if (typeof window.requestAnimationFrame !== 'function') {
+      track.scrollLeft = clamped;
+      track.__rcTargetScrollLeft = null;
+      candCache = null;
+      return;
+    }
+    if (track.__rcAnimRaf) return;
+    track.__rcAnimPos = track.scrollLeft;
+    track.__rcAnimVel = 0;
+    track.__rcAnimLastTs = 0;
+    function step(ts) {
+      if (!track || !track.isConnected || typeof track.__rcTargetScrollLeft !== 'number') {
+        if (track) {
+          track.__rcAnimRaf = 0;
+          track.__rcTargetScrollLeft = null;
+        }
+        return;
+      }
+      var target = track.__rcTargetScrollLeft;
+      var dt = track.__rcAnimLastTs ? ((ts - track.__rcAnimLastTs) / 1000) : (1 / 60);
+      if (dt < 0.004) dt = 0.004;
+      if (dt > 0.05) dt = 0.05;
+      track.__rcAnimLastTs = ts;
+
+      var omega = 14.5;
+      var x = track.__rcAnimPos - target;
+      var exp = Math.exp(-omega * dt);
+      var nextX = (x + (track.__rcAnimVel + omega * x) * dt) * exp;
+      var nextVel = (track.__rcAnimVel - (track.__rcAnimVel + omega * x) * omega * dt) * exp;
+      track.__rcAnimPos = target + nextX;
+      track.__rcAnimVel = nextVel;
+
+      if (Math.abs(track.__rcAnimPos - target) <= 0.6 && Math.abs(track.__rcAnimVel) < 12) {
+        track.scrollLeft = target;
+        track.__rcAnimRaf = 0;
+        track.__rcTargetScrollLeft = null;
+        track.__rcAnimVel = 0;
+        candCache = null;
+        return;
+      }
+      track.scrollLeft = track.__rcAnimPos;
+      track.__rcAnimRaf = window.requestAnimationFrame(step);
+    }
+    track.__rcAnimRaf = window.requestAnimationFrame(step);
+  }
+
+  window.__rcStremioOnCardFocus = function(card, moveDir) {
     if (!card) return;
     stLastBoardCard = card;
     var track = card.closest('.rc-st-row-track');
     if (track) {
       track.__rcLastFocusCard = card;
-      var tr = track.getBoundingClientRect();
-      var cr = card.getBoundingClientRect();
-      var pad = 10;
-      var relLeft = cr.left - tr.left;
-      var relRight = cr.right - tr.left;
-      var maxLeft = Math.max(0, track.scrollWidth - track.clientWidth);
-      var newScroll = track.scrollLeft;
-      if (relLeft < pad) {
-        newScroll = Math.max(0, track.scrollLeft + relLeft - pad);
-      } else if (relRight > track.clientWidth - pad) {
-        newScroll = Math.min(maxLeft, track.scrollLeft + (relRight - (track.clientWidth - pad)));
+      var baseScroll = (typeof track.__rcTargetScrollLeft === 'number') ? track.__rcTargetScrollLeft : track.scrollLeft;
+      var cardLeft = card.offsetLeft;
+      var cardWidth = card.offsetWidth || card.getBoundingClientRect().width;
+      var cardRight = cardLeft + cardWidth;
+      var relLeft = cardLeft - baseScroll;
+      var relRight = cardRight - baseScroll;
+      var isVertOrInit = (moveDir === 'up' || moveDir === 'down' || moveDir === 'init');
+      if (isVertOrInit && relLeft >= 0 && relRight <= track.clientWidth) {
+        return;
       }
-      if (Math.abs(newScroll - track.scrollLeft) > 1) {
-        track.scrollLeft = Math.round(newScroll);
+      var pad = 8;
+      var maxLeft = Math.max(0, track.scrollWidth - track.clientWidth);
+      var newScroll = baseScroll;
+      if (relLeft < pad) {
+        newScroll = Math.max(0, cardLeft - pad);
+      } else if (relRight > track.clientWidth - pad) {
+        newScroll = Math.min(maxLeft, cardRight - (track.clientWidth - pad));
+      }
+      if (Math.abs(newScroll - baseScroll) > 1 || (typeof track.__rcTargetScrollLeft === 'number' && Math.abs(newScroll - track.scrollLeft) > 1)) {
+        stAnimateTrackScroll(track, Math.round(newScroll));
         candCache = null;
       }
     }
@@ -2699,6 +2834,9 @@
               el.getAttribute('data-st-poster') || ''
             );
           }
+          if (window.AndroidCompat && window.AndroidCompat.beginMediaTransition) {
+            window.AndroidCompat.beginMediaTransition(el.getAttribute('data-st-title') || '');
+          }
         } catch (eM) {}
         window.location.href = url;
       }
@@ -2714,6 +2852,9 @@
               el.getAttribute('data-st-poster') || ''
             );
           }
+          if (window.AndroidCompat && window.AndroidCompat.beginMediaTransition) {
+            window.AndroidCompat.beginMediaTransition(el.getAttribute('data-st-title') || '');
+          }
         } catch (eM2) {}
         window.location.href = pickUrl;
       }
@@ -2721,10 +2862,6 @@
     }
     if (action === 'open-search') {
       stOpenSearchModal('');
-      return true;
-    }
-    if (action === 'open-search-prefill') {
-      stOpenSearchModal(el.getAttribute('data-st-query') || '');
       return true;
     }
     if (action === 'close-search') {
@@ -2758,12 +2895,21 @@
       if (q.length >= 2) {
         var sm = document.getElementById('rc-st-search-modal');
         if (sm) sm.style.display = 'none';
-        stResolveAndPlay(q, 'movie', '', '', false);
+        stResolveAndPlay(q, 'search', '', '', false);
       }
       return true;
     }
     if (action === 'open-tv') {
-      window.location.href = stFindTvChannelUrl();
+      if (stTvNavPending) return true;
+      var tvUrl = stFindTvChannelUrl();
+      stTvNavPending = true;
+      setTimeout(function() { stTvNavPending = false; }, 5000);
+      try {
+        if (window.AndroidCompat && window.AndroidCompat.beginMediaTransition) {
+          window.AndroidCompat.beginMediaTransition('Canais TV');
+        }
+      } catch (eTv) {}
+      window.location.href = tvUrl;
       return true;
     }
     if (action === 'rail-home') {
@@ -2831,6 +2977,7 @@
 
   try {
     window.addEventListener('pageshow', function() {
+      stTvNavPending = false;
       if (document.getElementById('rc-stremio-home')) {
         stRenderContinueWatching();
       } else {
