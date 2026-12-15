@@ -950,6 +950,10 @@
         var r = el.getBoundingClientRect();
         var elDocTop = curY + r.top;
         if (moveDir === 'init') {
+          if (document.documentElement.classList.contains('rc-stremio-active') && el.closest && el.closest('#rc-stremio-home')) {
+            animateCameraTo(null, 0);
+            return;
+          }
           if (r.top < 0 || r.bottom > vh) {
             animateCameraTo(null, elDocTop - (vh - r.height) / 2);
           }
@@ -1262,6 +1266,9 @@
 
   function findNext(dir) {
     if (slidingCarousel) return 'sliding';
+    if (dir === 'up' || dir === 'down' || dir === 'left' || dir === 'right') {
+      stUserHasNavigated = true;
+    }
     var hasNativeSpring = !!(window.AndroidCompat && window.AndroidCompat.smoothScrollTo);
     if ((dir === 'up' || dir === 'down') && scrollInFlight && !hasNativeSpring) {
       queuedVertDir = dir;
@@ -1355,6 +1362,7 @@
   }
 
   function activate() {
+    stUserHasNavigated = true;
     if (!currentEl || !isVisible(currentEl)) {
       if (!focusInitial()) return JSON.stringify({ action: 'none' });
     }
@@ -1532,6 +1540,7 @@
 
   var stCatalogData = {};
   var stHeroSetByFocus = false;
+  var stUserHasNavigated = false;
   var stSearchQuery = '';
   var stPrevFocusEl = null;
   var stResolveSeq = 0;
@@ -1791,11 +1800,13 @@
     if (!stHeroSetByFocus && rowId === 'trending_movies' && metas[0]) {
       stUpdateHero(metas[0]);
     }
-    if ((!currentEl || !currentEl.isConnected || !currentEl.classList.contains('rc-st-card')) && document.documentElement.classList.contains('rc-stremio-active')) {
-      var cwCards = document.querySelectorAll('#rc-st-cw-track .rc-st-card');
-      var firstCard = cwCards.length > 0 ? cwCards[0] : document.querySelector('#rc-stremio-home .rc-st-card');
-      if (firstCard) {
-        setFocus(firstCard, 'init');
+    if (!stUserHasNavigated && document.documentElement.classList.contains('rc-stremio-active')) {
+      var cwCard = document.querySelector('#rc-st-cw-track .rc-st-card');
+      var topMovieCard = document.querySelector('#rc-st-track-trending_movies .rc-st-card');
+      var anyCard = document.querySelector('#rc-stremio-home .rc-st-card');
+      var topCard = cwCard || topMovieCard || anyCard;
+      if (topCard) {
+        setFocus(topCard, 'init');
       }
     }
   }
