@@ -165,6 +165,11 @@ public class CoreController implements AppDelegate {
     private long lastEarlyViewportTryMs = 0L;
     private long lastMissingInjectMs = 0L;
     private long lastDpadVertKeyMs = 0L;
+    private long lastDpadHorizKeyMs = 0L;
+    private boolean dpadEvalInFlight = false;
+    private long dpadEvalSentMs = 0L;
+    private String pendingDpadDir = null;
+    private int dpadDispatchSeq = 0;
     private long pageLoadStartMs = 0L;
     private long lastUserInputMs = 0L;
     private boolean pendingHotReload = false;
@@ -302,7 +307,7 @@ public class CoreController implements AppDelegate {
             if (dt > 0.05f) dt = 0.05f;
             springLastFrameNanos = frameTimeNanos;
 
-            float omega = 12.5f;
+            float omega = 17.5f;
             float x = springCamY - springTargetY;
             float exp = (float) Math.exp(-omega * dt);
             float nextX = (x + (springCamVel + omega * x) * dt) * exp;
@@ -730,6 +735,7 @@ public class CoreController implements AppDelegate {
 
     @Override
     public void onDestroy() {
+        resetDpadQueue();
         cancelNativeSmoothScroll();
         stopCursorMovement();
         handler.removeCallbacksAndMessages(null);
@@ -812,7 +818,7 @@ public class CoreController implements AppDelegate {
         if (scale <= 0.1f || scale > 8f) scale = density;
         int maxPx = Math.max(0, Math.round(cssDocHeight * scale) - webView.getHeight());
         float targetPx = Math.max(0f, Math.min(maxPx, cssTargetY * scale));
-        springMaxVel = 2200f * scale;
+        springMaxVel = 3000f * scale;
         if (!springScrollRunning) {
             int curY = webView.getScrollY();
             if (Math.abs(targetPx - curY) <= 2f) return;
@@ -1224,6 +1230,7 @@ public class CoreController implements AppDelegate {
                 earlyViewportApplied = false;
                 lastEarlyViewportTryMs = 0L;
                 cancelNativeSmoothScroll();
+                resetDpadQueue();
                 pageLoadStartMs = SystemClock.uptimeMillis();
                 Log.d("RcPerf", "pageStarted url=" + url);
                 verificationChallengeActive = isCloudflareChallengeUrl(url);
@@ -1725,9 +1732,17 @@ public class CoreController implements AppDelegate {
                 @Override
                 public void onResult(final String id, final String metasJson) {
                     handler.post(new Runnable() {
+                        private int deferCount = 0;
+
                         @Override
                         public void run() {
                             if (isHostFinishing() || webView == null) return;
+                            long sinceInput = SystemClock.uptimeMillis() - lastUserInputMs;
+                            if ((dpadEvalInFlight || sinceInput < 120L) && deferCount < 4) {
+                                deferCount++;
+                                handler.postDelayed(this, 90L);
+                                return;
+                            }
                             String js = "if (window.__rcTvNav && window.__rcTvNav.onCatalogData) window.__rcTvNav.onCatalogData("
                                     + JSONObject.quote(id != null ? id : "")
                                     + ","
@@ -2488,6 +2503,7 @@ public class CoreController implements AppDelegate {
     }
 
     private void activateFocusedElement() {
+        resetDpadQueue();
         if (customView != null || playerFullscreen) {
             if (cursorOverlay != null && cursorOverlay.isCursorVisible()) {
                 float h = cursorOverlay.getHeight();
@@ -3074,38 +3090,41 @@ public class CoreController implements AppDelegate {
                 schedulePlayerCursorAutoHide();
                 return handleCursorDpad(keyCode, action);
             }
+            if (action == KeyEvent.ACTION_UP) {
+                pendingDpadDir = null;
+                return true;
+            }
             if (action == KeyEvent.ACTION_DOWN) {
                 userNavigatedOnCurrentPage = true;
+                long nowKey = SystemClock.uptimeMillis();
                 if (keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
-                    long nowKey = SystemClock.uptimeMillis();
-                    if (event.getRepeatCount() > 0 && (nowKey - lastDpadVertKeyMs) < 140L) {
+                    if (event.getRepeatCount() > 0 && (nowKey - lastDpadVertKeyMs) < 130L) {
                         return true;
                     }
                     lastDpadVertKeyMs = nowKey;
+                } else {
+                    if (event.getRepeatCount() > 0 && (nowKey - lastDpadHorizKeyMs) < 85L) {
+                        return true;
+                    }
+                    lastDpadHorizKeyMs = nowKey;
                 }
+
                 final String dir;
                 if (keyCode == KeyEvent.KEYCODE_DPAD_UP) dir = "up";
                 else if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) dir = "down";
                 else if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) dir = "left";
                 else dir = "right";
 
-                webView.evaluateJavascript(
-                        "window.__rcTvNav ? window.__rcTvNav.move('" + dir + "') : 'missing'",
-                        new ValueCallback<String>() {
-                            @Override
-                            public void onReceiveValue(String value) {
-                                if (value != null && value.contains("missing") && !verificationChallengeActive && webView != null) {
-                                    long now = SystemClock.uptimeMillis();
-                                    if ((now - lastMissingInjectMs) > 400L) {
-                                        lastMissingInjectMs = now;
-                                        injectTvNavigationScript();
-                                        webView.evaluateJavascript(
-                                                "window.__rcTvNav ? window.__rcTvNav.move('" + dir + "') : 'none'",
-                                                null);
-                                    }
-                                }
-                            }
-                        });
+                if (dpadEvalInFlight && (nowKey - dpadEvalSentMs) > 350L) {
+                    dpadEvalInFlight = false;
+                }
+                if (dpadEvalInFlight) {
+                    if (event.getRepeatCount() == 0) {
+                        pendingDpadDir = dir;
+                    }
+                    return true;
+                }
+                dispatchDpadMoveToWeb(dir);
             }
             return true;
         }
@@ -3118,6 +3137,44 @@ public class CoreController implements AppDelegate {
         }
 
         return host.superDispatchKeyEvent(event);
+    }
+
+    private void resetDpadQueue() {
+        dpadEvalInFlight = false;
+        pendingDpadDir = null;
+        dpadDispatchSeq++;
+    }
+
+    private void dispatchDpadMoveToWeb(final String dir) {
+        if (webView == null || isHostFinishing()) return;
+        dpadEvalInFlight = true;
+        dpadEvalSentMs = SystemClock.uptimeMillis();
+        final int seq = ++dpadDispatchSeq;
+        webView.evaluateJavascript(
+                "window.__rcTvNav ? window.__rcTvNav.move('" + dir + "') : 'missing'",
+                new ValueCallback<String>() {
+                    @Override
+                    public void onReceiveValue(String value) {
+                        if (seq == dpadDispatchSeq) {
+                            dpadEvalInFlight = false;
+                        }
+                        if (value != null && value.contains("missing") && !verificationChallengeActive && webView != null) {
+                            long now = SystemClock.uptimeMillis();
+                            if ((now - lastMissingInjectMs) > 400L) {
+                                lastMissingInjectMs = now;
+                                injectTvNavigationScript();
+                                webView.evaluateJavascript(
+                                        "window.__rcTvNav ? window.__rcTvNav.move('" + dir + "') : 'none'",
+                                        null);
+                            }
+                        }
+                        if (seq == dpadDispatchSeq && pendingDpadDir != null && !isHostFinishing() && webView != null) {
+                            String nextDir = pendingDpadDir;
+                            pendingDpadDir = null;
+                            dispatchDpadMoveToWeb(nextDir);
+                        }
+                    }
+                });
     }
 
     private boolean handleCursorDpad(int keyCode, int action) {
@@ -3148,6 +3205,7 @@ public class CoreController implements AppDelegate {
     }
 
     private void handleBackNavigation() {
+        resetDpadQueue();
         stopCursorMovement();
         handler.removeCallbacks(playerCursorAutoHideRunnable);
         if (customView != null) {

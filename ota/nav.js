@@ -39,12 +39,14 @@
   var candCacheTs = 0;
   var candCacheMenu = false;
   var lastCleanupTs = 0;
+  var stGeomEpoch = 1;
+  var stLastMoveTs = 0;
 
   try {
     window.addEventListener('touchstart', function() { cancelCamera(); }, { passive: true });
     window.addEventListener('wheel', function() { cancelCamera(); }, { passive: true });
     window.addEventListener('scrollend', function() { onScrollFlightDone(); }, { passive: true });
-    window.addEventListener('resize', function() { candCache = null; }, { passive: true });
+    window.addEventListener('resize', function() { candCache = null; stGeomEpoch++; }, { passive: true });
   } catch (e) {}
 
   var slidingCarousel = false;
@@ -492,14 +494,18 @@
     return list;
   }
 
-  function clearFocus() {
+  function clearFocus(forceScan) {
+    var hadCurrent = false;
     if (currentEl) {
+      hadCurrent = true;
       currentEl.removeAttribute('data-rc-focus');
       currentEl.removeAttribute('data-rc-click');
+      currentEl = null;
     }
-    var prev = document.querySelectorAll('[data-rc-focus="1"]');
-    for (var i = 0; i < prev.length; i++) prev[i].removeAttribute('data-rc-focus');
-    currentEl = null;
+    if (forceScan === true || !hadCurrent) {
+      var prev = document.querySelectorAll('[data-rc-focus="1"]');
+      for (var i = 0; i < prev.length; i++) prev[i].removeAttribute('data-rc-focus');
+    }
   }
 
   function getViewportHeight() {
@@ -1029,6 +1035,13 @@
 
   function setFocus(el, moveDir) {
     if (!el) return;
+    var isStCard = !!(el.classList && el.classList.contains('rc-st-card'));
+    if (isStCard && typeof stEnsureTrackGeom === 'function') {
+      var trkPre = el.closest ? el.closest('.rc-st-row-track') : null;
+      if (trkPre) {
+        stEnsureTrackGeom(trkPre, trkPre.firstElementChild, null);
+      }
+    }
     clearFocus();
     currentEl = el;
     el.setAttribute('data-rc-focus', '1');
@@ -1038,9 +1051,9 @@
       }
     } catch (e) {}
     var isStHorizCard = (moveDir === 'left' || moveDir === 'right')
-      && el.classList && el.classList.contains('rc-st-card')
+      && isStCard
       && document.documentElement.classList.contains('rc-stremio-active');
-    if (el.classList && el.classList.contains('rc-st-card') && window.__rcStremioOnCardFocus) {
+    if (isStCard && window.__rcStremioOnCardFocus) {
       window.__rcStremioOnCardFocus(el, moveDir);
     }
     if (!isStHorizCard) {
@@ -1051,6 +1064,24 @@
   function focusInitial() {
     cleanupDom();
     if (playerFullscreenActive) return false;
+    if (document.documentElement.classList.contains('rc-stremio-active') && !isStremioModalOpen() && !isMenuOpen()) {
+      var pickSt = null;
+      if (stLastBoardCard && stLastBoardCard.isConnected) {
+        var lastSec = stLastBoardCard.closest ? stLastBoardCard.closest('.rc-st-section') : null;
+        if (!lastSec || lastSec.style.display !== 'none') {
+          pickSt = stLastBoardCard;
+        }
+      }
+      if (!pickSt) {
+        pickSt = document.querySelector('#rc-st-cw-track .rc-st-card')
+          || document.querySelector('#rc-st-main .rc-st-card')
+          || document.querySelector('#rc-st-main .rc-st-search-pill');
+      }
+      if (pickSt) {
+        setFocus(pickSt, 'init');
+        return true;
+      }
+    }
     var list = getCandidates();
     if (list.length === 0) return false;
     var vh = window.innerHeight || 720;
@@ -1338,6 +1369,7 @@
     if (slidingCarousel) return 'sliding';
     if (dir === 'up' || dir === 'down' || dir === 'left' || dir === 'right') {
       stUserHasNavigated = true;
+      stLastMoveTs = Date.now();
     }
     if (currentEl && currentEl.classList && currentEl.classList.contains('rc-st-rail-btn')) {
       var railBtns = document.querySelectorAll('#rc-st-rail .rc-st-rail-btn');
@@ -1377,180 +1409,176 @@
     if (isTextEditable(active) && active === currentEl && (dir === 'left' || dir === 'right')) {
       return 'input';
     }
-    if (!currentEl || !isVisible(currentEl)) {
-      return focusInitial() ? 'focused' : 'none';
-    }
 
     if (document.documentElement.classList.contains('rc-stremio-active')
         && currentEl && currentEl.isConnected
-        && (currentEl.classList.contains('rc-st-card') || currentEl.classList.contains('rc-st-search-pill'))) {
-      var pMod = document.getElementById('rc-st-picker-modal');
-      var sMod = document.getElementById('rc-st-search-modal');
-      var gMod = document.getElementById('rc-st-settings-modal');
-      var anyModalOpen = (pMod && pMod.style.display !== 'none')
-        || (sMod && sMod.style.display !== 'none')
-        || (gMod && gMod.style.display !== 'none');
-      if (!anyModalOpen && !isMenuOpen()) {
-        if (dir === 'left' || dir === 'right') {
-          if (currentEl.classList.contains('rc-st-card')) {
-            var sib = (dir === 'right') ? currentEl.nextElementSibling : currentEl.previousElementSibling;
-            while (sib && (!sib.classList || !sib.classList.contains('rc-st-card'))) {
-              sib = (dir === 'right') ? sib.nextElementSibling : sib.previousElementSibling;
-            }
-            if (sib) {
-              setFocus(sib, dir);
+        && (currentEl.classList.contains('rc-st-card') || currentEl.classList.contains('rc-st-search-pill'))
+        && !isStremioModalOpen() && !isMenuOpen()) {
+      var secCheck = currentEl.classList.contains('rc-st-card') && currentEl.closest ? currentEl.closest('.rc-st-section') : null;
+      if (secCheck && secCheck.style.display === 'none') {
+        return focusInitial() ? 'focused' : 'none';
+      }
+      if (dir === 'left' || dir === 'right') {
+        if (currentEl.classList.contains('rc-st-card')) {
+          var sib = (dir === 'right') ? currentEl.nextElementSibling : currentEl.previousElementSibling;
+          while (sib && (!sib.classList || !sib.classList.contains('rc-st-card'))) {
+            sib = (dir === 'right') ? sib.nextElementSibling : sib.previousElementSibling;
+          }
+          if (sib) {
+            setFocus(sib, dir);
+            return 'moved';
+          }
+          if (dir === 'left') {
+            stLastBoardCard = currentEl;
+            var rBtn = document.querySelector('#rc-st-rail .rc-st-rail-btn.is-active') || document.querySelector('#rc-st-rail .rc-st-rail-btn');
+            if (rBtn) {
+              setFocus(rBtn, 'left');
               return 'moved';
             }
-            if (dir === 'left') {
-              stLastBoardCard = currentEl;
-              var rBtn = document.querySelector('#rc-st-rail .rc-st-rail-btn.is-active') || document.querySelector('#rc-st-rail .rc-st-rail-btn');
-              if (rBtn) {
-                setFocus(rBtn, 'left');
-                return 'moved';
-              }
-            }
-            return 'edge';
           }
-          if (currentEl.classList.contains('rc-st-search-pill')) {
-            if (dir === 'left') {
-              var rBtn2 = document.querySelector('#rc-st-rail .rc-st-rail-btn.is-active') || document.querySelector('#rc-st-rail .rc-st-rail-btn');
-              if (rBtn2) {
-                setFocus(rBtn2, 'left');
-                return 'moved';
-              }
-            }
-            return 'edge';
-          }
+          return 'edge';
         }
-        if (dir === 'up' || dir === 'down') {
-          var stMainEl = document.getElementById('rc-st-main');
-          if (stMainEl) {
-            function stSectionCards(sec) {
-              if (!sec || !sec.classList || !sec.classList.contains('rc-st-section')) return null;
-              if (sec.style.display === 'none') return null;
-              var trk = (sec.lastElementChild && sec.lastElementChild.classList && sec.lastElementChild.classList.contains('rc-st-row-track'))
-                ? sec.lastElementChild
-                : sec.querySelector('.rc-st-row-track');
-              if (!trk) return null;
-              var innerEl = trk.firstElementChild;
-              var host = (innerEl && innerEl.classList && innerEl.classList.contains('rc-st-row-inner')) ? innerEl : trk;
-              var firstEl = host.firstElementChild;
-              if (!firstEl || !firstEl.classList || !firstEl.classList.contains('rc-st-card')) return null;
-              return { sec: sec, track: trk, host: host, cards: host.getElementsByClassName('rc-st-card') };
-            }
-
-            function stFocusTrackRow(dstInfo, curTrackRef, fromPill) {
-              var dstTrack = dstInfo.track;
-              var rem = dstTrack.__rcLastFocusCard;
-              if (rem && rem.isConnected && rem.closest('.rc-st-row-track') === dstTrack) {
-                setFocus(rem, dir);
-                return 'moved';
-              }
-              var dstCards = dstInfo.cards;
-              if (!dstCards || dstCards.length === 0) return 'edge';
-              var dstX = dstTrack.__rcScrollX || 0;
-              var dstViewW = Math.max(120, dstTrack.clientWidth - 18);
-              if (fromPill) {
-                var firstVis = dstCards[0];
-                for (var fv = 0; fv < dstCards.length; fv++) {
-                  if (dstCards[fv].offsetLeft >= dstX - 2) { firstVis = dstCards[fv]; break; }
-                }
-                setFocus(firstVis, dir);
-                return 'moved';
-              }
-              var srcX = curTrackRef ? (curTrackRef.__rcScrollX || 0) : 0;
-              var srcRelCx = (currentEl.offsetLeft - srcX) + (currentEl.offsetWidth || 200) / 2;
-              var bestC = dstCards[0];
-              var bestDiff = Infinity;
-              var bestFallback = dstCards[0];
-              var bestFallbackDiff = Infinity;
-              for (var dc = 0; dc < dstCards.length; dc++) {
-                var candC = dstCards[dc];
-                var cL = candC.offsetLeft - dstX;
-                var cW = candC.offsetWidth || 200;
-                var cR = cL + cW;
-                var diff = Math.abs((cL + cW / 2) - srcRelCx);
-                if (cL >= -2 && cR <= dstViewW + 2) {
-                  if (diff < bestDiff) { bestDiff = diff; bestC = candC; }
-                } else if (cR > 8 && cL < dstViewW - 8) {
-                  if (diff < bestFallbackDiff) { bestFallbackDiff = diff; bestFallback = candC; }
-                }
-              }
-              setFocus(bestDiff < Infinity ? bestC : bestFallback, dir);
+        if (currentEl.classList.contains('rc-st-search-pill')) {
+          if (dir === 'left') {
+            var rBtn2 = document.querySelector('#rc-st-rail .rc-st-rail-btn.is-active') || document.querySelector('#rc-st-rail .rc-st-rail-btn');
+            if (rBtn2) {
+              setFocus(rBtn2, 'left');
               return 'moved';
             }
+          }
+          return 'edge';
+        }
+      }
+      if (dir === 'up' || dir === 'down') {
+        var stMainEl = document.getElementById('rc-st-main');
+        if (stMainEl) {
+          function stSectionCards(sec) {
+            if (!sec || !sec.classList || !sec.classList.contains('rc-st-section')) return null;
+            if (sec.style.display === 'none') return null;
+            var trk = (sec.lastElementChild && sec.lastElementChild.classList && sec.lastElementChild.classList.contains('rc-st-row-track'))
+              ? sec.lastElementChild
+              : sec.querySelector('.rc-st-row-track');
+            if (!trk) return null;
+            var innerEl = trk.firstElementChild;
+            var host = (innerEl && innerEl.classList && innerEl.classList.contains('rc-st-row-inner')) ? innerEl : trk;
+            var firstEl = host.firstElementChild;
+            if (!firstEl || !firstEl.classList || !firstEl.classList.contains('rc-st-card')) return null;
+            return { sec: sec, track: trk, host: host, cards: host.getElementsByClassName('rc-st-card') };
+          }
 
-            if (currentEl.classList.contains('rc-st-search-pill')) {
-              if (dir === 'up') return 'edge';
-              if (window.__rcStremioEnsureRows) window.__rcStremioEnsureRows(0);
-              var topbarEl = currentEl.closest ? currentEl.closest('.rc-st-topbar') : stMainEl.firstElementChild;
-              var pProbe = topbarEl ? topbarEl.nextElementSibling : stMainEl.firstElementChild;
-              while (pProbe) {
-                var dstFromPill = stSectionCards(pProbe);
-                if (dstFromPill) {
-                  stPendingDownSec = null;
-                  return stFocusTrackRow(dstFromPill, null, true);
-                }
-                pProbe = pProbe.nextElementSibling;
-              }
-              return 'edge';
+          function stFocusTrackRow(dstInfo, curTrackRef, fromPill) {
+            var dstTrack = dstInfo.track;
+            var rem = dstTrack.__rcLastFocusCard;
+            if (rem && rem.isConnected && rem.parentElement === dstInfo.host) {
+              setFocus(rem, dir);
+              return 'moved';
             }
+            var dstCards = dstInfo.cards;
+            if (!dstCards || dstCards.length === 0) return 'edge';
+            stEnsureTrackGeom(dstTrack, dstInfo.host, dstCards[0]);
+            var dstX = dstTrack.__rcScrollX || 0;
+            var stepW = dstTrack.__rcCardStep || 256;
+            var cardW = dstTrack.__rcCardW || 232;
+            var dstViewW = dstTrack.__rcViewW || Math.max(120, dstTrack.clientWidth - 18);
+            if (fromPill) {
+              var firstIdx = Math.max(0, Math.min(dstCards.length - 1, Math.ceil((dstX - 2) / stepW)));
+              setFocus(dstCards[firstIdx], dir);
+              return 'moved';
+            }
+            if (curTrackRef) {
+              stEnsureTrackGeom(curTrackRef, curTrackRef.firstElementChild, null);
+            }
+            var srcX = curTrackRef ? (curTrackRef.__rcScrollX || 0) : 0;
+            var srcStep = (curTrackRef && curTrackRef.__rcCardStep) || stepW;
+            var srcCardW = (curTrackRef && curTrackRef.__rcCardW) || cardW;
+            var curIdx = currentEl.__rcIdx;
+            var srcLeft = (typeof curIdx === 'number') ? (curIdx * srcStep) : currentEl.offsetLeft;
+            var srcRelCx = (srcLeft - srcX) + srcCardW / 2;
+            var targetIdx = Math.round((srcRelCx + dstX - cardW / 2) / stepW);
+            if (targetIdx < 0) targetIdx = 0;
+            if (targetIdx >= dstCards.length) targetIdx = dstCards.length - 1;
+            var candL = targetIdx * stepW - dstX;
+            if (candL < -2 && targetIdx + 1 < dstCards.length) {
+              targetIdx++;
+            } else if ((candL + cardW) > dstViewW + 2 && targetIdx - 1 >= 0) {
+              targetIdx--;
+            }
+            setFocus(dstCards[targetIdx], dir);
+            return 'moved';
+          }
 
-            if (currentEl.classList.contains('rc-st-card')) {
-              var curSec = currentEl.closest ? currentEl.closest('.rc-st-section') : null;
-              var curTrackRef = currentEl.closest ? currentEl.closest('.rc-st-row-track') : null;
-              var curCatIdx = (curSec && typeof curSec.__rcCatIdx === 'number') ? curSec.__rcCatIdx : -1;
+          if (currentEl.classList.contains('rc-st-search-pill')) {
+            if (dir === 'up') return 'edge';
+            var topbarEl = currentEl.closest ? currentEl.closest('.rc-st-topbar') : stMainEl.firstElementChild;
+            var pProbe = topbarEl ? topbarEl.nextElementSibling : stMainEl.firstElementChild;
+            while (pProbe) {
+              var dstFromPill = stSectionCards(pProbe);
+              if (dstFromPill) {
+                stPendingDownSec = null;
+                var resPill = stFocusTrackRow(dstFromPill, null, true);
+                stScheduleEnsureRows(0);
+                return resPill;
+              }
+              pProbe = pProbe.nextElementSibling;
+            }
+            stScheduleEnsureRows(0);
+            return 'edge';
+          }
 
-              if (dir === 'up') {
-                var prev = curSec ? curSec.previousElementSibling : null;
-                while (prev) {
-                  if (prev.classList && prev.classList.contains('rc-st-topbar')) {
-                    var pillEl2 = prev.querySelector('.rc-st-search-pill');
-                    if (pillEl2) {
-                      stPendingDownSec = null;
-                      if (window.__rcStremioEnsureRows) window.__rcStremioEnsureRows(0);
-                      setFocus(pillEl2, dir);
-                      return 'moved';
-                    }
-                  }
-                  var dstUp = stSectionCards(prev);
-                  if (dstUp) {
+          if (currentEl.classList.contains('rc-st-card')) {
+            var curSec = secCheck || (currentEl.closest ? currentEl.closest('.rc-st-section') : null);
+            var curTrackRef = currentEl.closest ? currentEl.closest('.rc-st-row-track') : null;
+            var curCatIdx = (curSec && typeof curSec.__rcCatIdx === 'number') ? curSec.__rcCatIdx : -1;
+
+            if (dir === 'up') {
+              var prev = curSec ? curSec.previousElementSibling : null;
+              while (prev) {
+                if (prev.classList && prev.classList.contains('rc-st-topbar')) {
+                  var pillEl2 = prev.querySelector('.rc-st-search-pill');
+                  if (pillEl2) {
                     stPendingDownSec = null;
-                    if (window.__rcStremioEnsureRows) {
-                      window.__rcStremioEnsureRows(prev.__rcCatIdx >= 0 ? prev.__rcCatIdx : 0);
-                    }
-                    return stFocusTrackRow(dstUp, curTrackRef, false);
+                    setFocus(pillEl2, dir);
+                    stScheduleEnsureRows(0);
+                    return 'moved';
                   }
-                  prev = prev.previousElementSibling;
                 }
-                return 'edge';
-              }
-
-              if (window.__rcStremioEnsureRows) {
-                window.__rcStremioEnsureRows(curCatIdx >= 0 ? (curCatIdx + 1) : 0);
-              }
-              var nxt = curSec ? curSec.nextElementSibling : null;
-              while (nxt) {
-                var dstDown = stSectionCards(nxt);
-                if (dstDown) {
+                var dstUp = stSectionCards(prev);
+                if (dstUp) {
                   stPendingDownSec = null;
-                  if (window.__rcStremioEnsureRows) {
-                    window.__rcStremioEnsureRows(nxt.__rcCatIdx >= 0 ? nxt.__rcCatIdx : Math.max(0, curCatIdx + 1));
-                  }
-                  return stFocusTrackRow(dstDown, curTrackRef, false);
+                  var resUp = stFocusTrackRow(dstUp, curTrackRef, false);
+                  stScheduleEnsureRows(prev.__rcCatIdx >= 0 ? prev.__rcCatIdx : 0);
+                  return resUp;
                 }
-                nxt = nxt.nextElementSibling;
-              }
-              stPendingDownSec = curSec;
-              stPendingDownAt = Date.now();
-              if (window.__rcStremioEnsureRows) {
-                window.__rcStremioEnsureRows((curCatIdx >= 0 ? curCatIdx : 0) + 3);
+                prev = prev.previousElementSibling;
               }
               return 'edge';
             }
+
+            var nxt = curSec ? curSec.nextElementSibling : null;
+            while (nxt) {
+              var dstDown = stSectionCards(nxt);
+              if (dstDown) {
+                stPendingDownSec = null;
+                var resDown = stFocusTrackRow(dstDown, curTrackRef, false);
+                stScheduleEnsureRows(nxt.__rcCatIdx >= 0 ? (nxt.__rcCatIdx + 1) : Math.max(0, curCatIdx + 1));
+                return resDown;
+              }
+              nxt = nxt.nextElementSibling;
+            }
+            if (typeof stMountRowsUpTo === 'function') {
+              stMountRowsUpTo((curCatIdx >= 0 ? curCatIdx : 0) + 12);
+            }
+            stPendingDownSec = curSec;
+            stPendingDownAt = Date.now();
+            stScheduleEnsureRows((curCatIdx >= 0 ? curCatIdx : 0) + 3);
+            return 'edge';
           }
         }
       }
+    }
+
+    if (!currentEl || !isVisible(currentEl)) {
+      return focusInitial() ? 'focused' : 'none';
     }
 
     var curRect = currentEl.getBoundingClientRect();
@@ -1714,7 +1742,7 @@
     forceCompatPlayer: function() { return triggerCompatFallback('manual'); },
     stopWebPlayer: stopWebPlayer,
     onCompatAttemptFailed: onCompatAttemptFailed,
-    clearFocus: clearFocus,
+    clearFocus: function() { clearFocus(true); },
     focusFirst: function() {
       if (stModalClosedAt && (Date.now() - stModalClosedAt) < 600 && currentEl && currentEl.isConnected && isVisible(currentEl)) {
         return true;
@@ -2279,6 +2307,10 @@
   var stCatalogFetched = {};
   var stMountedCount = 0;
   var stWindowTimer = 0;
+  var stEnsureTimer = 0;
+  var stPendingEnsureIdx = 0;
+  var stRenderQueue = [];
+  var stRenderDrainTimer = 0;
   var stPendingDownSec = null;
   var stPendingDownAt = 0;
   var stActiveRowSec = null;
@@ -2292,18 +2324,55 @@
   var stActionFeedback = {};
   var stTvNavPending = false;
 
+  function stEnsureTrackGeom(track, inner, firstCard) {
+    if (!track) return;
+    if (track.__rcGeomEpoch === stGeomEpoch && track.__rcCardStep > 0 && track.__rcViewW > 0) {
+      return;
+    }
+    var fc = firstCard || (inner ? inner.firstElementChild : null);
+    if (!fc || !fc.classList || !fc.classList.contains('rc-st-card')) return;
+    var cardW = fc.offsetWidth || 232;
+    var sc = fc.nextElementSibling;
+    var stepW = (sc && sc.classList && sc.classList.contains('rc-st-card')) ? (sc.offsetLeft - fc.offsetLeft) : (cardW + 24);
+    if (!(stepW > 0)) stepW = cardW + 24;
+    var viewW = Math.max(120, track.clientWidth - 18);
+    track.__rcCardW = cardW;
+    track.__rcCardStep = stepW;
+    track.__rcViewW = viewW;
+    track.__rcGeomEpoch = stGeomEpoch;
+  }
+
+  function stHydrateRowRange(track, fromIdx, toIdx) {
+    if (!track) return;
+    var inner = track.firstElementChild;
+    if (!inner || !inner.classList || !inner.classList.contains('rc-st-row-inner')) return;
+    var cards = inner.children;
+    if (!cards || cards.length === 0) return;
+    var a = Math.max(0, fromIdx);
+    var b = Math.min(cards.length - 1, toIdx);
+    for (var i = a; i <= b; i++) {
+      var img = cards[i].querySelector('img.rc-st-poster');
+      if (img && !img.getAttribute('src')) {
+        var realSrc = img.getAttribute('data-rc-src');
+        if (realSrc) {
+          img.style.display = '';
+          img.src = realSrc;
+        }
+      }
+    }
+  }
+
   function stHydrateSection(sec) {
     if (!sec || !sec.__rcParked) return;
     sec.__rcParked = false;
-    var imgs = sec.getElementsByClassName('rc-st-poster');
-    for (var i = 0; i < imgs.length; i++) {
-      var img = imgs[i];
-      var realSrc = img.getAttribute('data-rc-src');
-      if (realSrc && !img.getAttribute('src')) {
-        img.style.display = '';
-        img.src = realSrc;
-      }
-    }
+    var trk = (sec.lastElementChild && sec.lastElementChild.classList && sec.lastElementChild.classList.contains('rc-st-row-track'))
+      ? sec.lastElementChild
+      : sec.querySelector('.rc-st-row-track');
+    if (!trk) return;
+    var scrollX = trk.__rcScrollX || 0;
+    var stepW = trk.__rcCardStep || 256;
+    var startIdx = Math.max(0, Math.floor(scrollX / stepW) - 1);
+    stHydrateRowRange(trk, startIdx, startIdx + 9);
   }
 
   function stDehydrateSection(sec) {
@@ -2394,11 +2463,24 @@
     }
   }
 
+  function stScheduleEnsureRows(nearCatIdx) {
+    stPendingEnsureIdx = Math.max(0, nearCatIdx || 0);
+    if (stEnsureTimer) {
+      clearTimeout(stEnsureTimer);
+    }
+    stEnsureTimer = setTimeout(function() {
+      stEnsureTimer = 0;
+      if (window.__rcStremioEnsureRows) {
+        window.__rcStremioEnsureRows(stPendingEnsureIdx);
+      }
+    }, 55);
+  }
+
   window.__rcStremioEnsureRows = function(nearCatIdx) {
     var idx = Math.max(0, nearCatIdx || 0);
-    stMountRowsUpTo(idx + 12);
+    stMountRowsUpTo(idx + 10);
     var base = Math.max(0, idx - 1);
-    for (var k = base; k < idx + 8 && k < ST_CATALOGS.length; k++) {
+    for (var k = base; k < idx + 6 && k < ST_CATALOGS.length; k++) {
       stRequestCatalogIndex(k);
     }
     stScheduleWindowMaintenance(idx);
@@ -2466,6 +2548,7 @@
       docEl.classList.remove('rc-show-imdb');
     }
     candCache = null;
+    stGeomEpoch++;
   }
 
   function stClassicForced() {
@@ -2594,7 +2677,7 @@
     return bestPathMatch || bestTextMatch || (location.origin + '/canais-de-tv');
   }
 
-  function stCreateCardEl(item, isResume) {
+  function stCreateCardEl(item, isResume, eagerImg) {
     var card = document.createElement('div');
     card.className = 'rc-st-card';
     if (isResume) {
@@ -2628,7 +2711,9 @@
       img.decoding = 'async';
       try { img.loading = 'lazy'; } catch (eL) {}
       img.setAttribute('data-rc-src', posterUrl);
-      img.src = posterUrl;
+      if (eagerImg !== false) {
+        img.src = posterUrl;
+      }
       img.onerror = function() {
         if (!this.getAttribute('src')) return;
         this.style.display = 'none';
@@ -2689,18 +2774,24 @@
       sec.style.display = 'none';
       inner.innerHTML = '';
       track.__rcScrollX = 0;
+      track.__rcGeomEpoch = 0;
+      track.__rcCardCount = 0;
       inner.style.transform = 'translate3d(0, 0, 0)';
       candCache = null;
       return;
     }
     var frag = document.createDocumentFragment();
     for (var i = 0; i < arr.length; i++) {
-      frag.appendChild(stCreateCardEl(arr[i], true));
+      var cwCard = stCreateCardEl(arr[i], true, i < 9);
+      cwCard.__rcIdx = i;
+      frag.appendChild(cwCard);
     }
     inner.innerHTML = '';
     inner.appendChild(frag);
     track.__rcScrollX = 0;
     track.__rcLastFocusCard = null;
+    track.__rcGeomEpoch = 0;
+    track.__rcCardCount = arr.length;
     inner.style.transform = 'translate3d(0, 0, 0)';
     sec.style.display = 'block';
     candCache = null;
@@ -2723,12 +2814,16 @@
     }
     var frag = document.createDocumentFragment();
     for (var i = 0; i < metas.length; i++) {
-      frag.appendChild(stCreateCardEl(metas[i], false));
+      var cardEl = stCreateCardEl(metas[i], false, i < 9);
+      cardEl.__rcIdx = i;
+      frag.appendChild(cardEl);
     }
     inner.innerHTML = '';
     inner.appendChild(frag);
     track.__rcScrollX = 0;
     track.__rcLastFocusCard = null;
+    track.__rcGeomEpoch = 0;
+    track.__rcCardCount = metas.length;
     inner.style.transform = 'translate3d(0, 0, 0)';
     if (sec) {
       sec.__rcParked = false;
@@ -2774,9 +2869,18 @@
     stMountedCount = 0;
     stActiveRowSec = null;
     stPendingDownSec = null;
+    stRenderQueue = [];
     if (stWindowTimer) {
       clearTimeout(stWindowTimer);
       stWindowTimer = 0;
+    }
+    if (stEnsureTimer) {
+      clearTimeout(stEnsureTimer);
+      stEnsureTimer = 0;
+    }
+    if (stRenderDrainTimer) {
+      clearTimeout(stRenderDrainTimer);
+      stRenderDrainTimer = 0;
     }
 
     var root = document.createElement('div');
@@ -3560,17 +3664,31 @@
       var inner = track.firstElementChild;
       var useGpu = !!(inner && inner.classList && inner.classList.contains('rc-st-row-inner'));
       var curX = useGpu ? (track.__rcScrollX || 0) : track.scrollLeft;
-      var cardLeft = card.offsetLeft;
-      var cardWidth = card.offsetWidth || 232;
+      var idx = card.__rcIdx;
+      if (typeof stEnsureTrackGeom === 'function') {
+        stEnsureTrackGeom(track, inner, inner ? inner.firstElementChild : null);
+      }
+      var stepW = track.__rcCardStep || 256;
+      var cardW = track.__rcCardW || 232;
+      var viewW = track.__rcViewW || 1100;
+      var cardLeft = (typeof idx === 'number' && track.__rcCardStep > 0) ? (idx * stepW) : card.offsetLeft;
+      var cardWidth = (typeof idx === 'number' && cardW > 0) ? cardW : (card.offsetWidth || 232);
       var cardRight = cardLeft + cardWidth;
-      var viewW = Math.max(120, track.clientWidth - 18);
+
+      if (typeof idx === 'number' && typeof stHydrateRowRange === 'function') {
+        stHydrateRowRange(track, idx - 2, idx + 8);
+      }
+
       var relLeft = cardLeft - curX;
       var relRight = cardRight - curX;
       var isVertOrInit = (moveDir === 'up' || moveDir === 'down' || moveDir === 'init');
       if (isVertOrInit && relLeft >= 0 && relRight <= viewW) {
         return;
       }
-      var contentW = useGpu ? inner.scrollWidth : track.scrollWidth;
+      var totalCards = track.__rcCardCount || (inner ? inner.children.length : 0);
+      var contentW = (totalCards > 0 && track.__rcCardStep > 0)
+        ? ((totalCards - 1) * stepW + cardWidth)
+        : (useGpu ? inner.scrollWidth : track.scrollWidth);
       var maxX = Math.max(0, contentW - viewW);
       var newX = curX;
       if (relLeft < 0) {
@@ -3754,14 +3872,37 @@
     return false;
   };
 
-  window.__rcStremioOnCatalogData = function(rowId, jsonStr) {
-    try {
-      var metas = JSON.parse(jsonStr || '[]');
-      stCatalogData[rowId] = Array.isArray(metas) ? metas : [];
-      stRenderCatalogRow(rowId, stCatalogData[rowId]);
-    } catch (e) {
-      stRenderCatalogRow(rowId, []);
+  function stDrainRenderQueue() {
+    stRenderDrainTimer = 0;
+    if (stRenderQueue.length === 0) return;
+    var head = stRenderQueue[0];
+    var now = Date.now();
+    if ((now - stLastMoveTs) < 75 && (now - head.enqAt) < 250) {
+      stRenderDrainTimer = setTimeout(stDrainRenderQueue, 75);
+      return;
     }
+    var item = stRenderQueue.shift();
+    try {
+      var metas = JSON.parse(item.json || '[]');
+      stCatalogData[item.id] = Array.isArray(metas) ? metas : [];
+      stRenderCatalogRow(item.id, stCatalogData[item.id]);
+    } catch (e) {
+      stRenderCatalogRow(item.id, []);
+    }
+    if (stRenderQueue.length > 0) {
+      stRenderDrainTimer = setTimeout(stDrainRenderQueue, 24);
+    }
+  }
+
+  function stScheduleRenderDrain() {
+    if (!stRenderDrainTimer) {
+      stRenderDrainTimer = setTimeout(stDrainRenderQueue, 16);
+    }
+  }
+
+  window.__rcStremioOnCatalogData = function(rowId, jsonStr) {
+    stRenderQueue.push({ id: rowId, json: jsonStr, enqAt: Date.now() });
+    stScheduleRenderDrain();
   };
 
   window.__rcStremioRefreshCw = function() {

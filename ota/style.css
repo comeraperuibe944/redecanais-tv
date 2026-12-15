@@ -430,7 +430,7 @@ html.rc-stremio-active body > :not(#rc-stremio-home):not(#rc-st-search-modal):no
   flex-direction: row;
   flex-wrap: nowrap;
   transform: translate3d(0, 0, 0);
-  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  transition: transform 0.15s cubic-bezier(0.2, 0.9, 0.3, 1);
 }
 
 .rc-st-section.rc-st-row-active .rc-st-row-inner {
@@ -462,7 +462,7 @@ html.rc-stremio-active body > :not(#rc-stremio-home):not(#rc-st-search-modal):no
   border-radius: 10px;
   overflow: hidden;
   background: #191633;
-  transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+  transition: transform 0.11s ease-out;
 }
 
 .rc-st-card[data-rc-focus="1"] .rc-st-poster-wrap {
@@ -540,7 +540,6 @@ html.rc-show-imdb .rc-st-imdb-tag {
   line-height: 1.28;
   max-height: 60px;
   overflow: hidden;
-  transition: color 0.16s ease;
 }
 
 .rc-st-card[data-rc-focus="1"] .rc-st-card-title {
