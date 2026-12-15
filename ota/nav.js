@@ -1251,16 +1251,41 @@
     return rows;
   }
 
-  function pickBestItemInRow(targetRow, curRect, cx, fromSingleHead) {
+  function pickBestItemInRow(targetRow, curRect, cx, fromSingleHead, fromHeader) {
     var items = targetRow.items;
     if (items.length === 1) return items[0].el;
     if (fromSingleHead && targetRow.kind === 'carousel') {
       return items[0].el;
     }
-    var bestEl = items[0].el;
+    var pool = items;
+    if (targetRow.kind === 'carousel' && targetRow.car && targetRow.car.classList && targetRow.car.classList.contains('rc-st-row-track')) {
+      var remembered = targetRow.car.__rcLastFocusCard;
+      if (remembered && remembered.isConnected) {
+        for (var rIdx = 0; rIdx < items.length; rIdx++) {
+          if (items[rIdx].el === remembered) {
+            return remembered;
+          }
+        }
+      }
+      var tr = targetRow.car.getBoundingClientRect();
+      var visPool = [];
+      for (var vi = 0; vi < items.length; vi++) {
+        var vr = items[vi].rect;
+        if (vr.right > tr.left + 8 && vr.left < tr.right - 8) {
+          visPool.push(items[vi]);
+        }
+      }
+      if (visPool.length > 0) {
+        pool = visPool;
+      }
+      if (fromHeader) {
+        return pool[0].el;
+      }
+    }
+    var bestEl = pool[0].el;
     var bestH = Infinity;
-    for (var i = 0; i < items.length; i++) {
-      var cand = items[i];
+    for (var i = 0; i < pool.length; i++) {
+      var cand = pool[i];
       var hOverlap = Math.min(curRect.right, cand.rect.right) - Math.max(curRect.left, cand.rect.left);
       var hDist = (hOverlap > 0) ? (Math.abs(cand.cx - cx) * 0.3) : Math.abs(cand.cx - cx);
       if (hDist < bestH) {
@@ -1394,7 +1419,7 @@
     }
 
     if (targetRow) {
-      var pick = pickBestItemInRow(targetRow, curRect, cx, fromSingleHead);
+      var pick = pickBestItemInRow(targetRow, curRect, cx, fromSingleHead, curRow.kind === 'header');
       if (pick) {
         setFocus(pick, dir);
         return 'moved';
@@ -2608,12 +2633,23 @@
     stLastBoardCard = card;
     var track = card.closest('.rc-st-row-track');
     if (track) {
-      var targetLeft = card.offsetLeft - 6;
+      track.__rcLastFocusCard = card;
+      var tr = track.getBoundingClientRect();
+      var cr = card.getBoundingClientRect();
+      var pad = 10;
+      var relLeft = cr.left - tr.left;
+      var relRight = cr.right - tr.left;
       var maxLeft = Math.max(0, track.scrollWidth - track.clientWidth);
-      if (targetLeft < 0) targetLeft = 0;
-      if (targetLeft > maxLeft) targetLeft = maxLeft;
-      track.scrollLeft = targetLeft;
-      candCache = null;
+      var newScroll = track.scrollLeft;
+      if (relLeft < pad) {
+        newScroll = Math.max(0, track.scrollLeft + relLeft - pad);
+      } else if (relRight > track.clientWidth - pad) {
+        newScroll = Math.min(maxLeft, track.scrollLeft + (relRight - (track.clientWidth - pad)));
+      }
+      if (Math.abs(newScroll - track.scrollLeft) > 1) {
+        track.scrollLeft = Math.round(newScroll);
+        candCache = null;
+      }
     }
   };
 

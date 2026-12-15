@@ -1,5 +1,5 @@
 {
-  "webVersion": 11,
+  "webVersion": 12,
   "startUrl": "https://www.redecanais.ge",
   "googleFallbackUrl": "https://www.google.com/search?q=redecanais",
   "knownMirrors": [
