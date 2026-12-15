@@ -1,7 +1,8 @@
 #rcFitaInstant, [id^="rt-aviso"], .rt-aviso, [class*="rt-aviso"],
 .pm-watch-later-add, .swal2-container, .rc-modal-ui,
 .container-footer, footer, #chat-iframe, .btn-car-prev, .btn-car-next,
-.slick-prev, .slick-next, a[href*="t.me/"], a[href*="/iptv"],
+.slick-prev, .slick-next, [id^="pm-slide-prev"], [id^="pm-slide-next"],
+.pm-section-head .btn-group-sort, a[href*="t.me/"], a[href*="/iptv"],
 a[href*="redisex" i], a[href*="redesex" i], a[title*="redisex" i], a[title*="redesex" i],
 header a[href*="sex" i], .pm-top-head a[href*="sex" i] {
   display: none !important;
@@ -41,12 +42,21 @@ body {
 }
 
 .slick-list {
-  padding: 18px 16px !important;
+  padding: 18px 16px 24px !important;
   overflow-y: visible !important;
 }
 
+.slick-slide {
+  padding: 4px 5px !important;
+  box-sizing: border-box !important;
+}
+
 .pm-ul-carousel-videos {
-  padding: 8px 0 !important;
+  padding: 8px 0 14px !important;
+}
+
+.pm-ul-carousel-videos .thumbnail {
+  margin-bottom: 8px !important;
 }
 
 .thumbnail {
