@@ -1,5 +1,5 @@
 {
-  "webVersion": 4,
+  "webVersion": 5,
   "startUrl": "https://www.redecanais.bi",
   "googleFallbackUrl": "https://www.google.com/search?q=redecanais",
   "blockedUrlPatterns": [

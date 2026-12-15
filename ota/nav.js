@@ -1079,6 +1079,142 @@
     return true;
   }
 
+  function buildVisualRows(list) {
+    var rows = [];
+    var headerItems = [];
+    var carouselMap = [];
+    var headItems = [];
+    var otherItems = [];
+
+    for (var i = 0; i < list.length; i++) {
+      var item = list[i];
+      var el = item.el;
+      if (el.closest('header.pm-top-head, header')) {
+        headerItems.push(item);
+        continue;
+      }
+      var car = el.closest('.pm-ul-carousel-videos, .slick-slider');
+      if (car) {
+        var foundCar = null;
+        for (var ci = 0; ci < carouselMap.length; ci++) {
+          if (carouselMap[ci].car === car) { foundCar = carouselMap[ci]; break; }
+        }
+        if (!foundCar) {
+          foundCar = { car: car, items: [] };
+          carouselMap.push(foundCar);
+        }
+        foundCar.items.push(item);
+        continue;
+      }
+      if (el.closest('.pm-section-head')) {
+        headItems.push(item);
+        continue;
+      }
+      otherItems.push(item);
+    }
+
+    function finalizeRow(kind, items, car) {
+      if (!items || items.length === 0) return;
+      items.sort(function(a, b) { return a.rect.left - b.rect.left; });
+      var minTop = Infinity;
+      var maxBottom = -Infinity;
+      var minLeft = Infinity;
+      var maxRight = -Infinity;
+      for (var k = 0; k < items.length; k++) {
+        var r = items[k].rect;
+        if (r.top < minTop) minTop = r.top;
+        if (r.bottom > maxBottom) maxBottom = r.bottom;
+        if (r.left < minLeft) minLeft = r.left;
+        if (r.right > maxRight) maxRight = r.right;
+      }
+      rows.push({
+        kind: kind,
+        car: car || null,
+        items: items,
+        top: minTop,
+        bottom: maxBottom,
+        left: minLeft,
+        right: maxRight
+      });
+    }
+
+    if (headerItems.length > 0) {
+      finalizeRow('header', headerItems, null);
+    }
+
+    for (var cm = 0; cm < carouselMap.length; cm++) {
+      finalizeRow('carousel', carouselMap[cm].items, carouselMap[cm].car);
+    }
+
+    headItems.sort(function(a, b) { return a.rect.top - b.rect.top; });
+    for (var hi = 0; hi < headItems.length; hi++) {
+      var hItem = headItems[hi];
+      var placedHead = false;
+      for (var hr = 0; hr < rows.length; hr++) {
+        if (rows[hr].kind === 'head' && Math.abs(rows[hr].top - hItem.rect.top) < 28) {
+          rows[hr].items.push(hItem);
+          rows[hr].items.sort(function(a, b) { return a.rect.left - b.rect.left; });
+          rows[hr].left = Math.min(rows[hr].left, hItem.rect.left);
+          rows[hr].right = Math.max(rows[hr].right, hItem.rect.right);
+          placedHead = true;
+          break;
+        }
+      }
+      if (!placedHead) {
+        finalizeRow('head', [hItem], null);
+      }
+    }
+
+    otherItems.sort(function(a, b) { return a.rect.top - b.rect.top; });
+    var otherRows = [];
+    for (var oi = 0; oi < otherItems.length; oi++) {
+      var oItem = otherItems[oi];
+      var placedOther = false;
+      for (var orIdx = 0; orIdx < otherRows.length; orIdx++) {
+        var refItem = otherRows[orIdx][0];
+        if (sameRow(refItem.rect, oItem.rect)) {
+          otherRows[orIdx].push(oItem);
+          placedOther = true;
+          break;
+        }
+      }
+      if (!placedOther) {
+        otherRows.push([oItem]);
+      }
+    }
+    for (var ori = 0; ori < otherRows.length; ori++) {
+      finalizeRow('other', otherRows[ori], null);
+    }
+
+    rows.sort(function(a, b) {
+      if (Math.abs(a.top - b.top) > 6) return a.top - b.top;
+      if (a.kind === 'head' && b.kind !== 'head') return -1;
+      if (b.kind === 'head' && a.kind !== 'head') return 1;
+      return a.left - b.left;
+    });
+    return rows;
+  }
+
+  function pickBestItemInRow(targetRow, curRect, cx, fromSingleHead) {
+    var items = targetRow.items;
+    if (items.length === 1) return items[0].el;
+    if (fromSingleHead && targetRow.kind === 'carousel') {
+      return items[0].el;
+    }
+    var bestEl = items[0].el;
+    var bestH = Infinity;
+    for (var i = 0; i < items.length; i++) {
+      var cand = items[i];
+      var hOverlap = Math.min(curRect.right, cand.rect.right) - Math.max(curRect.left, cand.rect.left);
+      var hDist = (hOverlap > 0) ? (Math.abs(cand.cx - cx) * 0.3) : Math.abs(cand.cx - cx);
+      if (hDist < bestH) {
+        bestH = hDist;
+        bestEl = cand.el;
+      }
+    }
+    return bestEl;
+  }
+
   function findNext(dir) {
     if (slidingCarousel) return 'sliding';
     var hasNativeSpring = !!(window.AndroidCompat && window.AndroidCompat.smoothScrollTo);
@@ -1099,107 +1235,68 @@
 
     var curRect = currentEl.getBoundingClientRect();
     var cx = curRect.left + curRect.width / 2;
-    var cy = curRect.top + curRect.height / 2;
     var list = getCandidates();
-    var best = null;
-    var bestScore = Infinity;
-    var curCarousel = currentEl.closest('.pm-ul-carousel-videos, .slick-slider');
+    var rows = buildVisualRows(list);
+
+    var curRowIdx = -1;
+    var curColIdx = -1;
+    for (var ri = 0; ri < rows.length; ri++) {
+      var rItems = rows[ri].items;
+      for (var ci = 0; ci < rItems.length; ci++) {
+        if (rItems[ci].el === currentEl) {
+          curRowIdx = ri;
+          curColIdx = ci;
+          break;
+        }
+      }
+      if (curRowIdx >= 0) break;
+    }
+
+    if (curRowIdx < 0) {
+      return focusInitial() ? 'focused' : 'none';
+    }
+
+    var curRow = rows[curRowIdx];
 
     if (dir === 'left' || dir === 'right') {
-      if (curCarousel) {
-        for (var ci = 0; ci < list.length; ci++) {
-          var cc = list[ci];
-          if (cc.el === currentEl) continue;
-          if (cc.el.closest('.pm-ul-carousel-videos, .slick-slider') !== curCarousel) continue;
-          var cdx = cc.cx - cx;
-          if (dir === 'right' && cdx <= 8) continue;
-          if (dir === 'left' && cdx >= -8) continue;
-          var cdist = Math.abs(cdx);
-          if (cdist < bestScore) { bestScore = cdist; best = cc.el; }
-        }
-        if (best) { setFocus(best, dir); return 'moved'; }
+      var nextCol = curColIdx + (dir === 'right' ? 1 : -1);
+      if (nextCol >= 0 && nextCol < curRow.items.length) {
+        setFocus(curRow.items[nextCol].el, dir);
+        return 'moved';
+      }
+      if (curRow.kind === 'carousel') {
         if (trySlideCarousel(dir)) return 'carousel';
-        return 'edge';
       }
-      var curIsThumb = currentEl.classList.contains('thumbnail');
-      var curInHead = !!currentEl.closest('.pm-section-head');
-      for (var i = 0; i < list.length; i++) {
-        var c = list[i];
-        if (c.el === currentEl) continue;
-        if (curInHead && !c.el.closest('.pm-section-head')) continue;
-        if (curIsThumb && !c.el.classList.contains('thumbnail')) continue;
-        if (!curIsThumb && c.el.classList.contains('thumbnail')) continue;
-        if (!sameRow(curRect, c.rect)) continue;
-        var dx = c.cx - cx;
-        if (dir === 'right' && dx <= 8) continue;
-        if (dir === 'left' && dx >= -8) continue;
-        var dist = Math.abs(dx) + Math.abs(c.cy - cy) * 0.5;
-        if (dist < bestScore) { bestScore = dist; best = c.el; }
-      }
-      if (best) { setFocus(best, dir); return 'moved'; }
       return 'edge';
     }
-    var curInHeadVert = !!currentEl.closest('.pm-section-head');
-    if (curInHeadVert && dir === 'down') {
-      var headCol = currentEl.closest('.col-md-12, .col-md-8, .col-md-4, .row');
-      if (headCol) {
-        var nextCar = headCol.querySelector('.pm-ul-carousel-videos, .slick-slider');
-        if (nextCar) {
-          var carVis = getVisibleCarouselCards(nextCar);
-          if (carVis.length > 0) {
-            setFocus(carVis[0].el, dir);
-            return 'moved';
-          }
-        }
+
+    var stepDir = (dir === 'down') ? 1 : -1;
+    var fromSingleHead = (curRow.kind === 'head' && curRow.items.length === 1);
+    var targetRow = null;
+
+    for (var nextIdx = curRowIdx + stepDir; nextIdx >= 0 && nextIdx < rows.length; nextIdx += stepDir) {
+      var candRow = rows[nextIdx];
+      if (candRow.kind === 'header' || candRow.kind === 'carousel' || candRow.kind === 'head') {
+        targetRow = candRow;
+        break;
+      }
+      var rowOverlap = Math.min(curRect.right, candRow.right) - Math.max(curRect.left, candRow.left);
+      if (rowOverlap > 0 || curRow.kind === 'header' || curRow.kind === 'head' || curRow.kind === 'carousel') {
+        targetRow = candRow;
+        break;
       }
     }
 
-    if (curCarousel && dir === 'up') {
-      var curCarVis = getVisibleCarouselCards(curCarousel);
-      if (curCarVis.length > 0 && curCarVis[0].el === currentEl) {
-        var carCol = curCarousel.closest('.col-md-12, .row');
-        if (carCol) {
-          var headLink = carCol.querySelector('.pm-section-head a[href]');
-          if (headLink && isVisible(headLink)) {
-            setFocus(headLink, dir);
-            return 'moved';
-          }
-        }
+    if (!targetRow && curRowIdx + stepDir >= 0 && curRowIdx + stepDir < rows.length) {
+      targetRow = rows[curRowIdx + stepDir];
+    }
+
+    if (targetRow) {
+      var pick = pickBestItemInRow(targetRow, curRect, cx, fromSingleHead);
+      if (pick) {
+        setFocus(pick, dir);
+        return 'moved';
       }
-    }
-
-    var rowCandidates = [];
-    for (var j = 0; j < list.length; j++) {
-      var c2 = list[j];
-      if (c2.el === currentEl) continue;
-      if (sameRow(curRect, c2.rect)) continue;
-      if (curCarousel && c2.el.closest('.pm-ul-carousel-videos, .slick-slider') === curCarousel) continue;
-      var dy = c2.cy - cy;
-      if (dir === 'down' && dy <= 12) continue;
-      if (dir === 'up' && dy >= -12) continue;
-      var vGap = (dir === 'down') ? Math.max(0, c2.rect.top - curRect.bottom) : Math.max(0, curRect.top - c2.rect.bottom);
-      rowCandidates.push({ item: c2, vDist: vGap + Math.abs(dy) * 0.15 });
-    }
-
-    if (rowCandidates.length > 0) {
-      rowCandidates.sort(function(a, b) { return a.vDist - b.vDist; });
-      var nearestRowY = rowCandidates[0].item.cy;
-      var nearestRowRect = rowCandidates[0].item.rect;
-      var nearestIsThumb = rowCandidates[0].item.el.classList.contains('thumbnail');
-      var bestH = Infinity;
-      for (var k = 0; k < rowCandidates.length; k++) {
-        var cand = rowCandidates[k].item;
-        if (nearestIsThumb !== cand.el.classList.contains('thumbnail')) continue;
-        if (!sameRow(nearestRowRect, cand.rect) && Math.abs(cand.cy - nearestRowY) > 65) continue;
-        var hOverlap = Math.min(curRect.right, cand.rect.right) - Math.max(curRect.left, cand.rect.left);
-        var hDist = (hOverlap > 0) ? (Math.abs(cand.cx - cx) * 0.3) : Math.abs(cand.cx - cx);
-        if (hDist < bestH) { bestH = hDist; best = cand.el; }
-      }
-    }
-
-    if (best) {
-      setFocus(best, dir);
-      return 'moved';
     }
 
     var step = Math.round(getViewportHeight() * 0.5);

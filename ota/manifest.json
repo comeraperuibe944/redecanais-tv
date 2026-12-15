@@ -1,13 +1,13 @@
 {
-  "webVersion": 4,
-  "configSha256": "3701bd1df5a1c22320d4978e84716cf7aa92b97f9c2715f8af5923ec6bbe14f0",
+  "webVersion": 5,
+  "configSha256": "4fdb96bc8d0a8a3ead781155c40da29864356f84e75b54d1d91e35b1b02d9a73",
   "cssSha256": "dd6c9de1c3e4bc60bb7c9c6a4a06e143605bfae43aacc2d2a40f24d58f5e8aec",
-  "jsSha256": "8c0098fff9bf2ad1e6d7716f5e20760f0b06ba731c5d0aaf4489d9cfa778c891",
+  "jsSha256": "f1597681396f35f5a3050c9b9999dbf1bf08612f193799c8886c5e742122e187",
   "dexVersion": 1,
   "dexSha256": "2d9e6d606a602666f0f3dd9a7e6af980dfedb0fb55f0075ac0aff49c704b6f0b",
   "dexSig": "A+fY4JMXosagWWHnCI5l8ypWsPHF+ltcl+/AG1HtQTxX44W2XWbtbhgZRK55RQbW4EOdpm0wFNFHB1cfICpHkp9TQjxUgMovi/XkpoDZ7554ChpegPAYJMeieNfYx+m+Rz4y1aqaGTnPYDvxuDJ0fOjC80rjTQXqzrMlNNja/AVdmWhtdI3QD4U42mvv6ep0tiOo0La7fYu/ypNRA8z0OFJBRScl8yrURgN02nx80pqBlJg1QikT/4GJU1A6UvZnW61eP07rQmj29Y5eJsSF/QkXe6sAg9Plowq5uwZQTRl8Ac3ilI0KFHnvsBvsvQ2Kv8KjNtev8iaNbYFDNcqqsQ==",
   "minShellVersion": 1,
   "apkUrl": "https://github.com/comeraperuibe944/redecanais-tv/releases/latest/download/redecanais.apk",
   "apkSha256": "",
-  "manifestSig": "LipkGijLLWHrpIECm+ywqyHktWGjGGYZVzmb3Z4siOp+a/Dz3cB3HO66TqZqy//IOtVo/IjLS/AqhSrWpGyt2U55DPtz33q0yuHcwGMO92PfewpQNbfq2+z0JJP3xb32Ys2Tgh6FK1Jkme+tyHtc/t9TpjeEHsBvKUf0GmQzd+iXhWmvyfXbXouN19IhtHdXtY7/PSnmRcfABc6J+S25K97BJ2Y7nzKYHPfCz3cvsmdsNcCqJV3DwyFaj6sWK5OSuEXmU1kHOHO35b1lC7pxPPeLoneyGx8QfiyRvdJlu026wu0XfjEJi5wEAY0qGeFE880DsNcWba8ku6j1aX7RSw=="
+  "manifestSig": "Sw/0/VSZXq8k47m1tWcQnwIyRutI2JjmRJ88jD83/Ba390ZBz1FCysxHjvdefm3vRIFCkJb6P1HusiYRGYI4XaKSUM9GRf66NgF2m7/X+Pai4F1PbQaPgFzGc0uG1Q68uU93yakeR36MAyE8CmUwfbHTMippYoiiQPZHT+08vch19fr+tBOkMYOSQKVpYm/D/BQqOiG0Hu6c1zYqr4cqUdq4+b0GWrts0g7ba8Q5Kjcpg9CIE8JJqS+4GScbz08FM+8LlF62H5z6gEYZVEXaKDalOCtlXEkT197oyNLFTimyAnLuglJed5eNmV2dt/leBlvfybpf2bWezmaEgARQJg=="
 }
