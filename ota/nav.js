@@ -1570,7 +1570,11 @@
             }
             stPendingDownSec = curSec;
             stPendingDownAt = Date.now();
-            stScheduleEnsureRows((curCatIdx >= 0 ? curCatIdx : 0) + 3);
+            if (window.__rcStremioEnsureRows) {
+              window.__rcStremioEnsureRows((curCatIdx >= 0 ? curCatIdx : 0) + 1);
+            } else {
+              stScheduleEnsureRows((curCatIdx >= 0 ? curCatIdx : 0) + 1);
+            }
             return 'edge';
           }
         }
@@ -2453,7 +2457,10 @@
     var c = ST_CATALOGS[idx];
     if (!c) return;
     if (stCatalogData[c.id]) {
-      stRenderCatalogRow(c.id, stCatalogData[c.id]);
+      var existingTrack = document.getElementById('rc-st-track-' + c.id);
+      if (existingTrack && !existingTrack.__rcRendered) {
+        stRenderCatalogRow(c.id, stCatalogData[c.id]);
+      }
       return;
     }
     if (stCatalogFetched[c.id]) return;
@@ -2769,15 +2776,27 @@
     } catch (e) {}
     var arr = [];
     try { arr = JSON.parse(raw); } catch (e2) { arr = []; }
+    var hadCurFocus = !!(currentEl && track.contains(currentEl));
+    var curFocusIdx = (hadCurFocus && typeof currentEl.__rcIdx === 'number') ? currentEl.__rcIdx : 0;
+    var hadLastBoard = !!(stLastBoardCard && track.contains(stLastBoardCard));
+    var lastBoardIdx = (hadLastBoard && typeof stLastBoardCard.__rcIdx === 'number') ? stLastBoardCard.__rcIdx : 0;
+    var hadPrevFocus = !!(stPrevFocusEl && track.contains(stPrevFocusEl));
+    var prevFocusIdx = (hadPrevFocus && typeof stPrevFocusEl.__rcIdx === 'number') ? stPrevFocusEl.__rcIdx : 0;
     var inner = stEnsureTrackInner(track);
     if (!Array.isArray(arr) || arr.length === 0) {
       sec.style.display = 'none';
       inner.innerHTML = '';
       track.__rcScrollX = 0;
+      track.__rcLastFocusCard = null;
       track.__rcGeomEpoch = 0;
       track.__rcCardCount = 0;
       inner.style.transform = 'translate3d(0, 0, 0)';
+      if (hadLastBoard) stLastBoardCard = null;
+      if (hadPrevFocus) stPrevFocusEl = null;
       candCache = null;
+      if (hadCurFocus && !isStremioModalOpen()) {
+        focusInitial();
+      }
       return;
     }
     var frag = document.createDocumentFragment();
@@ -2795,14 +2814,50 @@
     inner.style.transform = 'translate3d(0, 0, 0)';
     sec.style.display = 'block';
     candCache = null;
+    if (hadCurFocus || hadLastBoard || hadPrevFocus) {
+      var newCards = inner.children;
+      if (newCards && newCards.length > 0) {
+        if (hadCurFocus) {
+          var restoredCur = newCards[Math.max(0, Math.min(newCards.length - 1, curFocusIdx))];
+          if (restoredCur) {
+            currentEl = restoredCur;
+            restoredCur.setAttribute('data-rc-focus', '1');
+            stLastBoardCard = restoredCur;
+            track.__rcLastFocusCard = restoredCur;
+            if (window.__rcStremioOnCardFocus) {
+              window.__rcStremioOnCardFocus(restoredCur, '');
+            }
+          }
+        } else if (hadLastBoard) {
+          var restoredLast = newCards[Math.max(0, Math.min(newCards.length - 1, lastBoardIdx))];
+          if (restoredLast) {
+            stLastBoardCard = restoredLast;
+            track.__rcLastFocusCard = restoredLast;
+          }
+        }
+        if (hadPrevFocus) {
+          var restoredPrev = newCards[Math.max(0, Math.min(newCards.length - 1, prevFocusIdx))];
+          stPrevFocusEl = restoredPrev || null;
+        }
+      }
+    }
   }
 
   function stRenderCatalogRow(rowId, metas) {
     var track = document.getElementById('rc-st-track-' + rowId);
     if (!track) return;
     var sec = track.closest('.rc-st-section');
+    var hadCurFocus = !!(currentEl && track.contains(currentEl));
+    var curFocusIdx = (hadCurFocus && typeof currentEl.__rcIdx === 'number') ? currentEl.__rcIdx : 0;
+    var hadLastBoard = !!(stLastBoardCard && track.contains(stLastBoardCard));
+    var lastBoardIdx = (hadLastBoard && typeof stLastBoardCard.__rcIdx === 'number') ? stLastBoardCard.__rcIdx : 0;
+    var hadPrevFocus = !!(stPrevFocusEl && track.contains(stPrevFocusEl));
+    var prevFocusIdx = (hadPrevFocus && typeof stPrevFocusEl.__rcIdx === 'number') ? stPrevFocusEl.__rcIdx : 0;
     var inner = stEnsureTrackInner(track);
     if (!Array.isArray(metas) || metas.length === 0) {
+      track.__rcRendered = true;
+      if (hadPrevFocus) stPrevFocusEl = null;
+      if (hadLastBoard) stLastBoardCard = null;
       if (sec) {
         sec.style.display = 'none';
         if (typeof sec.__rcCatIdx === 'number' && sec.__rcCatIdx >= 0 && window.__rcStremioEnsureRows) {
@@ -2810,6 +2865,9 @@
         }
       }
       candCache = null;
+      if (hadCurFocus && !isStremioModalOpen()) {
+        focusInitial();
+      }
       return;
     }
     var frag = document.createDocumentFragment();
@@ -2824,12 +2882,41 @@
     track.__rcLastFocusCard = null;
     track.__rcGeomEpoch = 0;
     track.__rcCardCount = metas.length;
+    track.__rcRendered = true;
     inner.style.transform = 'translate3d(0, 0, 0)';
     if (sec) {
       sec.__rcParked = false;
       sec.style.display = 'block';
     }
     candCache = null;
+
+    if (hadCurFocus || hadLastBoard || hadPrevFocus) {
+      var newCards = inner.children;
+      if (newCards && newCards.length > 0) {
+        if (hadCurFocus) {
+          var restoredCur = newCards[Math.max(0, Math.min(newCards.length - 1, curFocusIdx))];
+          if (restoredCur) {
+            currentEl = restoredCur;
+            restoredCur.setAttribute('data-rc-focus', '1');
+            stLastBoardCard = restoredCur;
+            track.__rcLastFocusCard = restoredCur;
+            if (window.__rcStremioOnCardFocus) {
+              window.__rcStremioOnCardFocus(restoredCur, '');
+            }
+          }
+        } else if (hadLastBoard) {
+          var restoredLast = newCards[Math.max(0, Math.min(newCards.length - 1, lastBoardIdx))];
+          if (restoredLast) {
+            stLastBoardCard = restoredLast;
+            track.__rcLastFocusCard = restoredLast;
+          }
+        }
+        if (hadPrevFocus) {
+          var restoredPrev = newCards[Math.max(0, Math.min(newCards.length - 1, prevFocusIdx))];
+          stPrevFocusEl = restoredPrev || null;
+        }
+      }
+    }
 
     if (stPendingDownSec && (Date.now() - stPendingDownAt) < 2500
         && currentEl && currentEl.closest && currentEl.closest('.rc-st-section') === stPendingDownSec) {
