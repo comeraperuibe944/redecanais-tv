@@ -1121,9 +1121,14 @@
         if (trySlideCarousel(dir)) return 'carousel';
         return 'edge';
       }
+      var curIsThumb = currentEl.classList.contains('thumbnail');
+      var curInHead = !!currentEl.closest('.pm-section-head');
       for (var i = 0; i < list.length; i++) {
         var c = list[i];
         if (c.el === currentEl) continue;
+        if (curInHead && !c.el.closest('.pm-section-head')) continue;
+        if (curIsThumb && !c.el.classList.contains('thumbnail')) continue;
+        if (!curIsThumb && c.el.classList.contains('thumbnail')) continue;
         if (!sameRow(curRect, c.rect)) continue;
         var dx = c.cx - cx;
         if (dir === 'right' && dx <= 8) continue;

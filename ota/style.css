@@ -164,9 +164,9 @@ body {
 }
 
 .thumbnail[data-rc-focus="1"] {
-  border: 3px solid #ffffff !important;
-  outline: 4px solid #1e90ff !important;
-  outline-offset: 1px !important;
+  border: 4px solid #1e90ff !important;
+  box-shadow: inset 0 0 0 2px #ffffff, 0 0 12px rgba(30, 144, 255, 0.75) !important;
+  outline: none !important;
   position: relative !important;
   z-index: 900 !important;
 }
