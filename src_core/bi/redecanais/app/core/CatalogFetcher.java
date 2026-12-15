@@ -44,6 +44,20 @@ public final class CatalogFetcher {
         }
     }
 
+    public void clearCache() {
+        try {
+            File[] files = cacheDir.listFiles();
+            if (files != null) {
+                for (int i = 0; i < files.length; i++) {
+                    if (files[i] != null && files[i].getName().endsWith(".json")) {
+                        files[i].delete();
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
     public void fetchAsync(final String rowId, final String primaryUrl, final String fallbackUrl, final Callback callback) {
         executor.execute(new Runnable() {
             @Override

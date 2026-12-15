@@ -269,7 +269,7 @@
       var toHide = [];
       for (var k = 0; k < bodyChildren.length; k++) {
         var ch = bodyChildren[k];
-        if (ch.id === 'myNavmenu' || ch.id === 'content' || ch.id === 'rcPw' || ch.id === 'rc-stremio-home' || ch.id === 'rc-st-search-modal' || ch.id === 'rc-st-picker-modal' || ch.tagName === 'HEADER' || ch.tagName === 'SCRIPT' || ch.tagName === 'STYLE') continue;
+        if (ch.id === 'myNavmenu' || ch.id === 'content' || ch.id === 'rcPw' || ch.id === 'rc-stremio-home' || ch.id === 'rc-st-search-modal' || ch.id === 'rc-st-picker-modal' || ch.id === 'rc-st-settings-modal' || ch.tagName === 'HEADER' || ch.tagName === 'SCRIPT' || ch.tagName === 'STYLE') continue;
         var cs = window.getComputedStyle(ch);
         if (cs && cs.position === 'fixed' && parseInt(cs.zIndex || '0', 10) >= 9999) {
           var r = ch.getBoundingClientRect();
@@ -410,6 +410,13 @@
     if (searchModal && searchModal.style.display !== 'none') {
       var sItems = searchModal.querySelectorAll('.rc-st-btn, .rc-st-key');
       for (var si = 0; si < sItems.length; si++) add(sItems[si]);
+      return list;
+    }
+
+    var settingsModal = document.getElementById('rc-st-settings-modal');
+    if (settingsModal && settingsModal.style.display !== 'none') {
+      var stgItems = settingsModal.querySelectorAll('.rc-st-set-row, .rc-st-btn');
+      for (var sgi = 0; sgi < stgItems.length; sgi++) add(stgItems[sgi]);
       return list;
     }
 
@@ -1337,6 +1344,12 @@
     var curRow = rows[curRowIdx];
 
     if (dir === 'left' || dir === 'right') {
+      if (currentEl && currentEl.classList && currentEl.classList.contains('rc-st-set-row')) {
+        if (window.__rcStremioCycleSetting) {
+          window.__rcStremioCycleSetting(currentEl, dir === 'right' ? 1 : -1);
+        }
+        return 'moved';
+      }
       var nextCol = curColIdx + (dir === 'right' ? 1 : -1);
       if (nextCol >= 0 && nextCol < curRow.items.length) {
         setFocus(curRow.items[nextCol].el, dir);
@@ -1587,6 +1600,66 @@
   var stLastBoardCard = null;
   var stResolveSeq = 0;
   var stModalClosedAt = 0;
+  var stSettings = null;
+  var stActionFeedback = {};
+
+  function stLoadSettings() {
+    var defs = {
+      uiScale: 'md',
+      fontScale: 'md',
+      showImdb: false,
+      defaultHome: 'stremio',
+      autoPlaySingle: true
+    };
+    try {
+      var raw = localStorage.getItem('rc_st_settings_v1');
+      if (raw) {
+        var parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+          if (parsed.uiScale) defs.uiScale = parsed.uiScale;
+          if (parsed.fontScale) defs.fontScale = parsed.fontScale;
+          if (typeof parsed.showImdb === 'boolean') defs.showImdb = parsed.showImdb;
+          if (parsed.defaultHome) defs.defaultHome = parsed.defaultHome;
+          if (typeof parsed.autoPlaySingle === 'boolean') defs.autoPlaySingle = parsed.autoPlaySingle;
+        }
+      }
+    } catch (e) {}
+    stSettings = defs;
+    return defs;
+  }
+
+  function stSaveSettings() {
+    if (!stSettings) return;
+    try {
+      localStorage.setItem('rc_st_settings_v1', JSON.stringify(stSettings));
+    } catch (e) {}
+  }
+
+  function stApplySettings() {
+    if (!stSettings) stLoadSettings();
+    var docEl = document.documentElement;
+    if (!docEl) return;
+    docEl.classList.remove('rc-scale-sm', 'rc-scale-md', 'rc-scale-lg', 'rc-scale-xl');
+    docEl.classList.remove('rc-font-md', 'rc-font-lg', 'rc-font-xl');
+    docEl.classList.add('rc-scale-' + (stSettings.uiScale || 'md'));
+    docEl.classList.add('rc-font-' + (stSettings.fontScale || 'md'));
+    if (stSettings.showImdb) {
+      docEl.classList.add('rc-show-imdb');
+    } else {
+      docEl.classList.remove('rc-show-imdb');
+    }
+    candCache = null;
+  }
+
+  function stClassicForced() {
+    try {
+      var sess = sessionStorage.getItem('rc_classic_home');
+      if (sess === '1') return true;
+      if (sess === '0') return false;
+    } catch (e) {}
+    if (!stSettings) stLoadSettings();
+    return stSettings.defaultHome === 'classic';
+  }
 
   function stIsHomePage() {
     try {
@@ -1597,10 +1670,6 @@
       if (search.indexOf('keywords=') !== -1 || search.indexOf('cat=') !== -1 || search.indexOf('vid=') !== -1) return false;
       return true;
     } catch (e) { return false; }
-  }
-
-  function stClassicForced() {
-    try { return sessionStorage.getItem('rc_classic_home') === '1'; } catch (e) { return false; }
   }
 
   function stEscapeHtml(s) {
@@ -1706,6 +1775,11 @@
       progFill.style.width = pct + '%';
       progBg.appendChild(progFill);
       wrap.appendChild(progBg);
+    } else if (item.imdbRating) {
+      var imdbTag = document.createElement('div');
+      imdbTag.className = 'rc-st-imdb-tag';
+      imdbTag.textContent = 'IMDb ' + item.imdbRating;
+      wrap.appendChild(imdbTag);
     }
 
     card.appendChild(wrap);
@@ -1772,6 +1846,7 @@
 
   function stBuildHomeDom() {
     if (document.getElementById('rc-stremio-home')) return;
+    stApplySettings();
     var root = document.createElement('div');
     root.id = 'rc-stremio-home';
 
@@ -1779,26 +1854,30 @@
     rail.id = 'rc-st-rail';
     rail.innerHTML =
       '<div class="rc-st-brand-mark">' +
-        '<svg width="30" height="30" viewBox="0 0 32 32" fill="none">' +
+        '<svg width="36" height="36" viewBox="0 0 32 32" fill="none">' +
           '<path d="M16 2L30 16L16 30L2 16L16 2Z" fill="#7B5BF5"/>' +
           '<path d="M13 10.5L22 16L13 21.5V10.5Z" fill="#FFFFFF"/>' +
         '</svg>' +
       '</div>' +
       '<button type="button" class="rc-st-rail-btn is-active" data-rc-st-action="rail-home">' +
-        '<svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg>' +
+        '<svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor"><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg>' +
         '<span class="rc-st-rail-tip">In\u00edcio</span>' +
       '</button>' +
       '<button type="button" class="rc-st-rail-btn" data-rc-st-action="open-search">' +
-        '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>' +
+        '<svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>' +
         '<span class="rc-st-rail-tip">Buscar</span>' +
       '</button>' +
       '<button type="button" class="rc-st-rail-btn" data-rc-st-action="open-tv">' +
-        '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="14" rx="2" ry="2"/><polyline points="17 2 12 7 7 2"/></svg>' +
+        '<svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="14" rx="2" ry="2"/><polyline points="17 2 12 7 7 2"/></svg>' +
         '<span class="rc-st-rail-tip">Canais TV</span>' +
       '</button>' +
       '<button type="button" class="rc-st-rail-btn" data-rc-st-action="classic-home">' +
-        '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>' +
+        '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>' +
         '<span class="rc-st-rail-tip">Site Original</span>' +
+      '</button>' +
+      '<button type="button" class="rc-st-rail-btn" data-rc-st-action="open-settings">' +
+        '<svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>' +
+        '<span class="rc-st-rail-tip">Configura\u00e7\u00f5es</span>' +
       '</button>';
     root.appendChild(rail);
 
@@ -1808,10 +1887,12 @@
     var topbar = document.createElement('div');
     topbar.className = 'rc-st-topbar';
     topbar.innerHTML =
-      '<button type="button" class="rc-st-search-pill" data-rc-st-action="open-search">' +
-        '<span>Buscar filmes ou s\u00e9ries...</span>' +
-        '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>' +
-      '</button>';
+      '<div role="button" class="rc-st-search-pill" data-rc-st-action="open-search">' +
+        '<span class="rc-st-search-pill-text">Buscar filmes ou s\u00e9ries...</span>' +
+        '<span class="rc-st-search-pill-icon">' +
+          '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>' +
+        '</span>' +
+      '</div>';
     main.appendChild(topbar);
 
     var cwSec = document.createElement('div');
@@ -1852,6 +1933,11 @@
       }
     }
     candCache = null;
+    try {
+      if (window.AndroidCompat && window.AndroidCompat.onStremioHomeReady) {
+        window.AndroidCompat.onStremioHomeReady();
+      }
+    } catch (eR) {}
     setTimeout(function() {
       if (document.documentElement.classList.contains('rc-stremio-active')) {
         focusInitial();
@@ -2217,6 +2303,236 @@
     }
   }
 
+  function stGetNativeThresholds() {
+    var obj = { minMinutes: 3, completePct: 80 };
+    try {
+      if (window.AndroidCompat && window.AndroidCompat.getWatchThresholdsJson) {
+        var parsed = JSON.parse(window.AndroidCompat.getWatchThresholdsJson() || '{}');
+        if (parsed && parsed.minMinutes) obj.minMinutes = parsed.minMinutes;
+        if (parsed && parsed.completePct) obj.completePct = parsed.completePct;
+      }
+    } catch (e) {}
+    return obj;
+  }
+
+  function stLabelForScale(val) {
+    if (val === 'sm') return 'Compacto';
+    if (val === 'lg') return 'Grande';
+    if (val === 'xl') return 'Extra Grande';
+    return 'Padr\u00e3o TV';
+  }
+
+  function stLabelForFont(val) {
+    if (val === 'lg') return 'Grande';
+    if (val === 'xl') return 'Muito Grande';
+    return 'Normal';
+  }
+
+  function stRenderSettingsRows(focusKey) {
+    var modal = document.getElementById('rc-st-settings-modal');
+    if (!modal) return;
+    if (!stSettings) stLoadSettings();
+    var th = stGetNativeThresholds();
+
+    var rows = [
+      {
+        key: 'uiScale',
+        label: 'Tamanho da Interface',
+        desc: 'Ajusta o tamanho dos p\u00f4steres, barras e espa\u00e7amentos na tela',
+        val: stLabelForScale(stSettings.uiScale)
+      },
+      {
+        key: 'fontScale',
+        label: 'Tamanho das Letras',
+        desc: 'Aumenta os t\u00edtulos dos filmes, fileiras e menus',
+        val: stLabelForFont(stSettings.fontScale)
+      },
+      {
+        key: 'showImdb',
+        label: 'Nota IMDb nos P\u00f4steres',
+        desc: 'Exibe a nota do IMDb discretamente no canto do p\u00f4ster',
+        val: stSettings.showImdb ? 'Ativado' : 'Desativado'
+      },
+      {
+        key: 'defaultHome',
+        label: 'Tela Inicial Padr\u00e3o',
+        desc: 'Define qual tela abre ao iniciar o aplicativo',
+        val: stSettings.defaultHome === 'classic' ? 'Site Original' : 'Cat\u00e1logo Stremio'
+      },
+      {
+        key: 'minWatch',
+        label: 'Toler\u00e2ncia "Continuar Assistindo"',
+        desc: 'Tempo m\u00ednimo assistido antes de salvar na fila',
+        val: th.minMinutes + ' min'
+      },
+      {
+        key: 'completePct',
+        label: 'Concluir V\u00eddeo Automaticamente',
+        desc: 'Remove de Continuar Assistindo ao atingir esta porcentagem',
+        val: th.completePct + '%'
+      },
+      {
+        key: 'autoPlaySingle',
+        label: 'Abrir Resultado \u00danico Automaticamente',
+        desc: 'Pula a lista quando houver apenas uma correspond\u00eancia exata',
+        val: stSettings.autoPlaySingle !== false ? 'Ativado' : 'Sempre perguntar'
+      },
+      {
+        key: 'clearHistory',
+        label: 'Limpar "Continuar Assistindo"',
+        desc: 'Remove todos os itens salvos na sua fila de retomada',
+        val: stActionFeedback.clearHistory || 'Limpar'
+      },
+      {
+        key: 'refreshCatalogs',
+        label: 'Atualizar Cat\u00e1logos Agora',
+        desc: 'Limpa o cache e baixa as recomenda\u00e7\u00f5es mais recentes',
+        val: stActionFeedback.refreshCatalogs || 'Atualizar'
+      }
+    ];
+
+    var rowsHtml = '<div class="rc-st-set-list">';
+    for (var i = 0; i < rows.length; i++) {
+      var r = rows[i];
+      rowsHtml +=
+        '<div class="rc-st-set-row" data-rc-st-action="setting-row" data-st-setting="' + r.key + '">' +
+          '<div class="rc-st-set-info">' +
+            '<div class="rc-st-set-label">' + stEscapeHtml(r.label) + '</div>' +
+            '<div class="rc-st-set-desc">' + stEscapeHtml(r.desc) + '</div>' +
+          '</div>' +
+          '<div class="rc-st-set-val">' + stEscapeHtml(r.val) + '</div>' +
+        '</div>';
+    }
+    rowsHtml += '</div>';
+
+    var otaLabel = '';
+    try {
+      if (window.AndroidCompat && window.AndroidCompat.getOtaVersionLabel) {
+        otaLabel = window.AndroidCompat.getOtaVersionLabel() || '';
+      }
+    } catch (eOta) {}
+    var footerText = 'Dom\u00ednio ativo: ' + (location.host || 'redecanais') + (otaLabel ? ('   |   Vers\u00e3o: ' + otaLabel) : '');
+
+    modal.innerHTML =
+      '<div class="rc-st-modal-box">' +
+        '<h2 class="rc-st-modal-title">Configura\u00e7\u00f5es</h2>' +
+        '<p class="rc-st-modal-sub">Use OK ou as setas Esquerda/Direita para alterar as op\u00e7\u00f5es.</p>' +
+        rowsHtml +
+        '<div class="rc-st-modal-actions" style="margin-top:16px;">' +
+          '<button type="button" class="rc-st-btn rc-st-btn-primary" data-rc-st-action="close-settings">Fechar</button>' +
+        '</div>' +
+        '<div class="rc-st-set-footer">' + stEscapeHtml(footerText) + '</div>' +
+      '</div>';
+
+    candCache = null;
+    var target = focusKey ? modal.querySelector('.rc-st-set-row[data-st-setting="' + focusKey + '"]') : null;
+    if (!target) target = modal.querySelector('.rc-st-set-row');
+    if (target) setFocus(target, '');
+  }
+
+  function stCycleSettingRow(rowEl, step) {
+    var key = rowEl ? rowEl.getAttribute('data-st-setting') : '';
+    if (!key) return;
+    if (!stSettings) stLoadSettings();
+    step = step || 1;
+
+    function nextInArray(arr, cur) {
+      var idx = arr.indexOf(cur);
+      if (idx < 0) idx = 0;
+      return arr[(idx + step + arr.length) % arr.length];
+    }
+
+    if (key === 'uiScale') {
+      stSettings.uiScale = nextInArray(['sm', 'md', 'lg', 'xl'], stSettings.uiScale);
+      stSaveSettings();
+      stApplySettings();
+    } else if (key === 'fontScale') {
+      stSettings.fontScale = nextInArray(['md', 'lg', 'xl'], stSettings.fontScale);
+      stSaveSettings();
+      stApplySettings();
+    } else if (key === 'showImdb') {
+      stSettings.showImdb = !stSettings.showImdb;
+      stSaveSettings();
+      stApplySettings();
+    } else if (key === 'defaultHome') {
+      stSettings.defaultHome = (stSettings.defaultHome === 'classic') ? 'stremio' : 'classic';
+      stSaveSettings();
+    } else if (key === 'minWatch') {
+      var th = stGetNativeThresholds();
+      var nextMin = nextInArray([1, 3, 5], th.minMinutes);
+      try {
+        if (window.AndroidCompat && window.AndroidCompat.setWatchThresholds) {
+          window.AndroidCompat.setWatchThresholds(nextMin, th.completePct);
+        }
+      } catch (e1) {}
+    } else if (key === 'completePct') {
+      var th2 = stGetNativeThresholds();
+      var nextPct = nextInArray([75, 80, 90], th2.completePct);
+      try {
+        if (window.AndroidCompat && window.AndroidCompat.setWatchThresholds) {
+          window.AndroidCompat.setWatchThresholds(th2.minMinutes, nextPct);
+        }
+      } catch (e2) {}
+    } else if (key === 'autoPlaySingle') {
+      stSettings.autoPlaySingle = !(stSettings.autoPlaySingle !== false);
+      stSaveSettings();
+    } else if (key === 'clearHistory') {
+      try {
+        if (window.AndroidCompat && window.AndroidCompat.clearWatchHistory) {
+          window.AndroidCompat.clearWatchHistory();
+        }
+      } catch (e3) {}
+      stRenderContinueWatching();
+      stActionFeedback.clearHistory = 'Limpo!';
+    } else if (key === 'refreshCatalogs') {
+      try {
+        if (window.AndroidCompat && window.AndroidCompat.clearCatalogCache) {
+          window.AndroidCompat.clearCatalogCache();
+        }
+      } catch (e4) {}
+      stCatalogData = {};
+      for (var j = 0; j < ST_CATALOGS.length; j++) {
+        var c = ST_CATALOGS[j];
+        if (window.AndroidCompat && window.AndroidCompat.fetchStremioCatalog) {
+          window.AndroidCompat.fetchStremioCatalog(c.id, c.primary, c.fallback);
+        }
+      }
+      stActionFeedback.refreshCatalogs = 'Atualizando...';
+    }
+
+    stRenderSettingsRows(key);
+  }
+
+  window.__rcStremioCycleSetting = stCycleSettingRow;
+
+  function stOpenSettingsModal() {
+    if (currentEl && currentEl.classList && (currentEl.classList.contains('rc-st-card') || currentEl.classList.contains('rc-st-search-pill') || currentEl.classList.contains('rc-st-rail-btn'))) {
+      stPrevFocusEl = currentEl;
+    }
+    stActionFeedback = {};
+    var modal = document.getElementById('rc-st-settings-modal');
+    if (!modal) {
+      modal = document.createElement('div');
+      modal.id = 'rc-st-settings-modal';
+      modal.className = 'rc-st-modal-backdrop';
+      document.body.appendChild(modal);
+    }
+    modal.style.display = 'flex';
+    stRenderSettingsRows(null);
+  }
+
+  function stCloseSettingsModal() {
+    var modal = document.getElementById('rc-st-settings-modal');
+    if (modal) modal.style.display = 'none';
+    stModalClosedAt = Date.now();
+    candCache = null;
+    if (stPrevFocusEl && stPrevFocusEl.isConnected && isVisible(stPrevFocusEl)) {
+      setFocus(stPrevFocusEl, '');
+    } else {
+      focusInitial();
+    }
+  }
+
   function stInjectClassicRestoreButton() {
     if (document.getElementById('rc-st-restore-btn')) return;
     var hdr = document.querySelector('header.pm-top-head, header, #content .pm-section-head');
@@ -2230,6 +2546,11 @@
     btn.textContent = 'Voltar para Cat\u00e1logo Stremio';
     hdr.insertBefore(btn, hdr.firstChild);
     candCache = null;
+    try {
+      if (window.AndroidCompat && window.AndroidCompat.onStremioHomeReady) {
+        window.AndroidCompat.onStremioHomeReady();
+      }
+    } catch (eR2) {}
   }
 
   function stSyncWatchPageMeta() {
@@ -2308,6 +2629,11 @@
       stCloseSearchModal();
       return true;
     }
+    var settings = document.getElementById('rc-st-settings-modal');
+    if (settings && settings.style.display !== 'none') {
+      stCloseSettingsModal();
+      return true;
+    }
     return false;
   };
 
@@ -2317,12 +2643,13 @@
     if (!action) return false;
 
     if (action === 'open-catalog-item') {
+      if (!stSettings) stLoadSettings();
       stResolveAndPlay(
         el.getAttribute('data-st-title') || '',
         el.getAttribute('data-st-type') || 'movie',
         el.getAttribute('data-st-bg') || el.getAttribute('data-st-poster') || '',
         el.getAttribute('data-st-year') || '',
-        true
+        stSettings.autoPlaySingle !== false
       );
       return true;
     }
@@ -2409,6 +2736,18 @@
       if (firstCard) setFocus(firstCard, 'init');
       return true;
     }
+    if (action === 'open-settings') {
+      stOpenSettingsModal();
+      return true;
+    }
+    if (action === 'close-settings') {
+      stCloseSettingsModal();
+      return true;
+    }
+    if (action === 'setting-row') {
+      stCycleSettingRow(el, 1);
+      return true;
+    }
     if (action === 'classic-home') {
       try { sessionStorage.setItem('rc_classic_home', '1'); } catch (eS) {}
       var stHome = document.getElementById('rc-stremio-home');
@@ -2421,7 +2760,7 @@
       return true;
     }
     if (action === 'stremio-home') {
-      try { sessionStorage.removeItem('rc_classic_home'); } catch (eS2) {}
+      try { sessionStorage.setItem('rc_classic_home', '0'); } catch (eS2) {}
       var rb = document.getElementById('rc-st-restore-btn');
       if (rb) rb.remove();
       stBuildHomeDom();

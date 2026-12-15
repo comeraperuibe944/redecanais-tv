@@ -1,6 +1,7 @@
 package bi.redecanais.app.core;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.net.Uri;
 import android.util.Log;
 
@@ -22,16 +23,24 @@ import java.util.List;
 public final class WatchHistoryStore {
     private static final String TAG = "RcWatchHistory";
     private static final String FILE_NAME = "watch_history.json";
+    private static final String PREFS_NAME = "rc_watch_prefs";
+    private static final String KEY_MIN_WATCH_MIN = "min_watch_minutes";
+    private static final String KEY_COMPLETE_PCT = "complete_pct";
     private static final int MAX_ITEMS = 30;
-    private static final double COMPLETION_RATIO = 0.80d;
     private static final long RESUME_REWIND_MS = 5000L;
 
     private final File storageFile;
+    private final SharedPreferences prefs;
     private final Object lock = new Object();
     private final List<JSONObject> items = new ArrayList<JSONObject>();
+    private volatile int minWatchMinutes = 3;
+    private volatile int completePct = 80;
 
     public WatchHistoryStore(Context context) {
         this.storageFile = new File(context.getFilesDir(), FILE_NAME);
+        this.prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        this.minWatchMinutes = Math.max(1, Math.min(10, prefs.getInt(KEY_MIN_WATCH_MIN, 3)));
+        this.completePct = Math.max(60, Math.min(95, prefs.getInt(KEY_COMPLETE_PCT, 80)));
         loadFromDisk();
     }
 
@@ -41,6 +50,38 @@ public final class WatchHistoryStore {
         }
         long tenPercent = Math.round(durationMs * 0.10d);
         return Math.min(180000L, Math.max(90000L, tenPercent));
+    }
+
+    public long computeEffectiveMinSaveMs(long durationMs) {
+        long capMs = minWatchMinutes * 60000L;
+        if (durationMs <= 0L) {
+            return capMs;
+        }
+        long floorMs = Math.min(capMs, 90000L);
+        long tenPercent = Math.round(durationMs * 0.10d);
+        return Math.min(capMs, Math.max(floorMs, tenPercent));
+    }
+
+    public void setThresholds(int minMinutes, int completePercent) {
+        int clampedMin = Math.max(1, Math.min(10, minMinutes));
+        int clampedPct = Math.max(60, Math.min(95, completePercent));
+        this.minWatchMinutes = clampedMin;
+        this.completePct = clampedPct;
+        prefs.edit()
+                .putInt(KEY_MIN_WATCH_MIN, clampedMin)
+                .putInt(KEY_COMPLETE_PCT, clampedPct)
+                .apply();
+    }
+
+    public String getThresholdsJson() {
+        return "{\"minMinutes\":" + minWatchMinutes + ",\"completePct\":" + completePct + "}";
+    }
+
+    public void clearAll() {
+        synchronized (lock) {
+            items.clear();
+            saveToDiskLocked();
+        }
     }
 
     public static String normalizeKey(String url) {
@@ -70,16 +111,17 @@ public final class WatchHistoryStore {
 
         synchronized (lock) {
             int existingIdx = findIndexByKey(key);
-            if (durationMs > 0L && ((double) positionMs / (double) durationMs) >= COMPLETION_RATIO) {
+            double completionRatio = completePct / 100.0d;
+            if (durationMs > 0L && ((double) positionMs / (double) durationMs) >= completionRatio) {
                 if (existingIdx >= 0) {
                     items.remove(existingIdx);
                     saveToDiskLocked();
-                    Log.i(TAG, "Removed completed item (>=80%): " + key);
+                    Log.i(TAG, "Removed completed item (>=" + completePct + "%): " + key);
                 }
                 return;
             }
 
-            long minSaveMs = computeMinSaveThresholdMs(durationMs);
+            long minSaveMs = computeEffectiveMinSaveMs(durationMs);
             if (positionMs < minSaveMs) {
                 return;
             }
@@ -146,10 +188,11 @@ public final class WatchHistoryStore {
             JSONObject obj = items.get(idx);
             long pos = obj.optLong("positionMs", 0L);
             long dur = obj.optLong("durationMs", 0L);
-            if (dur > 0L && ((double) pos / (double) dur) >= COMPLETION_RATIO) {
+            double completionRatio = completePct / 100.0d;
+            if (dur > 0L && ((double) pos / (double) dur) >= completionRatio) {
                 return 0;
             }
-            long minSaveMs = computeMinSaveThresholdMs(dur);
+            long minSaveMs = computeEffectiveMinSaveMs(dur);
             if (pos < minSaveMs) {
                 return 0;
             }

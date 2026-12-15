@@ -121,6 +121,13 @@ public class CoreController implements AppDelegate {
     private LinearLayout tvZapCurtain;
     private TextView tvZapCounterView;
     private TextView tvZapNameView;
+    private FrameLayout homeBootCurtain;
+    private final Runnable homeBootCurtainTimeoutRunnable = new Runnable() {
+        @Override
+        public void run() {
+            hideHomeBootCurtain(true);
+        }
+    };
 
     private View customView;
     private WebChromeClient.CustomViewCallback customViewCallback;
@@ -817,14 +824,49 @@ public class CoreController implements AppDelegate {
     }
 
     private void buildLayout() {
+        int stremioBg = Color.parseColor("#0E0C21");
         rootLayout = new FrameLayout(activity);
-        rootLayout.setBackgroundColor(Color.BLACK);
+        rootLayout.setBackgroundColor(stremioBg);
 
         webView = new WebView(activity);
-        webView.setBackgroundColor(Color.BLACK);
+        webView.setBackgroundColor(stremioBg);
         webView.setFocusable(true);
         webView.setFocusableInTouchMode(true);
         rootLayout.addView(webView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+
+        homeBootCurtain = new FrameLayout(activity);
+        homeBootCurtain.setBackgroundColor(stremioBg);
+        LinearLayout bootCenter = new LinearLayout(activity);
+        bootCenter.setOrientation(LinearLayout.VERTICAL);
+        bootCenter.setGravity(Gravity.CENTER);
+        ProgressBar bootSpinner = new ProgressBar(activity);
+        bootSpinner.setIndeterminate(true);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            bootSpinner.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(Color.parseColor("#7B5BF5")));
+        }
+        int spSize = Math.round(44 * density);
+        bootCenter.addView(bootSpinner, new LinearLayout.LayoutParams(spSize, spSize));
+        TextView bootText = new TextView(activity);
+        bootText.setText("Carregando...");
+        bootText.setTextColor(Color.parseColor("#8A87A8"));
+        bootText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
+        bootText.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams btLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        btLp.topMargin = Math.round(14 * density);
+        bootCenter.addView(bootText, btLp);
+        homeBootCurtain.addView(bootCenter, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER));
+        homeBootCurtain.setVisibility(isTvDevice ? View.VISIBLE : View.GONE);
+        if (isTvDevice) {
+            handler.postDelayed(homeBootCurtainTimeoutRunnable, 4500L);
+        }
+        rootLayout.addView(homeBootCurtain, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
 
@@ -1205,7 +1247,13 @@ public class CoreController implements AppDelegate {
                     pendingFallbackZapDelta = 0;
                     handler.removeCallbacks(tvZapNavigateRunnable);
                     hideTvZapCurtain(false);
-                    progressBar.setVisibility(View.VISIBLE);
+                    if (isTvDevice && isHomePageUrl(url) && !verificationChallengeActive) {
+                        showHomeBootCurtain();
+                        progressBar.setVisibility(View.GONE);
+                    } else {
+                        hideHomeBootCurtain(false);
+                        progressBar.setVisibility(View.VISIBLE);
+                    }
                     scheduleHotReloadIfIdle();
                 }
             }
@@ -1263,6 +1311,11 @@ public class CoreController implements AppDelegate {
                 }
                 if (isTvDevice) {
                     view.evaluateJavascript("if (window.__rcTvNav && window.__rcTvNav.refreshContinueWatching) window.__rcTvNav.refreshContinueWatching();", null);
+                }
+                if (isTvDevice && !isHomePageUrl(url)) {
+                    hideHomeBootCurtain(false);
+                } else if (isTvDevice) {
+                    handler.postDelayed(homeBootCurtainTimeoutRunnable, 1200L);
                 }
             }
 
@@ -1602,6 +1655,49 @@ public class CoreController implements AppDelegate {
                 }
             });
         }
+
+        @JavascriptInterface
+        public void onStremioHomeReady() {
+            handler.post(new Runnable() {
+                @Override
+                public void run() {
+                    hideHomeBootCurtain(true);
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public String getWatchThresholdsJson() {
+            return (watchHistoryStore != null)
+                    ? watchHistoryStore.getThresholdsJson()
+                    : "{\"minMinutes\":3,\"completePct\":80}";
+        }
+
+        @JavascriptInterface
+        public void setWatchThresholds(final int minMinutes, final int completePct) {
+            if (watchHistoryStore != null) {
+                watchHistoryStore.setThresholds(minMinutes, completePct);
+            }
+        }
+
+        @JavascriptInterface
+        public void clearWatchHistory() {
+            if (watchHistoryStore != null) {
+                watchHistoryStore.clearAll();
+            }
+        }
+
+        @JavascriptInterface
+        public void clearCatalogCache() {
+            if (catalogFetcher != null) {
+                catalogFetcher.clearCache();
+            }
+        }
+
+        @JavascriptInterface
+        public String getOtaVersionLabel() {
+            return "Web v" + (otaConfig != null ? otaConfig.webVersion : 0);
+        }
     }
 
     private void resolveAndStartNativeCompat(final int seq, String videoSrc, String dataAntigoPath,
@@ -1819,6 +1915,7 @@ public class CoreController implements AppDelegate {
         verificationChallengeActive = true;
         playerFullscreen = false;
         hideTvZapCurtain(false);
+        hideHomeBootCurtain(false);
         stopCursorMovement();
         if (cursorOverlay != null) {
             cursorOverlay.setCursorVisible(true);
@@ -2079,6 +2176,7 @@ public class CoreController implements AppDelegate {
 
     private void showErrorOverlay(String details) {
         hideTvZapCurtain(false);
+        hideHomeBootCurtain(false);
         progressBar.setVisibility(View.GONE);
         if (errorMessageView != null && details != null) {
             errorMessageView.setText(details);
@@ -2400,6 +2498,59 @@ public class CoreController implements AppDelegate {
         } else {
             tvZapCurtain.setVisibility(View.GONE);
             tvZapCurtain.setAlpha(1f);
+        }
+    }
+
+    private boolean isHomePageUrl(String url) {
+        if (url == null || url.isEmpty()) return false;
+        if (extractNormalizedRedeCanaisOrigin(url) == null) return false;
+        try {
+            Uri u = Uri.parse(url);
+            String path = u.getPath();
+            String lowPath = (path != null) ? path.toLowerCase() : "";
+            if (!lowPath.isEmpty() && !"/".equals(lowPath)
+                    && !"/index.php".equals(lowPath) && !"/index.html".equals(lowPath)) {
+                return false;
+            }
+            String q = u.getQuery();
+            if (q != null) {
+                String lowQ = q.toLowerCase();
+                if (lowQ.contains("keywords=") || lowQ.contains("cat=") || lowQ.contains("vid=")) {
+                    return false;
+                }
+            }
+            return true;
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private void showHomeBootCurtain() {
+        if (homeBootCurtain == null) return;
+        handler.removeCallbacks(homeBootCurtainTimeoutRunnable);
+        homeBootCurtain.animate().cancel();
+        homeBootCurtain.setAlpha(1f);
+        homeBootCurtain.setVisibility(View.VISIBLE);
+        handler.postDelayed(homeBootCurtainTimeoutRunnable, 4500L);
+    }
+
+    private void hideHomeBootCurtain(boolean animate) {
+        handler.removeCallbacks(homeBootCurtainTimeoutRunnable);
+        if (homeBootCurtain == null || homeBootCurtain.getVisibility() != View.VISIBLE) return;
+        homeBootCurtain.animate().cancel();
+        if (animate) {
+            homeBootCurtain.animate().alpha(0f).setDuration(180).withEndAction(new Runnable() {
+                @Override
+                public void run() {
+                    if (homeBootCurtain != null) {
+                        homeBootCurtain.setVisibility(View.GONE);
+                        homeBootCurtain.setAlpha(1f);
+                    }
+                }
+            }).start();
+        } else {
+            homeBootCurtain.setVisibility(View.GONE);
+            homeBootCurtain.setAlpha(1f);
         }
     }
 

@@ -1,13 +1,13 @@
 {
-  "webVersion": 10,
-  "configSha256": "2db47c8c194a61de9f53bb5e3a466b946bbfa4a2e0ad0933904a8112add0a73f",
-  "cssSha256": "d57d36cc0489197d06314d756d3c7583054c931e5838a6edc33011a7e5bb00fc",
-  "jsSha256": "4fb96baf492e87bcaa37669cb627b1171aee71b5846dfed600f34aa4f127a988",
-  "dexVersion": 3,
-  "dexSha256": "a4ce185fb40def8e20a9d3f5ef13209c96999f0fcd4a3f5c074787a32cb1ffb0",
-  "dexSig": "Y9aQx9lSN3VVes6BSUSoVeK6WFTOk3ZWgbUGGtCuu6Tis9P8v3h0ngEXxb40DTgycbxRL89s9sJyDuQc1vzVUxivuG4z8qeK0o1RCyx4cLT9hY2tqk32YUyTq35PAAJaI7GmX71MOFSZH9UUhLjZvaiBKziDgXXt50YpxiOyno2nAaFt6m+PjthzD62FuKnsy19tnqwJkqW7YbudkfteNz7kacbBr5IQZnPzTrA7QOJ4u/0JRFt9Kybma18FvL/CKAtsOgpSxdZ4Ez9E7VOCJGUSAHD9KtdHk7KFdwkYw3b9jd16Fw1v0FV3wcP8n0TLskLjYaSfclJWfmh8hcnEuA==",
+  "webVersion": 11,
+  "configSha256": "14614230bfb97041eb3d0008f5aac579b898f42099a0248fecc91fd4f7db7262",
+  "cssSha256": "dc2744c6dba157520c36b4a10d7e4c3aac11f9e1c8bb817e4a33ebb345d89590",
+  "jsSha256": "3c03a2b9338e3a204af088614aee589ae4f0adf04278526bfaa7c2f0d67e2775",
+  "dexVersion": 4,
+  "dexSha256": "b0ae183eef110cd3ba64c7679b069ba98fc44f5a76b72010d83411edf7ed0cfb",
+  "dexSig": "JPMZsMZJS68eMOvL6tOpkzi16GZWb7OGM+PEXw4dxgCM9j6GmjZbiki9rq4k8DhIPFCutgl3qCdw8kEnvizqNWR5xboSMQryw2tM06j5vifsRiKrsumFoYexi2cyYs8+tWMkzlLUVa5bqgaRXjyAj+Pamh5tJUbaf6+4d355n80Zyw9PF9R7VeYELGLlCzjF9nlMm4lMozhEDgMx6bXEORzOS8/maqYVvCTftWcXlYXhKYrfyFqzb6aylILdIPLiQ4mD6gt09CBs+Fi3bTrXZe0Umf/dSkxoCjG0hhcFFqauzMHSLMo7mJ0iBt1tqQY0jHdiOScMXqBWjtHTxA2rBw==",
   "minShellVersion": 1,
   "apkUrl": "https://github.com/comeraperuibe944/redecanais-tv/releases/latest/download/redecanais.apk",
   "apkSha256": "",
-  "manifestSig": "hSl9yzVTtKh+DTFKVyfkmL4/cu/U11xD5ib3YIv+xr3DrASifyAmrrJEcRY37nKw0swqpr06orsnhKS/Z4X4uR0HwQIQYu69I7G6kBnABq88YLnP0mcSvlEzxKVkge7kYCKmisISqxBIAX9L4x2jlSMqiqoqGx6IPmWhkwC+IS70RN8md41HbdHr9eRC9aFoHZ6TIAzex5ulLdrwygzHJc6kAhDnSuJQH2tGvYiLphsDoA2eX1+Qtsbk9YapS/DFRZvipIpqGv8uXafJLZ7AFb76co7LwC6d5uU3SpBk9FvYEUFn9LYkaE9gooQiWS9DW8MYNMmDjlpA5hrQ07GCfQ=="
+  "manifestSig": "b0GTO8ZmMks64qBr6hzmi72P/UsC0CyVjhCrE4glCufFE9cAuCA4mQv5E5JPTgYdtMUxHnx+YFWL2mUPrnmvcwPZVDC2J85aNFHz9QQf2RcfCmWA9vQISlpVf3pwZlIzlBrs8Lucil3GP56JL62fh5dW6lksYDgXKhnFehicXOrgwfgOrytwBS6laCOb6ULpWL/N4yJ7bd88ZINOunZaTz8Fh8xTS0hTKZRLqDiVwUKzvWqyg9oYhclLoyEo5LeCJ3KfeWsbnbTthCLdka3CBS09RsdcQPOyz1RsXSgM5Ab0J3UGwTrXJngps55EFzmNDWrrIH+L76eFFuy2osnXLQ=="
 }
