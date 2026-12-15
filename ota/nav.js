@@ -1398,77 +1398,126 @@
         if (dir === 'up' || dir === 'down') {
           var stMainEl = document.getElementById('rc-st-main');
           if (stMainEl) {
-            var boardRows = [];
-            var pillEl = stMainEl.querySelector('.rc-st-search-pill');
-            if (pillEl) boardRows.push({ kind: 'pill', el: pillEl });
-            var secEls = stMainEl.getElementsByClassName('rc-st-section');
-            for (var si2 = 0; si2 < secEls.length; si2++) {
-              if (secEls[si2].style.display === 'none') continue;
-              var trk = secEls[si2].querySelector('.rc-st-row-track');
-              if (!trk) continue;
+            function stSectionCards(sec) {
+              if (!sec || !sec.classList || !sec.classList.contains('rc-st-section')) return null;
+              if (sec.style.display === 'none') return null;
+              var trk = (sec.lastElementChild && sec.lastElementChild.classList && sec.lastElementChild.classList.contains('rc-st-row-track'))
+                ? sec.lastElementChild
+                : sec.querySelector('.rc-st-row-track');
+              if (!trk) return null;
               var innerEl = trk.firstElementChild;
-              var cardHost = (innerEl && innerEl.classList && innerEl.classList.contains('rc-st-row-inner')) ? innerEl : trk;
-              var firstCardInRow = cardHost.querySelector('.rc-st-card');
-              if (firstCardInRow) {
-                boardRows.push({ kind: 'track', track: trk, host: cardHost });
+              var host = (innerEl && innerEl.classList && innerEl.classList.contains('rc-st-row-inner')) ? innerEl : trk;
+              var firstEl = host.firstElementChild;
+              if (!firstEl || !firstEl.classList || !firstEl.classList.contains('rc-st-card')) return null;
+              return { sec: sec, track: trk, host: host, cards: host.getElementsByClassName('rc-st-card') };
+            }
+
+            function stFocusTrackRow(dstInfo, curTrackRef, fromPill) {
+              var dstTrack = dstInfo.track;
+              var rem = dstTrack.__rcLastFocusCard;
+              if (rem && rem.isConnected && rem.closest('.rc-st-row-track') === dstTrack) {
+                setFocus(rem, dir);
+                return 'moved';
               }
+              var dstCards = dstInfo.cards;
+              if (!dstCards || dstCards.length === 0) return 'edge';
+              var dstX = dstTrack.__rcScrollX || 0;
+              var dstViewW = Math.max(120, dstTrack.clientWidth - 18);
+              if (fromPill) {
+                var firstVis = dstCards[0];
+                for (var fv = 0; fv < dstCards.length; fv++) {
+                  if (dstCards[fv].offsetLeft >= dstX - 2) { firstVis = dstCards[fv]; break; }
+                }
+                setFocus(firstVis, dir);
+                return 'moved';
+              }
+              var srcX = curTrackRef ? (curTrackRef.__rcScrollX || 0) : 0;
+              var srcRelCx = (currentEl.offsetLeft - srcX) + (currentEl.offsetWidth || 200) / 2;
+              var bestC = dstCards[0];
+              var bestDiff = Infinity;
+              var bestFallback = dstCards[0];
+              var bestFallbackDiff = Infinity;
+              for (var dc = 0; dc < dstCards.length; dc++) {
+                var candC = dstCards[dc];
+                var cL = candC.offsetLeft - dstX;
+                var cW = candC.offsetWidth || 200;
+                var cR = cL + cW;
+                var diff = Math.abs((cL + cW / 2) - srcRelCx);
+                if (cL >= -2 && cR <= dstViewW + 2) {
+                  if (diff < bestDiff) { bestDiff = diff; bestC = candC; }
+                } else if (cR > 8 && cL < dstViewW - 8) {
+                  if (diff < bestFallbackDiff) { bestFallbackDiff = diff; bestFallback = candC; }
+                }
+              }
+              setFocus(bestDiff < Infinity ? bestC : bestFallback, dir);
+              return 'moved';
             }
-            var curBoardIdx = -1;
-            var curTrackRef = currentEl.classList.contains('rc-st-card') ? currentEl.closest('.rc-st-row-track') : null;
-            for (var bi = 0; bi < boardRows.length; bi++) {
-              if (boardRows[bi].kind === 'pill' && boardRows[bi].el === currentEl) { curBoardIdx = bi; break; }
-              if (boardRows[bi].kind === 'track' && boardRows[bi].track === curTrackRef) { curBoardIdx = bi; break; }
+
+            if (currentEl.classList.contains('rc-st-search-pill')) {
+              if (dir === 'up') return 'edge';
+              if (window.__rcStremioEnsureRows) window.__rcStremioEnsureRows(0);
+              var topbarEl = currentEl.closest ? currentEl.closest('.rc-st-topbar') : stMainEl.firstElementChild;
+              var pProbe = topbarEl ? topbarEl.nextElementSibling : stMainEl.firstElementChild;
+              while (pProbe) {
+                var dstFromPill = stSectionCards(pProbe);
+                if (dstFromPill) {
+                  stPendingDownSec = null;
+                  return stFocusTrackRow(dstFromPill, null, true);
+                }
+                pProbe = pProbe.nextElementSibling;
+              }
+              return 'edge';
             }
-            if (curBoardIdx >= 0) {
-              var nextBoardIdx = curBoardIdx + (dir === 'down' ? 1 : -1);
-              if (nextBoardIdx >= 0 && nextBoardIdx < boardRows.length) {
-                var dst = boardRows[nextBoardIdx];
-                if (dst.kind === 'pill') {
-                  setFocus(dst.el, dir);
-                  return 'moved';
-                }
-                if (window.__rcStremioEnsureRows) {
-                  window.__rcStremioEnsureRows(nextBoardIdx);
-                }
-                var dstTrack = dst.track;
-                var rem = dstTrack.__rcLastFocusCard;
-                if (rem && rem.isConnected && rem.closest('.rc-st-row-track') === dstTrack) {
-                  setFocus(rem, dir);
-                  return 'moved';
-                }
-                var dstCards = dst.host.getElementsByClassName('rc-st-card');
-                if (dstCards.length > 0) {
-                  var dstX = dstTrack.__rcScrollX || 0;
-                  var dstViewW = Math.max(120, dstTrack.clientWidth - 18);
-                  if (curBoardIdx === 0) {
-                    var firstVis = dstCards[0];
-                    for (var fv = 0; fv < dstCards.length; fv++) {
-                      if (dstCards[fv].offsetLeft >= dstX - 2) { firstVis = dstCards[fv]; break; }
-                    }
-                    setFocus(firstVis, dir);
-                    return 'moved';
-                  }
-                  var srcX = curTrackRef ? (curTrackRef.__rcScrollX || 0) : 0;
-                  var srcRelCx = (currentEl.offsetLeft - srcX) + (currentEl.offsetWidth || 200) / 2;
-                  var bestC = dstCards[0];
-                  var bestDiff = Infinity;
-                  var bestFallback = dstCards[0];
-                  var bestFallbackDiff = Infinity;
-                  for (var dc = 0; dc < dstCards.length; dc++) {
-                    var candC = dstCards[dc];
-                    var cL = candC.offsetLeft - dstX;
-                    var cW = candC.offsetWidth || 200;
-                    var cR = cL + cW;
-                    var diff = Math.abs((cL + cW / 2) - srcRelCx);
-                    if (cL >= -2 && cR <= dstViewW + 2) {
-                      if (diff < bestDiff) { bestDiff = diff; bestC = candC; }
-                    } else if (cR > 8 && cL < dstViewW - 8) {
-                      if (diff < bestFallbackDiff) { bestFallbackDiff = diff; bestFallback = candC; }
+
+            if (currentEl.classList.contains('rc-st-card')) {
+              var curSec = currentEl.closest ? currentEl.closest('.rc-st-section') : null;
+              var curTrackRef = currentEl.closest ? currentEl.closest('.rc-st-row-track') : null;
+              var curCatIdx = (curSec && typeof curSec.__rcCatIdx === 'number') ? curSec.__rcCatIdx : -1;
+
+              if (dir === 'up') {
+                var prev = curSec ? curSec.previousElementSibling : null;
+                while (prev) {
+                  if (prev.classList && prev.classList.contains('rc-st-topbar')) {
+                    var pillEl2 = prev.querySelector('.rc-st-search-pill');
+                    if (pillEl2) {
+                      stPendingDownSec = null;
+                      if (window.__rcStremioEnsureRows) window.__rcStremioEnsureRows(0);
+                      setFocus(pillEl2, dir);
+                      return 'moved';
                     }
                   }
-                  setFocus(bestDiff < Infinity ? bestC : bestFallback, dir);
-                  return 'moved';
+                  var dstUp = stSectionCards(prev);
+                  if (dstUp) {
+                    stPendingDownSec = null;
+                    if (window.__rcStremioEnsureRows) {
+                      window.__rcStremioEnsureRows(prev.__rcCatIdx >= 0 ? prev.__rcCatIdx : 0);
+                    }
+                    return stFocusTrackRow(dstUp, curTrackRef, false);
+                  }
+                  prev = prev.previousElementSibling;
                 }
+                return 'edge';
+              }
+
+              if (window.__rcStremioEnsureRows) {
+                window.__rcStremioEnsureRows(curCatIdx >= 0 ? (curCatIdx + 1) : 0);
+              }
+              var nxt = curSec ? curSec.nextElementSibling : null;
+              while (nxt) {
+                var dstDown = stSectionCards(nxt);
+                if (dstDown) {
+                  stPendingDownSec = null;
+                  if (window.__rcStremioEnsureRows) {
+                    window.__rcStremioEnsureRows(nxt.__rcCatIdx >= 0 ? nxt.__rcCatIdx : Math.max(0, curCatIdx + 1));
+                  }
+                  return stFocusTrackRow(dstDown, curTrackRef, false);
+                }
+                nxt = nxt.nextElementSibling;
+              }
+              stPendingDownSec = curSec;
+              stPendingDownAt = Date.now();
+              if (window.__rcStremioEnsureRows) {
+                window.__rcStremioEnsureRows((curCatIdx >= 0 ? curCatIdx : 0) + 3);
               }
               return 'edge';
             }
@@ -1679,215 +1728,515 @@
   }
 
   // ==== Stremio-inspired Home & Watch Metadata Module (Strict ES5) ====
-  var ST_TMDB_BASE = 'https://tmdb.elfhosted.com/%7B%22language%22%3A%22pt-BR%22%7D/catalog/';
-  var ST_CATALOGS = [
-    {
-      id: 'trending_movies',
-      title: 'Em Alta - Filmes',
-      type: 'movie',
-      primary: ST_TMDB_BASE + 'movie/tmdb.trending.json',
-      fallback: 'https://v3-cinemeta.strem.io/catalog/movie/top.json'
-    },
-    {
-      id: 'trending_series',
-      title: 'Em Alta - S\u00e9ries',
-      type: 'series',
-      primary: ST_TMDB_BASE + 'series/tmdb.trending.json',
-      fallback: 'https://v3-cinemeta.strem.io/catalog/series/top.json'
-    },
-    {
-      id: 'top_movies',
-      title: 'Aclamados pela Cr\u00edtica - Filmes',
-      type: 'movie',
-      primary: ST_TMDB_BASE + 'movie/tmdb.top.json',
-      fallback: 'https://v3-cinemeta.strem.io/catalog/movie/imdbRating.json'
-    },
-    {
-      id: 'top_series',
-      title: 'Aclamadas pela Cr\u00edtica - S\u00e9ries',
-      type: 'series',
-      primary: ST_TMDB_BASE + 'series/tmdb.top.json',
-      fallback: 'https://v3-cinemeta.strem.io/catalog/series/imdbRating.json'
-    },
-    {
-      id: 'action',
-      title: 'A\u00e7\u00e3o',
-      type: 'movie',
-      primary: ST_TMDB_BASE + 'movie/tmdb.top/genre=A%C3%A7%C3%A3o.json',
-      fallback: 'https://v3-cinemeta.strem.io/catalog/movie/top/genre=Action.json'
-    },
-    {
-      id: 'thriller',
-      title: 'Suspense e Tens\u00e3o',
-      type: 'movie',
-      primary: ST_TMDB_BASE + 'movie/tmdb.top/genre=Thriller.json',
-      fallback: 'https://v3-cinemeta.strem.io/catalog/movie/top/genre=Thriller.json'
-    },
-    {
-      id: 'scifi',
-      title: 'Fic\u00e7\u00e3o Cient\u00edfica',
-      type: 'movie',
-      primary: ST_TMDB_BASE + 'movie/tmdb.top/genre=Fic%C3%A7%C3%A3o%20cient%C3%ADfica.json',
-      fallback: 'https://v3-cinemeta.strem.io/catalog/movie/top/genre=Sci-Fi.json'
-    },
-    {
-      id: 'adventure',
-      title: 'Aventura',
-      type: 'movie',
-      primary: ST_TMDB_BASE + 'movie/tmdb.top/genre=Aventura.json',
-      fallback: 'https://v3-cinemeta.strem.io/catalog/movie/top/genre=Adventure.json'
-    },
-    {
-      id: 'series_action',
-      title: 'S\u00e9ries de A\u00e7\u00e3o e Aventura',
-      type: 'series',
-      primary: ST_TMDB_BASE + 'series/tmdb.top/genre=Action%20%26%20Adventure.json',
-      fallback: 'https://v3-cinemeta.strem.io/catalog/series/top/genre=Action.json'
-    },
-    {
-      id: 'comedy',
-      title: 'Com\u00e9dia',
-      type: 'movie',
-      primary: ST_TMDB_BASE + 'movie/tmdb.top/genre=Com%C3%A9dia.json',
-      fallback: 'https://v3-cinemeta.strem.io/catalog/movie/top/genre=Comedy.json'
-    },
-    {
-      id: 'horror',
-      title: 'Terror',
-      type: 'movie',
-      primary: ST_TMDB_BASE + 'movie/tmdb.top/genre=Terror.json',
-      fallback: 'https://v3-cinemeta.strem.io/catalog/movie/top/genre=Horror.json'
-    },
-    {
-      id: 'crime',
-      title: 'Crime e Investiga\u00e7\u00e3o',
-      type: 'movie',
-      primary: ST_TMDB_BASE + 'movie/tmdb.top/genre=Crime.json',
-      fallback: 'https://v3-cinemeta.strem.io/catalog/movie/top/genre=Crime.json'
-    },
-    {
-      id: 'series_scifi',
-      title: 'S\u00e9ries de Fic\u00e7\u00e3o e Fantasia',
-      type: 'series',
-      primary: ST_TMDB_BASE + 'series/tmdb.top/genre=Sci-Fi%20%26%20Fantasy.json',
-      fallback: 'https://v3-cinemeta.strem.io/catalog/series/top/genre=Sci-Fi.json'
-    },
-    {
-      id: 'animation',
-      title: 'Anima\u00e7\u00e3o - Filmes',
-      type: 'movie',
-      primary: ST_TMDB_BASE + 'movie/tmdb.top/genre=Anima%C3%A7%C3%A3o.json',
-      fallback: 'https://v3-cinemeta.strem.io/catalog/movie/top/genre=Animation.json'
-    },
-    {
-      id: 'series_animation',
-      title: 'Animes e Anima\u00e7\u00f5es - S\u00e9ries',
-      type: 'series',
-      primary: ST_TMDB_BASE + 'series/tmdb.top/genre=Anima%C3%A7%C3%A3o.json',
-      fallback: 'https://v3-cinemeta.strem.io/catalog/series/top/genre=Animation.json'
-    },
-    {
-      id: 'drama',
-      title: 'Drama',
-      type: 'movie',
-      primary: ST_TMDB_BASE + 'movie/tmdb.top/genre=Drama.json',
-      fallback: 'https://v3-cinemeta.strem.io/catalog/movie/top/genre=Drama.json'
-    },
-    {
-      id: 'fantasy',
-      title: 'Fantasia',
-      type: 'movie',
-      primary: ST_TMDB_BASE + 'movie/tmdb.top/genre=Fantasia.json',
-      fallback: 'https://v3-cinemeta.strem.io/catalog/movie/top/genre=Fantasy.json'
-    },
-    {
-      id: 'series_crime',
-      title: 'S\u00e9ries Policiais e Crime',
-      type: 'series',
-      primary: ST_TMDB_BASE + 'series/tmdb.top/genre=Crime.json',
-      fallback: 'https://v3-cinemeta.strem.io/catalog/series/top/genre=Crime.json'
-    },
-    {
-      id: 'mystery',
-      title: 'Mist\u00e9rio',
-      type: 'movie',
-      primary: ST_TMDB_BASE + 'movie/tmdb.top/genre=Mist%C3%A9rio.json',
-      fallback: 'https://v3-cinemeta.strem.io/catalog/movie/top/genre=Mystery.json'
-    },
-    {
-      id: 'series_mystery',
-      title: 'S\u00e9ries de Mist\u00e9rio e Suspense',
-      type: 'series',
-      primary: ST_TMDB_BASE + 'series/tmdb.top/genre=Mist%C3%A9rio.json',
-      fallback: 'https://v3-cinemeta.strem.io/catalog/series/top/genre=Mystery.json'
-    },
-    {
-      id: 'romance',
-      title: 'Romance',
-      type: 'movie',
-      primary: ST_TMDB_BASE + 'movie/tmdb.top/genre=Romance.json',
-      fallback: 'https://v3-cinemeta.strem.io/catalog/movie/top/genre=Romance.json'
-    },
-    {
-      id: 'family',
-      title: 'Para Assistir em Fam\u00edlia',
-      type: 'movie',
-      primary: ST_TMDB_BASE + 'movie/tmdb.top/genre=Fam%C3%ADlia.json',
-      fallback: 'https://v3-cinemeta.strem.io/catalog/movie/top/genre=Family.json'
-    },
-    {
-      id: 'series_comedy',
-      title: 'S\u00e9ries de Com\u00e9dia',
-      type: 'series',
-      primary: ST_TMDB_BASE + 'series/tmdb.top/genre=Com%C3%A9dia.json',
-      fallback: 'https://v3-cinemeta.strem.io/catalog/series/top/genre=Comedy.json'
-    },
-    {
-      id: 'series_drama',
-      title: 'S\u00e9ries de Drama',
-      type: 'series',
-      primary: ST_TMDB_BASE + 'series/tmdb.top/genre=Drama.json',
-      fallback: 'https://v3-cinemeta.strem.io/catalog/series/top/genre=Drama.json'
-    },
-    {
-      id: 'war',
-      title: 'Guerra e \u00c9picos',
-      type: 'movie',
-      primary: ST_TMDB_BASE + 'movie/tmdb.top/genre=Guerra.json',
-      fallback: 'https://v3-cinemeta.strem.io/catalog/movie/top/genre=War.json'
-    },
-    {
-      id: 'history',
-      title: 'Baseados em Hist\u00f3ria',
-      type: 'movie',
-      primary: ST_TMDB_BASE + 'movie/tmdb.top/genre=Hist%C3%B3ria.json',
-      fallback: 'https://v3-cinemeta.strem.io/catalog/movie/top/genre=History.json'
-    },
-    {
-      id: 'documentary',
-      title: 'Document\u00e1rios - Filmes',
-      type: 'movie',
-      primary: ST_TMDB_BASE + 'movie/tmdb.top/genre=Document%C3%A1rio.json',
-      fallback: 'https://v3-cinemeta.strem.io/catalog/movie/top/genre=Documentary.json'
-    },
-    {
-      id: 'series_doc',
-      title: 'S\u00e9ries Documentais',
-      type: 'series',
-      primary: ST_TMDB_BASE + 'series/tmdb.top/genre=Document%C3%A1rio.json',
-      fallback: 'https://v3-cinemeta.strem.io/catalog/series/top/genre=Documentary.json'
-    },
-    {
-      id: 'western',
-      title: 'Faroeste e Cl\u00e1ssicos',
-      type: 'movie',
-      primary: ST_TMDB_BASE + 'movie/tmdb.top/genre=Faroeste.json',
-      fallback: 'https://v3-cinemeta.strem.io/catalog/movie/top/genre=Western.json'
+  var ST_TMDB_PT = 'https://tmdb.elfhosted.com/%7B%22language%22%3A%22pt-BR%22%7D/catalog/';
+  var ST_TMDB_BR = 'https://tmdb.elfhosted.com/%7B%22language%22%3A%22pt-BR%22%2C%22strictRegionFilter%22%3A%22true%22%7D/catalog/';
+  var ST_CINEMETA = 'https://v3-cinemeta.strem.io/catalog/';
+  var ST_KITSU = 'https://anime-kitsu.strem.fun/catalog/anime/';
+  var ST_SC_BASE = 'https://7a82163c306e-stremio-netflix-catalog-addon.baby-beamup.club/catalog/';
+
+  var ST_CATALOGS = [];
+  var stCatIdSet = {};
+
+  function stAddCat(id, title, type, primary, fallback) {
+    if (!id || stCatIdSet[id]) return;
+    stCatIdSet[id] = true;
+    ST_CATALOGS.push({
+      id: id,
+      title: title,
+      type: type || 'movie',
+      primary: primary,
+      fallback: fallback || ''
+    });
+  }
+
+  function stTmdbUrl(useBr, type, catId, genre, rcSuffix) {
+    var base = (useBr ? ST_TMDB_BR : ST_TMDB_PT) + type + '/' + catId;
+    var url = genre ? (base + '/genre=' + encodeURIComponent(genre) + '.json') : (base + '.json');
+    return rcSuffix ? (url + '#rc=' + rcSuffix) : url;
+  }
+
+  // 1. Destaques Globais, Tendencias & Rankings (16 rows)
+  stAddCat('trending_movies', 'Populares Hoje - Filmes', 'movie',
+    stTmdbUrl(false, 'movie', 'tmdb.trending', 'Day', 'mode=default&pages=2'),
+    ST_CINEMETA + 'movie/top.json');
+  stAddCat('trending_series', 'Populares Hoje - S\u00e9ries', 'series',
+    stTmdbUrl(false, 'series', 'tmdb.trending', 'Day', 'mode=default&pages=2'),
+    ST_CINEMETA + 'series/top.json');
+  stAddCat('week_movies', 'Top da Semana - Filmes', 'movie',
+    stTmdbUrl(false, 'movie', 'tmdb.trending', 'Week', 'mode=default&pages=2'),
+    ST_CINEMETA + 'movie/top/skip=20.json');
+  stAddCat('week_series', 'Top da Semana - S\u00e9ries', 'series',
+    stTmdbUrl(false, 'series', 'tmdb.trending', 'Week', 'mode=default&pages=2'),
+    ST_CINEMETA + 'series/top/skip=20.json');
+  stAddCat('month_movies', 'Lan\u00e7amentos do M\u00eas - Filmes', 'movie',
+    stTmdbUrl(false, 'movie', 'tmdb.latest', '', 'mode=raw&pages=2'),
+    stTmdbUrl(true, 'movie', 'tmdb.year', '2026', ''));
+  stAddCat('month_series', 'Lan\u00e7amentos do M\u00eas - S\u00e9ries', 'series',
+    stTmdbUrl(false, 'series', 'tmdb.latest', '', 'mode=raw&pages=2'),
+    stTmdbUrl(false, 'series', 'tmdb.year', '2026', ''));
+  stAddCat('year_2026_movies', 'Top do Ano (2026) - Filmes', 'movie',
+    stTmdbUrl(true, 'movie', 'tmdb.year', '2026', ''),
+    ST_CINEMETA + 'movie/year/genre=2026.json');
+  stAddCat('year_2026_series', 'Top do Ano (2026) - S\u00e9ries', 'series',
+    stTmdbUrl(false, 'series', 'tmdb.year', '2026', ''),
+    ST_CINEMETA + 'series/year/genre=2026.json');
+  stAddCat('top_movies', 'Imperd\u00edveis e Mais Avaliados - Filmes', 'movie',
+    stTmdbUrl(true, 'movie', 'tmdb.top', '', 'mode=top_rated&pages=4'),
+    ST_CINEMETA + 'movie/imdbRating.json#rc=mode=top_rated&pages=1');
+  stAddCat('top_series', 'Imperd\u00edveis e Mais Avaliadas - S\u00e9ries', 'series',
+    stTmdbUrl(false, 'series', 'tmdb.top', '', 'mode=top_rated&pages=4'),
+    ST_CINEMETA + 'series/imdbRating.json#rc=mode=top_rated&pages=1');
+  stAddCat('most_viewed_movies', 'Mais Visualiza\u00e7\u00f5es - Filmes', 'movie',
+    stTmdbUrl(true, 'movie', 'tmdb.top', '', 'mode=default&start=20&pages=2'),
+    ST_CINEMETA + 'movie/top/skip=20.json');
+  stAddCat('most_viewed_series', 'Mais Visualiza\u00e7\u00f5es - S\u00e9ries', 'series',
+    stTmdbUrl(false, 'series', 'tmdb.top', '', 'mode=default&start=20&pages=2'),
+    ST_CINEMETA + 'series/top/skip=20.json');
+  stAddCat('buzz_movies', 'Mais Repercuss\u00e3o do Momento - Filmes', 'movie',
+    stTmdbUrl(true, 'movie', 'tmdb.top', '', 'mode=buzz&pages=3'),
+    ST_CINEMETA + 'movie/top.json');
+  stAddCat('buzz_series', 'Mais Repercuss\u00e3o do Momento - S\u00e9ries', 'series',
+    stTmdbUrl(false, 'series', 'tmdb.top', '', 'mode=buzz&pages=3'),
+    ST_CINEMETA + 'series/top.json');
+  stAddCat('trash_movies', 'Pol\u00eamicos e Trash - Filmes', 'movie',
+    stTmdbUrl(true, 'movie', 'tmdb.top', '', 'mode=trash&start=40&pages=4'),
+    ST_CINEMETA + 'movie/top/skip=40.json#rc=mode=trash&pages=1');
+  stAddCat('trash_horror', 'Terror Trash, Bizarro e Cult', 'movie',
+    stTmdbUrl(true, 'movie', 'tmdb.top', 'Terror', 'mode=trash&start=40&pages=4'),
+    ST_CINEMETA + 'movie/top/genre=Horror.json#rc=mode=trash&pages=1');
+
+  // Helper para gerar fileiras ricas por plataforma de streaming
+  function stAddStreamingBlock(code, label, scFallback, config) {
+    var movFb = scFallback ? (ST_SC_BASE + 'movie/' + scFallback + '.json') : stTmdbUrl(true, 'movie', 'tmdb.top', '', '');
+    var serFb = scFallback ? (ST_SC_BASE + 'series/' + scFallback + '.json') : stTmdbUrl(false, 'series', 'tmdb.top', '', '');
+
+    stAddCat(code + '_pop_mov', label + ': ' + (config.popMovTitle || 'Populares Hoje - Filmes'), 'movie',
+      stTmdbUrl(true, 'movie', 'streaming.' + code, '', 'mode=default&pages=2'), config.top10MovFb || movFb);
+    stAddCat(code + '_pop_ser', label + ': ' + (config.popSerTitle || 'Populares Hoje - S\u00e9ries'), 'series',
+      stTmdbUrl(true, 'series', 'streaming.' + code, '', 'mode=default&pages=2'), config.top10SerFb || serFb);
+
+    if (config.topRatedMov) {
+      stAddCat(code + '_top_mov', label + ': ' + config.topRatedMov, 'movie',
+        stTmdbUrl(true, 'movie', 'streaming.' + code, '', 'mode=top_rated&pages=4'), movFb);
     }
+    if (config.topRatedSer) {
+      stAddCat(code + '_top_ser', label + ': ' + config.topRatedSer, 'series',
+        stTmdbUrl(true, 'series', 'streaming.' + code, '', 'mode=top_rated&pages=4'), serFb);
+    }
+    if (config.recentMov) {
+      stAddCat(code + '_rec_mov', label + ': ' + config.recentMov, 'movie',
+        stTmdbUrl(true, 'movie', 'streaming.' + code, '', 'mode=recent&pages=4'), movFb);
+    }
+    if (config.recentSer) {
+      stAddCat(code + '_rec_ser', label + ': ' + config.recentSer, 'series',
+        stTmdbUrl(true, 'series', 'streaming.' + code, '', 'mode=recent&pages=4'), serFb);
+    }
+    if (config.mostViewedMov) {
+      stAddCat(code + '_mv_mov', label + ': ' + config.mostViewedMov, 'movie',
+        stTmdbUrl(true, 'movie', 'streaming.' + code, '', 'mode=default&start=' + (config.mvStart || 40) + '&pages=2'), movFb);
+    }
+    if (config.buzzSer) {
+      stAddCat(code + '_buzz_ser', label + ': ' + config.buzzSer, 'series',
+        stTmdbUrl(true, 'series', 'streaming.' + code, '', 'mode=buzz&pages=3'), serFb);
+    }
+    if (config.trashMov) {
+      stAddCat(code + '_trash_mov', label + ': ' + config.trashMov, 'movie',
+        stTmdbUrl(true, 'movie', 'streaming.' + code, '', 'mode=trash&start=20&pages=4'), movFb);
+    }
+    if (config.classicMov) {
+      stAddCat(code + '_cls_mov', label + ': ' + config.classicMov, 'movie',
+        stTmdbUrl(true, 'movie', 'streaming.' + code, '', 'mode=classic&pages=4'), movFb);
+    }
+    if (config.genres) {
+      for (var gi = 0; gi < config.genres.length; gi++) {
+        var g = config.genres[gi];
+        var gType = g.type || 'movie';
+        stAddCat(code + '_g_' + g.id, label + ': ' + g.title, gType,
+          stTmdbUrl(true, gType, 'streaming.' + code, g.genre, 'mode=default&pages=2'),
+          gType === 'series' ? serFb : movFb);
+      }
+    }
+  }
+
+  // 2. Netflix (18 rows)
+  stAddStreamingBlock('nfx', 'Netflix', 'nfx', {
+    popMovTitle: 'Top 10 e Em Alta - Filmes',
+    popSerTitle: 'Top 10 e Em Alta - S\u00e9ries',
+    top10MovFb: ST_SC_BASE + 'movie/netflix-top10-global.json#rc=mode=raw&pages=1',
+    top10SerFb: ST_SC_BASE + 'series/netflix-top10-global.json#rc=mode=raw&pages=1',
+    topRatedMov: 'Melhores Avaliados e Imperd\u00edveis',
+    topRatedSer: 'S\u00e9ries Imperd\u00edveis (Nota Alta)',
+    recentMov: 'Top do Ano e Novidades - Filmes',
+    recentSer: 'Lan\u00e7amentos e Novidades - S\u00e9ries',
+    mostViewedMov: 'Mais Visualiza\u00e7\u00f5es e Populares',
+    buzzSer: 'Mais Repercuss\u00e3o - S\u00e9ries',
+    trashMov: 'Pol\u00eamicos e Trash',
+    classicMov: 'Cl\u00e1ssicos Inesquec\u00edveis',
+    genres: [
+      { id: 'acao', title: 'A\u00e7\u00e3o e Adrenalina', genre: 'A\u00e7\u00e3o', type: 'movie' },
+      { id: 'terror', title: 'Terror e Sobrenatural', genre: 'Terror', type: 'movie' },
+      { id: 'thriller', title: 'Suspense e Tens\u00e3o', genre: 'Thriller', type: 'movie' },
+      { id: 'comedia', title: 'Com\u00e9dias Para Maratonar', genre: 'Com\u00e9dia', type: 'movie' },
+      { id: 'scifi', title: 'Fic\u00e7\u00e3o Cient\u00edfica', genre: 'Fic\u00e7\u00e3o cient\u00edfica', type: 'movie' },
+      { id: 'drama', title: 'Dramas Envolventes', genre: 'Drama', type: 'movie' },
+      { id: 'ser_crime', title: 'S\u00e9ries Policiais e Crime', genre: 'Crime', type: 'series' },
+      { id: 'ser_drama', title: 'S\u00e9ries de Drama', genre: 'Drama', type: 'series' }
+    ]
+  });
+
+  // 3. Prime Video (16 rows)
+  stAddStreamingBlock('amp', 'Prime Video', 'amp', {
+    popMovTitle: 'Em Alta Agora - Filmes',
+    popSerTitle: 'Em Alta Agora - S\u00e9ries',
+    topRatedMov: 'Melhores Avaliados e Imperd\u00edveis',
+    topRatedSer: 'S\u00e9ries Imperd\u00edveis (Nota Alta)',
+    recentMov: 'Top do Ano e Novidades - Filmes',
+    recentSer: 'Lan\u00e7amentos e Novidades - S\u00e9ries',
+    mostViewedMov: 'Mais Assistidos na Plataforma',
+    trashMov: 'Pol\u00eamicos, Trash e Lado B',
+    classicMov: 'Cl\u00e1ssicos do Prime Video',
+    genres: [
+      { id: 'acao', title: 'A\u00e7\u00e3o Explosiva', genre: 'A\u00e7\u00e3o', type: 'movie' },
+      { id: 'terror', title: 'Terror e Suspense', genre: 'Terror', type: 'movie' },
+      { id: 'comedia', title: 'Com\u00e9dia e Divers\u00e3o', genre: 'Com\u00e9dia', type: 'movie' },
+      { id: 'thriller', title: 'Thrillers e Investiga\u00e7\u00e3o', genre: 'Thriller', type: 'movie' },
+      { id: 'scifi', title: 'Fic\u00e7\u00e3o Cient\u00edfica', genre: 'Fic\u00e7\u00e3o cient\u00edfica', type: 'movie' },
+      { id: 'drama', title: 'Filmes de Drama', genre: 'Drama', type: 'movie' },
+      { id: 'ser_drama', title: 'S\u00e9ries de Drama', genre: 'Drama', type: 'series' }
+    ]
+  });
+
+  // 4. Disney+ (14 rows)
+  stAddStreamingBlock('dnp', 'Disney+', 'dnp', {
+    popMovTitle: 'Sucessos e Em Alta - Filmes',
+    popSerTitle: 'S\u00e9ries em Alta',
+    topRatedMov: 'Melhores Avaliados do Disney+',
+    topRatedSer: 'S\u00e9ries Imperd\u00edveis',
+    recentMov: 'Lan\u00e7amentos e Novidades - Filmes',
+    recentSer: 'Novas Temporadas e S\u00e9ries',
+    mostViewedMov: 'Mais Assistidos para Toda Casa',
+    classicMov: 'Cl\u00e1ssicos e Nostalgia',
+    genres: [
+      { id: 'anim', title: 'Anima\u00e7\u00f5es Inesquec\u00edveis', genre: 'Anima\u00e7\u00e3o', type: 'movie' },
+      { id: 'acao', title: 'A\u00e7\u00e3o e Super-Her\u00f3is', genre: 'A\u00e7\u00e3o', type: 'movie' },
+      { id: 'scifi', title: 'Gal\u00e1xias e Fic\u00e7\u00e3o Cient\u00edfica', genre: 'Fic\u00e7\u00e3o cient\u00edfica', type: 'movie' },
+      { id: 'fam', title: 'Para Assistir em Fam\u00edlia', genre: 'Fam\u00edlia', type: 'movie' },
+      { id: 'ser_anim', title: 'Anima\u00e7\u00f5es em S\u00e9rie', genre: 'Anima\u00e7\u00e3o', type: 'series' },
+      { id: 'ser_sci', title: 'S\u00e9ries de Fic\u00e7\u00e3o e Fantasia', genre: 'Sci-Fi & Fantasy', type: 'series' }
+    ]
+  });
+
+  // 5. Max / HBO (16 rows)
+  stAddStreamingBlock('hbm', 'Max', 'hbm', {
+    popMovTitle: 'Sucessos de Bilheteria - Filmes',
+    popSerTitle: 'S\u00e9ries Originais e Em Alta',
+    topRatedMov: 'Melhores Avaliados da Max',
+    topRatedSer: 'S\u00e9ries Aclamadas HBO / Max',
+    recentMov: 'Estreias Recentes - Filmes',
+    recentSer: 'Novidades e S\u00e9ries do Ano',
+    mostViewedMov: 'Mais Assistidos na Max',
+    trashMov: 'Pol\u00eamicos e Controversos',
+    classicMov: 'Cl\u00e1ssicos do Cinema na Max',
+    genres: [
+      { id: 'acao', title: 'A\u00e7\u00e3o e Aventura', genre: 'A\u00e7\u00e3o', type: 'movie' },
+      { id: 'terror', title: 'Terror e Sombrio', genre: 'Terror', type: 'movie' },
+      { id: 'scifi', title: 'Fic\u00e7\u00e3o Cient\u00edfica', genre: 'Fic\u00e7\u00e3o cient\u00edfica', type: 'movie' },
+      { id: 'drama', title: 'Grandes Dramas', genre: 'Drama', type: 'movie' },
+      { id: 'ser_drama', title: 'S\u00e9ries de Drama HBO', genre: 'Drama', type: 'series' },
+      { id: 'ser_crime', title: 'S\u00e9ries de Crime e Mist\u00e9rio', genre: 'Crime', type: 'series' },
+      { id: 'ser_com', title: 'S\u00e9ries de Com\u00e9dia', genre: 'Com\u00e9dia', type: 'series' }
+    ]
+  });
+
+  // 6. Apple TV+ (10 rows)
+  stAddStreamingBlock('atp', 'Apple TV+', 'atp', {
+    popMovTitle: 'Filmes em Alta',
+    popSerTitle: 'S\u00e9ries Originais em Alta',
+    topRatedMov: 'Melhores Avaliados Apple TV+',
+    topRatedSer: 'S\u00e9ries Imperd\u00edveis e Premiadas',
+    recentMov: 'Novidades - Filmes',
+    recentSer: 'Novidades - S\u00e9ries',
+    genres: [
+      { id: 'scifi', title: 'Fic\u00e7\u00e3o Cient\u00edfica', genre: 'Fic\u00e7\u00e3o cient\u00edfica', type: 'movie' },
+      { id: 'comedia', title: 'Com\u00e9dia e Aventura', genre: 'Com\u00e9dia', type: 'movie' },
+      { id: 'ser_drama', title: 'S\u00e9ries de Drama', genre: 'Drama', type: 'series' },
+      { id: 'ser_sci', title: 'S\u00e9ries de Fic\u00e7\u00e3o e Mist\u00e9rio', genre: 'Sci-Fi & Fantasy', type: 'series' }
+    ]
+  });
+
+  // 7. Paramount+ (11 rows)
+  stAddStreamingBlock('pmp', 'Paramount+', 'pmp', {
+    popMovTitle: 'Populares - Filmes',
+    popSerTitle: 'Populares - S\u00e9ries',
+    topRatedMov: 'Melhores Avaliados',
+    topRatedSer: 'S\u00e9ries Imperd\u00edveis',
+    recentMov: 'Lan\u00e7amentos Recentes - Filmes',
+    classicMov: 'Cl\u00e1ssicos Inesquec\u00edveis',
+    genres: [
+      { id: 'acao', title: 'A\u00e7\u00e3o e Franquias', genre: 'A\u00e7\u00e3o', type: 'movie' },
+      { id: 'terror', title: 'Terror e Franquias Slasher', genre: 'Terror', type: 'movie' },
+      { id: 'comedia', title: 'Com\u00e9dia', genre: 'Com\u00e9dia', type: 'movie' },
+      { id: 'drama', title: 'Dramas Marcantes', genre: 'Drama', type: 'movie' },
+      { id: 'ser_crime', title: 'S\u00e9ries Policiais', genre: 'Crime', type: 'series' }
+    ]
+  });
+
+  // 8. Globoplay (9 rows)
+  stAddStreamingBlock('gop', 'Globoplay', 'gop', {
+    popMovTitle: 'Destaques - Filmes',
+    popSerTitle: 'S\u00e9ries e Novelas em Alta',
+    topRatedMov: 'Melhores Avaliados',
+    recentMov: 'Novidades e Sucessos Recentes',
+    genres: [
+      { id: 'comedia', title: 'Com\u00e9dia Nacional e Mundial', genre: 'Com\u00e9dia', type: 'movie' },
+      { id: 'terror', title: 'Terror e Suspense', genre: 'Terror', type: 'movie' },
+      { id: 'drama', title: 'Drama e Emo\u00e7\u00e3o', genre: 'Drama', type: 'movie' },
+      { id: 'acao', title: 'A\u00e7\u00e3o', genre: 'A\u00e7\u00e3o', type: 'movie' },
+      { id: 'ser_com', title: 'S\u00e9ries de Humor', genre: 'Com\u00e9dia', type: 'series' }
+    ]
+  });
+
+  // 9. Claro tv+, Hulu / Star & Infantil (8 rows)
+  stAddCat('clv_mov', 'Claro tv+: Filmes em Destaque', 'movie',
+    stTmdbUrl(true, 'movie', 'streaming.clv', '', 'mode=default&pages=2'), ST_CINEMETA + 'movie/top.json');
+  stAddCat('clv_ser', 'Claro tv+: S\u00e9ries em Destaque', 'series',
+    stTmdbUrl(true, 'series', 'streaming.clv', '', 'mode=default&pages=2'), ST_CINEMETA + 'series/top.json');
+  stAddCat('clv_top', 'Claro tv+: Melhores Avaliados', 'movie',
+    stTmdbUrl(true, 'movie', 'streaming.clv', '', 'mode=top_rated&pages=4'), ST_CINEMETA + 'movie/imdbRating.json');
+  stAddCat('hlu_mov', 'Hulu & Star: Filmes Populares', 'movie',
+    stTmdbUrl(true, 'movie', 'streaming.hlu', '', 'mode=default&pages=2'), ST_SC_BASE + 'movie/hlu.json');
+  stAddCat('hlu_ser', 'Hulu & Star: S\u00e9ries Populares', 'series',
+    stTmdbUrl(true, 'series', 'streaming.hlu', '', 'mode=default&pages=2'), ST_SC_BASE + 'series/hlu.json');
+  stAddCat('hlu_top', 'Hulu & Star: Imperd\u00edveis', 'series',
+    stTmdbUrl(true, 'series', 'streaming.hlu', '', 'mode=top_rated&pages=4'), ST_SC_BASE + 'series/hlu.json');
+  stAddCat('kids_mov', 'Infantil e Kids: Filmes para Crian\u00e7as', 'movie',
+    stTmdbUrl(true, 'movie', 'streaming.nfk', '', 'mode=default&pages=2'), stTmdbUrl(true, 'movie', 'tmdb.top', 'Fam\u00edlia', ''));
+  stAddCat('kids_ser', 'Infantil e Kids: Desenhos e S\u00e9ries', 'series',
+    stTmdbUrl(true, 'series', 'streaming.nfk', '', 'mode=default&pages=2'), stTmdbUrl(false, 'series', 'tmdb.top', 'Kids', ''));
+
+  // 10. Animes & Crunchyroll (12 rows)
+  stAddCat('cru_ser', 'Crunchyroll: Animes em Alta - S\u00e9ries', 'series',
+    stTmdbUrl(true, 'series', 'streaming.cru', '', 'mode=default&pages=2'), ST_KITSU + 'kitsu-anime-trending.json#rc=mode=raw&pages=1');
+  stAddCat('cru_mov', 'Crunchyroll: Filmes de Anime em Alta', 'movie',
+    stTmdbUrl(true, 'movie', 'streaming.cru', '', 'mode=default&pages=2'), stTmdbUrl(false, 'movie', 'tmdb.language', 'Japanese', ''));
+  stAddCat('cru_top', 'Crunchyroll: Animes Nota M\u00e1xima', 'series',
+    stTmdbUrl(true, 'series', 'streaming.cru', '', 'mode=top_rated&pages=4'), ST_KITSU + 'kitsu-anime-rating.json#rc=mode=raw&pages=2');
+  stAddCat('cru_act', 'Crunchyroll: A\u00e7\u00e3o e Aventura', 'series',
+    stTmdbUrl(true, 'series', 'streaming.cru', 'Action & Adventure', 'mode=default&pages=2'), ST_KITSU + 'kitsu-anime-popular/genre=Action.json#rc=mode=raw&pages=2');
+  stAddCat('cru_com', 'Crunchyroll: Com\u00e9dia e Slice of Life', 'series',
+    stTmdbUrl(true, 'series', 'streaming.cru', 'Com\u00e9dia', 'mode=default&pages=2'), ST_KITSU + 'kitsu-anime-popular/genre=Comedy.json#rc=mode=raw&pages=2');
+  stAddCat('kitsu_trend', 'Animes em Tend\u00eancia Mundial', 'series',
+    ST_KITSU + 'kitsu-anime-trending.json#rc=mode=raw&pages=1', stTmdbUrl(true, 'series', 'streaming.cru', '', ''));
+  stAddCat('kitsu_airing', 'Animes: Lan\u00e7amentos em Exibi\u00e7\u00e3o', 'series',
+    ST_KITSU + 'kitsu-anime-airing.json#rc=mode=raw&pages=2', stTmdbUrl(true, 'series', 'streaming.cru', '', ''));
+  stAddCat('kitsu_rating', 'Animes: Os Mais Bem Avaliados de Todos', 'series',
+    ST_KITSU + 'kitsu-anime-rating.json#rc=mode=raw&pages=2', stTmdbUrl(true, 'series', 'streaming.cru', '', 'mode=top_rated'));
+  stAddCat('kitsu_act', 'Animes Shonen e Lutas', 'series',
+    ST_KITSU + 'kitsu-anime-popular/genre=Action.json#rc=mode=raw&pages=2', stTmdbUrl(true, 'series', 'streaming.cru', 'Action & Adventure', ''));
+  stAddCat('kitsu_fan', 'Animes de Fantasia e Isekai', 'series',
+    ST_KITSU + 'kitsu-anime-popular/genre=Fantasy.json#rc=mode=raw&pages=2', stTmdbUrl(true, 'series', 'streaming.cru', 'Sci-Fi & Fantasy', ''));
+  stAddCat('kitsu_sci', 'Animes de Fic\u00e7\u00e3o Cient\u00edfica e Mecha', 'series',
+    ST_KITSU + 'kitsu-anime-popular/genre=Sci-Fi.json#rc=mode=raw&pages=2', stTmdbUrl(true, 'series', 'streaming.cru', 'Sci-Fi & Fantasy', ''));
+  stAddCat('kitsu_hor', 'Animes de Terror e Sobrenatural', 'series',
+    ST_KITSU + 'kitsu-anime-popular/genre=Horror.json#rc=mode=raw&pages=2', stTmdbUrl(true, 'series', 'streaming.cru', '', ''));
+
+  // 11. Todos os Generos - Filmes + Recortes Tematicos (26 rows)
+  var stMovieGenres = [
+    { id: 'action', title: 'Filmes de A\u00e7\u00e3o', tmdb: 'A\u00e7\u00e3o', cm: 'Action' },
+    { id: 'thriller', title: 'Suspense e Tens\u00e3o', tmdb: 'Thriller', cm: 'Thriller' },
+    { id: 'scifi', title: 'Fic\u00e7\u00e3o Cient\u00edfica', tmdb: 'Fic\u00e7\u00e3o cient\u00edfica', cm: 'Sci-Fi' },
+    { id: 'adventure', title: 'Aventura', tmdb: 'Aventura', cm: 'Adventure' },
+    { id: 'horror', title: 'Terror e Medo', tmdb: 'Terror', cm: 'Horror' },
+    { id: 'comedy', title: 'Com\u00e9dia', tmdb: 'Com\u00e9dia', cm: 'Comedy' },
+    { id: 'crime', title: 'Crime e M\u00e1fia', tmdb: 'Crime', cm: 'Crime' },
+    { id: 'drama', title: 'Drama', tmdb: 'Drama', cm: 'Drama' },
+    { id: 'animation', title: 'Anima\u00e7\u00e3o - Filmes', tmdb: 'Anima\u00e7\u00e3o', cm: 'Animation' },
+    { id: 'fantasy', title: 'Fantasia e Magia', tmdb: 'Fantasia', cm: 'Fantasy' },
+    { id: 'mystery', title: 'Mist\u00e9rio e Enigmas', tmdb: 'Mist\u00e9rio', cm: 'Mystery' },
+    { id: 'romance', title: 'Romance e Paix\u00e3o', tmdb: 'Romance', cm: 'Romance' },
+    { id: 'family', title: 'Para Assistir em Fam\u00edlia', tmdb: 'Fam\u00edlia', cm: 'Family' },
+    { id: 'war', title: 'Guerra e Batalhas \u00c9picas', tmdb: 'Guerra', cm: 'War' },
+    { id: 'history', title: 'Baseados em Hist\u00f3ria Real', tmdb: 'Hist\u00f3ria', cm: 'History' },
+    { id: 'documentary', title: 'Document\u00e1rios - Filmes', tmdb: 'Document\u00e1rio', cm: 'Documentary' },
+    { id: 'western', title: 'Faroeste e Velho Oeste', tmdb: 'Faroeste', cm: 'Western' },
+    { id: 'music', title: 'Musicais e M\u00fasica', tmdb: 'M\u00fasica', cm: 'Music' },
+    { id: 'tvmovie', title: 'Especiais e Telefilmes', tmdb: 'Cinema TV', cm: 'Drama' }
   ];
+  for (var mgi = 0; mgi < stMovieGenres.length; mgi++) {
+    var mg = stMovieGenres[mgi];
+    stAddCat(mg.id, mg.title, 'movie',
+      stTmdbUrl(true, 'movie', 'tmdb.top', mg.tmdb, 'mode=default&pages=2'),
+      ST_CINEMETA + 'movie/top/genre=' + encodeURIComponent(mg.cm) + '.json');
+  }
+  stAddCat('action_top', 'A\u00e7\u00e3o Imperd\u00edvel (Nota Alta)', 'movie',
+    stTmdbUrl(true, 'movie', 'tmdb.top', 'A\u00e7\u00e3o', 'mode=top_rated&pages=4'), ST_CINEMETA + 'movie/imdbRating/genre=Action.json');
+  stAddCat('scifi_top', 'Fic\u00e7\u00e3o Cient\u00edfica Obra-Prima', 'movie',
+    stTmdbUrl(true, 'movie', 'tmdb.top', 'Fic\u00e7\u00e3o cient\u00edfica', 'mode=top_rated&pages=4'), ST_CINEMETA + 'movie/imdbRating/genre=Sci-Fi.json');
+  stAddCat('thriller_top', 'Suspense Psicol\u00f3gico (Nota Alta)', 'movie',
+    stTmdbUrl(true, 'movie', 'tmdb.top', 'Thriller', 'mode=top_rated&pages=4'), ST_CINEMETA + 'movie/imdbRating/genre=Thriller.json');
+  stAddCat('horror_top', 'Terror Aclamado pela Cr\u00edtica', 'movie',
+    stTmdbUrl(true, 'movie', 'tmdb.top', 'Terror', 'mode=top_rated&pages=4'), ST_CINEMETA + 'movie/imdbRating/genre=Horror.json');
+  stAddCat('drama_classic', 'Cl\u00e1ssicos Inesquec\u00edveis do Drama', 'movie',
+    stTmdbUrl(true, 'movie', 'tmdb.top', 'Drama', 'mode=classic&pages=4'), ST_CINEMETA + 'movie/imdbRating/genre=Drama.json');
+  stAddCat('comedy_trash', 'Com\u00e9dia Trash, Besteirol e Pol\u00eamicos', 'movie',
+    stTmdbUrl(true, 'movie', 'tmdb.top', 'Com\u00e9dia', 'mode=trash&start=40&pages=4'), ST_CINEMETA + 'movie/top/genre=Comedy.json#rc=mode=trash&pages=1');
+  stAddCat('scifi_trash', 'Fic\u00e7\u00e3o Cient\u00edfica Bizarra e Trash', 'movie',
+    stTmdbUrl(true, 'movie', 'tmdb.top', 'Fic\u00e7\u00e3o cient\u00edfica', 'mode=trash&start=40&pages=4'), ST_CINEMETA + 'movie/top/genre=Sci-Fi.json#rc=mode=trash&pages=1');
+
+  // 12. Todos os Generos - Series (16 rows)
+  var stSeriesGenres = [
+    { id: 'series_action', title: 'S\u00e9ries de A\u00e7\u00e3o e Aventura', tmdb: 'Action & Adventure', cm: 'Action' },
+    { id: 'series_scifi', title: 'S\u00e9ries de Fic\u00e7\u00e3o e Fantasia', tmdb: 'Sci-Fi & Fantasy', cm: 'Sci-Fi' },
+    { id: 'series_crime', title: 'S\u00e9ries Policiais e Crime', tmdb: 'Crime', cm: 'Crime' },
+    { id: 'series_drama', title: 'S\u00e9ries de Drama', tmdb: 'Drama', cm: 'Drama' },
+    { id: 'series_comedy', title: 'S\u00e9ries de Com\u00e9dia', tmdb: 'Com\u00e9dia', cm: 'Comedy' },
+    { id: 'series_mystery', title: 'S\u00e9ries de Mist\u00e9rio e Suspense', tmdb: 'Mist\u00e9rio', cm: 'Mystery' },
+    { id: 'series_animation', title: 'Animes e Anima\u00e7\u00f5es - S\u00e9ries', tmdb: 'Anima\u00e7\u00e3o', cm: 'Animation' },
+    { id: 'series_doc', title: 'S\u00e9ries Documentais', tmdb: 'Document\u00e1rio', cm: 'Documentary' },
+    { id: 'series_family', title: 'S\u00e9ries para Toda Fam\u00edlia', tmdb: 'Fam\u00edlia', cm: 'Family' },
+    { id: 'series_kids', title: 'S\u00e9ries Infantis e Desenhos', tmdb: 'Kids', cm: 'Animation' },
+    { id: 'series_reality', title: 'Reality Shows e Competi\u00e7\u00f5es', tmdb: 'Reality', cm: 'Reality-TV' },
+    { id: 'series_war', title: 'S\u00e9ries de Guerra e Pol\u00edtica', tmdb: 'War & Politics', cm: 'War' },
+    { id: 'series_western', title: 'S\u00e9ries de Faroeste', tmdb: 'Faroeste', cm: 'Western' },
+    { id: 'series_soap', title: 'Novelas e Dramalh\u00f5es', tmdb: 'Soap', cm: 'Drama' }
+  ];
+  for (var sgi = 0; sgi < stSeriesGenres.length; sgi++) {
+    var sg = stSeriesGenres[sgi];
+    stAddCat(sg.id, sg.title, 'series',
+      stTmdbUrl(false, 'series', 'tmdb.top', sg.tmdb, 'mode=default&pages=2'),
+      ST_CINEMETA + 'series/top/genre=' + encodeURIComponent(sg.cm) + '.json');
+  }
+  stAddCat('series_drama_top', 'S\u00e9ries de Drama Imperd\u00edveis', 'series',
+    stTmdbUrl(false, 'series', 'tmdb.top', 'Drama', 'mode=top_rated&pages=4'), ST_CINEMETA + 'series/imdbRating/genre=Drama.json');
+  stAddCat('series_crime_top', 'S\u00e9ries Policiais Imperd\u00edveis', 'series',
+    stTmdbUrl(false, 'series', 'tmdb.top', 'Crime', 'mode=top_rated&pages=4'), ST_CINEMETA + 'series/imdbRating/genre=Crime.json');
+
+  // 13. Cinema & Series pelo Mundo (17 rows)
+  var stLangCatalogs = [
+    { id: 'lang_pt_mov', title: 'Cinema Brasileiro e Portugu\u00eas', type: 'movie', lang: 'Portuguese', rc: 'mode=default&pages=2' },
+    { id: 'lang_pt_ser', title: 'S\u00e9ries e Novelas Brasileiras', type: 'series', lang: 'Portuguese', rc: 'mode=default&pages=2' },
+    { id: 'lang_pt_top', title: 'Cinema Brasileiro: Melhores Avaliados', type: 'movie', lang: 'Portuguese', rc: 'mode=top_rated&pages=4' },
+    { id: 'lang_ko_mov', title: 'Cinema Coreano: Sucessos e Thrillers', type: 'movie', lang: 'Korean', rc: 'mode=default&pages=2' },
+    { id: 'lang_ko_ser', title: 'Doramas e S\u00e9ries Coreanas (K-Dramas)', type: 'series', lang: 'Korean', rc: 'mode=default&pages=2' },
+    { id: 'lang_ja_mov', title: 'Cinema Japon\u00eas e Animes Longa-Metragem', type: 'movie', lang: 'Japanese', rc: 'mode=default&pages=2' },
+    { id: 'lang_ja_ser', title: 'S\u00e9ries Japonesas e Tokusatsu', type: 'series', lang: 'Japanese', rc: 'mode=default&pages=2' },
+    { id: 'lang_es_mov', title: 'Cinema Espanhol e Latino', type: 'movie', lang: 'Spanish', rc: 'mode=default&pages=2' },
+    { id: 'lang_es_ser', title: 'S\u00e9ries Espanholas e Latinas', type: 'series', lang: 'Spanish', rc: 'mode=default&pages=2' },
+    { id: 'lang_fr_mov', title: 'Cinema Franc\u00eas', type: 'movie', lang: 'French', rc: 'mode=default&pages=2' },
+    { id: 'lang_it_mov', title: 'Cinema Italiano e Cl\u00e1ssicos', type: 'movie', lang: 'Italian', rc: 'mode=default&pages=2' },
+    { id: 'lang_de_mov', title: 'Cinema Alem\u00e3o', type: 'movie', lang: 'German', rc: 'mode=default&pages=2' },
+    { id: 'lang_zh_mov', title: 'Cinema Chin\u00eas e Artes Marciais', type: 'movie', lang: 'Chinese', rc: 'mode=default&pages=2' },
+    { id: 'lang_hi_mov', title: 'Cinema Indiano e Bollywood', type: 'movie', lang: 'Hindi', rc: 'mode=default&pages=2' },
+    { id: 'lang_tr_ser', title: 'S\u00e9ries e Novelas Turcas', type: 'series', lang: 'Turkish', rc: 'mode=default&pages=2' },
+    { id: 'lang_sv_mov', title: 'Cinema N\u00f3rdico e Suspense Sueco', type: 'movie', lang: 'Swedish', rc: 'mode=default&pages=2' },
+    { id: 'lang_th_mov', title: 'Cinema Tailand\u00eas', type: 'movie', lang: 'Thai', rc: 'mode=default&pages=2' }
+  ];
+  for (var lci = 0; lci < stLangCatalogs.length; lci++) {
+    var lc = stLangCatalogs[lci];
+    stAddCat(lc.id, lc.title, lc.type,
+      stTmdbUrl(false, lc.type, 'tmdb.language', lc.lang, lc.rc),
+      ST_CINEMETA + lc.type + '/top.json');
+  }
+
+  // 14. Viagem no Tempo - Por Ano 2025..2006 (24 rows)
+  for (var yr = 2025; yr >= 2006; yr--) {
+    var yrStr = String(yr);
+    stAddCat('year_' + yrStr + '_mov', 'Melhores Filmes de ' + yrStr, 'movie',
+      stTmdbUrl(true, 'movie', 'tmdb.year', yrStr, 'mode=default&pages=2'),
+      ST_CINEMETA + 'movie/year/genre=' + yrStr + '.json#rc=mode=raw&pages=1');
+    if (yr >= 2023) {
+      stAddCat('year_' + yrStr + '_ser', 'Melhores S\u00e9ries de ' + yrStr, 'series',
+        stTmdbUrl(false, 'series', 'tmdb.year', yrStr, 'mode=default&pages=2'),
+        ST_CINEMETA + 'series/year/genre=' + yrStr + '.json#rc=mode=raw&pages=1');
+    }
+  }
+  stAddCat('year_2015_ser', 'S\u00e9ries Marcantes de 2015', 'series',
+    stTmdbUrl(false, 'series', 'tmdb.year', '2015', 'mode=default&pages=2'),
+    ST_CINEMETA + 'series/year/genre=2015.json#rc=mode=raw&pages=1');
+
+  // ==== Infinite Endless Scroll Generator ====
+  var stInfiniteStep = 0;
+  var stInfiniteRetroYear = 2005;
+  var stInfiniteDeepRound = 0;
+  var stInfinitePlatforms = [
+    { code: 'nfx', name: 'Netflix' },
+    { code: 'amp', name: 'Prime Video' },
+    { code: 'dnp', name: 'Disney+' },
+    { code: 'hbm', name: 'Max' },
+    { code: 'pmp', name: 'Paramount+' },
+    { code: 'gop', name: 'Globoplay' },
+    { code: 'atp', name: 'Apple TV+' },
+    { code: 'cru', name: 'Crunchyroll' }
+  ];
+  var stInfiniteGenres = [
+    { title: 'A\u00e7\u00e3o', genre: 'A\u00e7\u00e3o', type: 'movie' },
+    { title: 'Terror', genre: 'Terror', type: 'movie' },
+    { title: 'Com\u00e9dia', genre: 'Com\u00e9dia', type: 'movie' },
+    { title: 'Suspense', genre: 'Thriller', type: 'movie' },
+    { title: 'Fic\u00e7\u00e3o Cient\u00edfica', genre: 'Fic\u00e7\u00e3o cient\u00edfica', type: 'movie' },
+    { title: 'Drama', genre: 'Drama', type: 'movie' },
+    { title: 'Crime', genre: 'Crime', type: 'movie' },
+    { title: 'Anima\u00e7\u00e3o', genre: 'Anima\u00e7\u00e3o', type: 'movie' },
+    { title: 'Romance', genre: 'Romance', type: 'movie' },
+    { title: 'Aventura', genre: 'Aventura', type: 'movie' },
+    { title: 'Fantasia', genre: 'Fantasia', type: 'movie' },
+    { title: 'Mist\u00e9rio', genre: 'Mist\u00e9rio', type: 'movie' }
+  ];
+
+  function stAppendInfiniteBatch() {
+    var targetAdded = 16;
+    var added = 0;
+    while (added < targetAdded) {
+      var step = stInfiniteStep++;
+      if (stInfiniteRetroYear >= 1970 && (step % 3 === 1)) {
+        var rYr = stInfiniteRetroYear;
+        var yrTxt = String(rYr);
+        stAddCat('inf_retro_' + yrTxt + '_mov', 'Cl\u00e1ssicos e Sucessos de ' + yrTxt + ' - Filmes', 'movie',
+          ST_CINEMETA + 'movie/year/genre=' + yrTxt + '.json#rc=mode=raw&pages=1', '');
+        added++;
+        if (rYr >= 1985 && added < targetAdded) {
+          stAddCat('inf_retro_' + yrTxt + '_ser', 'S\u00e9ries de ' + yrTxt, 'series',
+            ST_CINEMETA + 'series/year/genre=' + yrTxt + '.json#rc=mode=raw&pages=1', '');
+          added++;
+        }
+        stInfiniteRetroYear--;
+      } else if (step % 3 === 0) {
+        var pIdx = stInfiniteDeepRound % stInfinitePlatforms.length;
+        var plat = stInfinitePlatforms[pIdx];
+        var pRound = Math.floor(stInfiniteDeepRound / stInfinitePlatforms.length);
+        var pSkip = 60 + pRound * 40;
+        var pType = (pRound % 2 === 0) ? 'movie' : 'series';
+        var pTypeLbl = pType === 'series' ? 'S\u00e9ries' : 'Filmes';
+        var colNum = pRound + 2;
+        stAddCat('inf_plat_' + plat.code + '_' + step,
+          plat.name + ': Mais Op\u00e7\u00f5es Vol. ' + colNum + ' - ' + pTypeLbl,
+          pType,
+          stTmdbUrl(true, pType, 'streaming.' + plat.code, '', 'mode=default&start=' + pSkip + '&pages=2'),
+          '');
+        stInfiniteDeepRound++;
+        added++;
+      } else {
+        var gIdx = step % stInfiniteGenres.length;
+        var gObj = stInfiniteGenres[gIdx];
+        var gRound = Math.floor(step / stInfiniteGenres.length) + 1;
+        var gSkip = 40 + gRound * 40;
+        stAddCat('inf_genre_' + gIdx + '_' + step,
+          'Mais de ' + gObj.title + ' (Cole\u00e7\u00e3o ' + (gRound + 1) + ')',
+          gObj.type,
+          stTmdbUrl(true, gObj.type, 'tmdb.top', gObj.genre, 'mode=default&start=' + gSkip + '&pages=2'),
+          ST_CINEMETA + 'movie/top/skip=' + gSkip + '.json');
+        added++;
+      }
+    }
+  }
 
   var stCatalogData = {};
   var stCatalogFetched = {};
+  var stMountedCount = 0;
+  var stWindowTimer = 0;
+  var stPendingDownSec = null;
+  var stPendingDownAt = 0;
+  var stActiveRowSec = null;
   var stUserHasNavigated = false;
   var stSearchQuery = '';
   var stPrevFocusEl = null;
@@ -1897,6 +2246,93 @@
   var stSettings = null;
   var stActionFeedback = {};
   var stTvNavPending = false;
+
+  function stHydrateSection(sec) {
+    if (!sec || !sec.__rcParked) return;
+    sec.__rcParked = false;
+    var imgs = sec.getElementsByClassName('rc-st-poster');
+    for (var i = 0; i < imgs.length; i++) {
+      var img = imgs[i];
+      var realSrc = img.getAttribute('data-rc-src');
+      if (realSrc && !img.getAttribute('src')) {
+        img.style.display = '';
+        img.src = realSrc;
+      }
+    }
+  }
+
+  function stDehydrateSection(sec) {
+    if (!sec || sec.__rcParked) return;
+    sec.__rcParked = true;
+    var imgs = sec.getElementsByClassName('rc-st-poster');
+    for (var i = 0; i < imgs.length; i++) {
+      var img = imgs[i];
+      var s = img.getAttribute('src');
+      if (s && !img.getAttribute('data-rc-src')) {
+        img.setAttribute('data-rc-src', s);
+      }
+      if (s) {
+        img.removeAttribute('src');
+      }
+    }
+  }
+
+  function stScheduleWindowMaintenance(centerIdx) {
+    if (stWindowTimer) {
+      clearTimeout(stWindowTimer);
+      stWindowTimer = 0;
+    }
+    stWindowTimer = setTimeout(function() {
+      stWindowTimer = 0;
+      var main = document.getElementById('rc-st-main');
+      if (!main) return;
+      var secs = main.getElementsByClassName('rc-st-section');
+      var cIdx = Math.max(0, centerIdx || 0);
+      for (var i = 0; i < secs.length; i++) {
+        var sec = secs[i];
+        if (sec.id === 'rc-st-cw-sec') continue;
+        var idx = sec.__rcCatIdx;
+        if (typeof idx !== 'number' || idx < 0) continue;
+        if (idx >= cIdx - 10 && idx <= cIdx + 12) {
+          if (sec.__rcParked) stHydrateSection(sec);
+        } else if (idx < cIdx - 14 || idx > cIdx + 16) {
+          if (!sec.__rcParked) stDehydrateSection(sec);
+        }
+      }
+    }, 260);
+  }
+
+  function stMountRowsUpTo(targetCount) {
+    var main = document.getElementById('rc-st-main');
+    if (!main) return;
+    while (ST_CATALOGS.length < targetCount) {
+      stAppendInfiniteBatch();
+    }
+    var limit = Math.min(targetCount, ST_CATALOGS.length);
+    if (stMountedCount >= limit) return;
+
+    var skelHtml = '';
+    for (var s = 0; s < 6; s++) skelHtml += '<div class="rc-st-skeleton"></div>';
+    var frag = document.createDocumentFragment();
+    for (var i = stMountedCount; i < limit; i++) {
+      var cat = ST_CATALOGS[i];
+      var sec = document.createElement('div');
+      sec.className = 'rc-st-section';
+      sec.__rcCatIdx = i;
+      sec.setAttribute('data-rc-cat-idx', String(i));
+      sec.innerHTML =
+        '<div class="rc-st-sec-title">' + stEscapeHtml(cat.title) + '</div>' +
+        '<div id="rc-st-track-' + cat.id + '" class="rc-st-row-track"><div class="rc-st-row-inner">' + skelHtml + '</div></div>';
+      frag.appendChild(sec);
+    }
+    var footer = document.getElementById('rc-st-footer-loader');
+    if (footer && footer.parentNode === main) {
+      main.insertBefore(frag, footer);
+    } else {
+      main.appendChild(frag);
+    }
+    stMountedCount = limit;
+  }
 
   function stRequestCatalogIndex(idx) {
     if (idx < 0 || idx >= ST_CATALOGS.length) return;
@@ -1913,11 +2349,14 @@
     }
   }
 
-  window.__rcStremioEnsureRows = function(nearRowIdx) {
-    var base = Math.max(0, (nearRowIdx || 0) - 1);
-    for (var k = base; k < base + 6 && k < ST_CATALOGS.length; k++) {
+  window.__rcStremioEnsureRows = function(nearCatIdx) {
+    var idx = Math.max(0, nearCatIdx || 0);
+    stMountRowsUpTo(idx + 12);
+    var base = Math.max(0, idx - 1);
+    for (var k = base; k < idx + 8 && k < ST_CATALOGS.length; k++) {
       stRequestCatalogIndex(k);
     }
+    stScheduleWindowMaintenance(idx);
   };
 
   function stLoadSettings() {
@@ -2143,8 +2582,12 @@
       img.className = 'rc-st-poster';
       img.decoding = 'async';
       try { img.loading = 'lazy'; } catch (eL) {}
+      img.setAttribute('data-rc-src', posterUrl);
       img.src = posterUrl;
-      img.onerror = function() { this.style.display = 'none'; };
+      img.onerror = function() {
+        if (!this.getAttribute('src')) return;
+        this.style.display = 'none';
+      };
       wrap.appendChild(img);
     }
 
@@ -2224,7 +2667,12 @@
     var sec = track.closest('.rc-st-section');
     var inner = stEnsureTrackInner(track);
     if (!Array.isArray(metas) || metas.length === 0) {
-      if (sec) sec.style.display = 'none';
+      if (sec) {
+        sec.style.display = 'none';
+        if (typeof sec.__rcCatIdx === 'number' && sec.__rcCatIdx >= 0 && window.__rcStremioEnsureRows) {
+          window.__rcStremioEnsureRows(sec.__rcCatIdx + 4);
+        }
+      }
       candCache = null;
       return;
     }
@@ -2237,8 +2685,32 @@
     track.__rcScrollX = 0;
     track.__rcLastFocusCard = null;
     inner.style.transform = 'translate3d(0, 0, 0)';
-    if (sec) sec.style.display = 'block';
+    if (sec) {
+      sec.__rcParked = false;
+      sec.style.display = 'block';
+    }
     candCache = null;
+
+    if (stPendingDownSec && (Date.now() - stPendingDownAt) < 2500
+        && currentEl && currentEl.closest && currentEl.closest('.rc-st-section') === stPendingDownSec) {
+      var probe = stPendingDownSec.nextElementSibling;
+      while (probe) {
+        if (probe.classList && probe.classList.contains('rc-st-section') && probe.style.display !== 'none') {
+          var pCards = probe.getElementsByClassName('rc-st-card');
+          if (pCards.length > 0) {
+            if (probe === sec) {
+              stPendingDownSec = null;
+              setFocus(pCards[0], 'down');
+              if (typeof sec.__rcCatIdx === 'number' && window.__rcStremioEnsureRows) {
+                window.__rcStremioEnsureRows(sec.__rcCatIdx + 1);
+              }
+            }
+            break;
+          }
+        }
+        probe = probe.nextElementSibling;
+      }
+    }
 
     if (!stUserHasNavigated && document.documentElement.classList.contains('rc-stremio-active')) {
       var cwCard = document.querySelector('#rc-st-cw-track .rc-st-card');
@@ -2254,6 +2726,14 @@
   function stBuildHomeDom() {
     if (document.getElementById('rc-stremio-home')) return;
     stApplySettings();
+    stMountedCount = 0;
+    stActiveRowSec = null;
+    stPendingDownSec = null;
+    if (stWindowTimer) {
+      clearTimeout(stWindowTimer);
+      stWindowTimer = 0;
+    }
+
     var root = document.createElement('div');
     root.id = 'rc-stremio-home';
 
@@ -2299,25 +2779,18 @@
     var cwSec = document.createElement('div');
     cwSec.id = 'rc-st-cw-sec';
     cwSec.className = 'rc-st-section';
+    cwSec.__rcCatIdx = -1;
     cwSec.style.display = 'none';
     cwSec.innerHTML =
       '<div class="rc-st-sec-title">Continuar Assistindo</div>' +
       '<div id="rc-st-cw-track" class="rc-st-row-track"><div class="rc-st-row-inner"></div></div>';
     main.appendChild(cwSec);
 
-    var skelHtml = '';
-    for (var s = 0; s < 6; s++) skelHtml += '<div class="rc-st-skeleton"></div>';
-    var secFrag = document.createDocumentFragment();
-    for (var i = 0; i < ST_CATALOGS.length; i++) {
-      var cat = ST_CATALOGS[i];
-      var sec = document.createElement('div');
-      sec.className = 'rc-st-section';
-      sec.innerHTML =
-        '<div class="rc-st-sec-title">' + stEscapeHtml(cat.title) + '</div>' +
-        '<div id="rc-st-track-' + cat.id + '" class="rc-st-row-track"><div class="rc-st-row-inner">' + skelHtml + '</div></div>';
-      secFrag.appendChild(sec);
-    }
-    main.appendChild(secFrag);
+    var footer = document.createElement('div');
+    footer.id = 'rc-st-footer-loader';
+    footer.className = 'rc-st-footer-loader';
+    footer.textContent = 'Carregando mais categorias...';
+    main.appendChild(footer);
 
     root.appendChild(main);
     document.body.appendChild(root);
@@ -2327,19 +2800,10 @@
     }
 
     stRenderContinueWatching();
+    stMountRowsUpTo(12);
     for (var j = 0; j < 6 && j < ST_CATALOGS.length; j++) {
       stRequestCatalogIndex(j);
     }
-    (function scheduleRemaining(startIdx) {
-      if (startIdx >= ST_CATALOGS.length) return;
-      setTimeout(function() {
-        if (!document.getElementById('rc-stremio-home')) return;
-        for (var b = startIdx; b < startIdx + 6 && b < ST_CATALOGS.length; b++) {
-          stRequestCatalogIndex(b);
-        }
-        scheduleRemaining(startIdx + 6);
-      }, 320);
-    })(6);
 
     candCache = null;
     try {
@@ -2909,18 +3373,17 @@
       } catch (e4) {}
       stCatalogData = {};
       stCatalogFetched = {};
-      for (var j = 0; j < 6 && j < ST_CATALOGS.length; j++) {
-        stRequestCatalogIndex(j);
+      var anchorIdx = 0;
+      if (stPrevFocusEl && stPrevFocusEl.closest) {
+        var pSec = stPrevFocusEl.closest('.rc-st-section');
+        if (pSec && typeof pSec.__rcCatIdx === 'number' && pSec.__rcCatIdx >= 0) {
+          anchorIdx = pSec.__rcCatIdx;
+        }
       }
-      (function scheduleRefetch(startIdx) {
-        if (startIdx >= ST_CATALOGS.length) return;
-        setTimeout(function() {
-          for (var b = startIdx; b < startIdx + 6 && b < ST_CATALOGS.length; b++) {
-            stRequestCatalogIndex(b);
-          }
-          scheduleRefetch(startIdx + 6);
-        }, 320);
-      })(6);
+      if (window.__rcStremioEnsureRows) {
+        window.__rcStremioEnsureRows(0);
+        if (anchorIdx > 0) window.__rcStremioEnsureRows(anchorIdx);
+      }
       stActionFeedback.refreshCatalogs = 'Atualizando...';
     }
 
@@ -3030,6 +3493,19 @@
   window.__rcStremioOnCardFocus = function(card, moveDir) {
     if (!card) return;
     stLastBoardCard = card;
+    var sec = card.closest ? card.closest('.rc-st-section') : null;
+    if (sec !== stActiveRowSec) {
+      if (stActiveRowSec && stActiveRowSec.classList) {
+        stActiveRowSec.classList.remove('rc-st-row-active');
+      }
+      stActiveRowSec = sec;
+      if (sec && sec.classList) {
+        sec.classList.add('rc-st-row-active');
+      }
+    }
+    if (sec && sec.__rcParked && typeof stHydrateSection === 'function') {
+      stHydrateSection(sec);
+    }
     var track = card.closest('.rc-st-row-track');
     if (track) {
       track.__rcLastFocusCard = card;

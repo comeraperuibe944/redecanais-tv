@@ -421,6 +421,7 @@ html.rc-stremio-active body > :not(#rc-stremio-home):not(#rc-st-search-modal):no
   position: relative;
   overflow: hidden;
   padding: 14px 10px 14px 8px;
+  contain: layout style;
 }
 
 .rc-st-row-inner {
@@ -430,10 +431,14 @@ html.rc-stremio-active body > :not(#rc-stremio-home):not(#rc-st-search-modal):no
   flex-wrap: nowrap;
   transform: translate3d(0, 0, 0);
   transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.rc-st-section.rc-st-row-active .rc-st-row-inner {
   will-change: transform;
 }
 
 .rc-st-card {
+  position: relative;
   flex: 0 0 232px;
   width: 232px;
   margin-right: 24px;
@@ -448,7 +453,6 @@ html.rc-stremio-active body > :not(#rc-stremio-home):not(#rc-st-search-modal):no
   border: none !important;
   box-shadow: none !important;
   z-index: 950 !important;
-  position: relative !important;
 }
 
 .rc-st-poster-wrap {
@@ -552,6 +556,13 @@ html.rc-show-imdb .rc-st-imdb-tag {
   border-radius: 10px;
   background: rgba(255, 255, 255, 0.05);
   border: none;
+}
+
+.rc-st-footer-loader {
+  padding: 24px 0 48px 0;
+  text-align: center;
+  font-size: 20px;
+  color: rgba(255, 255, 255, 0.45);
 }
 
 .rc-st-modal-backdrop {
