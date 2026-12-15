@@ -1633,6 +1633,7 @@
   var stModalClosedAt = 0;
   var stSettings = null;
   var stActionFeedback = {};
+  var stTvNavPending = false;
 
   function stLoadSettings() {
     var defs = {
@@ -1767,13 +1768,61 @@
   }
 
   function stFindTvChannelUrl() {
-    var link = document.querySelector('#myNavmenu a[href*="canais"], header a[href*="canais"], a[href*="canais-de-tv"], a[href*="tv-ao-vivo"]');
-    if (link && link.getAttribute('href')) {
-      try {
-        return new URL(link.getAttribute('href'), location.origin).href;
-      } catch (e) {}
+    var selectors = ['#myNavmenu a[href]', 'header a[href]', 'a[href]'];
+    var bestPathMatch = '';
+    var bestTextMatch = '';
+    for (var si = 0; si < selectors.length; si++) {
+      var links = document.querySelectorAll(selectors[si]);
+      for (var li = 0; li < links.length; li++) {
+        var a = links[li];
+        if (!a || (a.closest && a.closest('#rc-stremio-home, #rc-st-search-modal, #rc-st-picker-modal, #rc-st-settings-modal'))) {
+          continue;
+        }
+        var rawHref = (a.getAttribute('href') || '').trim();
+        var lowRaw = rawHref.toLowerCase();
+        if (!rawHref || rawHref === '#' || lowRaw.indexOf('javascript:') === 0 || lowRaw.indexOf('mailto:') === 0) {
+          continue;
+        }
+        if (lowRaw.indexOf('t.me/') !== -1 || lowRaw.indexOf('/iptv') !== -1 ||
+            lowRaw.indexOf('redisex') !== -1 || lowRaw.indexOf('redesex') !== -1) {
+          continue;
+        }
+        var u;
+        try {
+          u = new URL(rawHref, location.origin);
+        } catch (eU) {
+          continue;
+        }
+        if (u.protocol !== 'http:' && u.protocol !== 'https:') continue;
+        var pathLow = (u.pathname || '/').toLowerCase();
+        var normPath = pathLow.length > 1 ? pathLow.replace(/\/+$/, '') : pathLow;
+        if (!normPath || normPath === '/' || normPath === '/index.html' || normPath === '/index.php') {
+          continue;
+        }
+        if (normPath.indexOf('sex') !== -1) continue;
+
+        if (normPath === '/canais-de-tv' || normPath === '/canais-de-tv.html' || normPath === '/canais-de-tv.php' ||
+            normPath === '/tv-ao-vivo' || normPath === '/tv-ao-vivo.html' || normPath === '/tv-ao-vivo.php' ||
+            normPath === '/canais' || normPath === '/canais.html' ||
+            normPath === '/canais-ao-vivo' || normPath === '/tv-online' ||
+            normPath.indexOf('/browse-canais') === 0 || normPath.indexOf('/browse-tv') === 0 ||
+            (pathLow.indexOf('/canais/') === 0 && !/_[0-9a-f]{6,16}\.html?$/i.test(normPath))) {
+          return u.href;
+        }
+
+        if (!bestPathMatch && (normPath.indexOf('canais') !== -1 || normPath.indexOf('tv-ao-vivo') !== -1 || normPath.indexOf('tv-online') !== -1)) {
+          bestPathMatch = u.href;
+        }
+
+        if (!bestTextMatch && si <= 1) {
+          var txt = ((a.textContent || '') + ' ' + (a.getAttribute('title') || '')).toLowerCase().replace(/\s+/g, ' ').trim();
+          if (txt && (txt.indexOf('canais') !== -1 || txt.indexOf('tv ao vivo') !== -1 || txt.indexOf('ao vivo') !== -1 || txt.indexOf('tv online') !== -1)) {
+            bestTextMatch = u.href;
+          }
+        }
+      }
     }
-    return location.origin + '/canais-de-tv';
+    return bestPathMatch || bestTextMatch || (location.origin + '/canais-de-tv');
   }
 
   function stCreateCardEl(item, isResume) {
@@ -2793,7 +2842,16 @@
       return true;
     }
     if (action === 'open-tv') {
-      window.location.href = stFindTvChannelUrl();
+      if (stTvNavPending) return true;
+      var tvUrl = stFindTvChannelUrl();
+      stTvNavPending = true;
+      setTimeout(function() { stTvNavPending = false; }, 5000);
+      try {
+        if (window.AndroidCompat && window.AndroidCompat.beginMediaTransition) {
+          window.AndroidCompat.beginMediaTransition('Canais TV');
+        }
+      } catch (eTv) {}
+      window.location.href = tvUrl;
       return true;
     }
     if (action === 'rail-home') {
@@ -2861,6 +2919,7 @@
 
   try {
     window.addEventListener('pageshow', function() {
+      stTvNavPending = false;
       if (document.getElementById('rc-stremio-home')) {
         stRenderContinueWatching();
       } else {

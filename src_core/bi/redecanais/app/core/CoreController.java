@@ -1242,7 +1242,8 @@ public class CoreController implements AppDelegate {
                 handler.removeCallbacks(mediaTransitionWebFallbackRunnable);
                 recordTopLevelUrl(url);
                 errorOverlay.setVisibility(View.GONE);
-                boolean isTvPage = isTvChannelsUrl(url) || wasZapping || tvZapDebouncePending;
+                boolean isTvDirPage = isTvChannelsDirectoryUrl(url);
+                boolean isTvPage = (isTvChannelsUrl(url) && !isTvDirPage) || wasZapping || tvZapDebouncePending;
                 if (isTvDevice && isTvPage) {
                     mediaTransitionActive = false;
                     hideHomeBootCurtain(false);
@@ -1299,6 +1300,12 @@ public class CoreController implements AppDelegate {
                         mediaTransitionStartedMs = SystemClock.uptimeMillis();
                         mediaTransitionTitle = "";
                         showHomeBootCurtain("Abrindo vídeo...", 12000L);
+                        progressBar.setVisibility(View.GONE);
+                    } else if (!wasNavigatingBack && isTvDevice && isTvDirPage) {
+                        mediaTransitionActive = true;
+                        mediaTransitionStartedMs = SystemClock.uptimeMillis();
+                        mediaTransitionTitle = "Canais TV";
+                        showHomeBootCurtain("Carregando Canais TV...", 10000L);
                         progressBar.setVisibility(View.GONE);
                     } else if (wasNavigatingBack && isTvDevice
                             && homeBootCurtain != null && homeBootCurtain.getVisibility() == View.VISIBLE) {
@@ -1371,8 +1378,9 @@ public class CoreController implements AppDelegate {
                 if (isTvDevice) {
                     view.evaluateJavascript("if (window.__rcTvNav && window.__rcTvNav.refreshContinueWatching) window.__rcTvNav.refreshContinueWatching();", null);
                 }
+                boolean tvCurtainUp = (tvZapCurtain != null && tvZapCurtain.getVisibility() == View.VISIBLE);
                 if ((isTvDevice || mediaTransitionActive) && !isHomePageUrl(url)) {
-                    if (mediaTransitionActive) {
+                    if (mediaTransitionActive || tvZapModeActive || tvCurtainUp) {
                         if (tvNavInstalledOnCurrentPage) {
                             checkPlayerFullscreen();
                         }
@@ -2568,6 +2576,31 @@ public class CoreController implements AppDelegate {
                 || lower.contains("-ao-vivo")
                 || lower.contains("ao-vivo_")
                 || lower.contains("/canais/");
+    }
+
+    private boolean isTvChannelsDirectoryUrl(String url) {
+        if (url == null || url.isEmpty()) return false;
+        try {
+            String path = Uri.parse(url).getPath();
+            if (path == null) return false;
+            String lowPath = path.toLowerCase();
+            String normPath = (lowPath.length() > 1) ? lowPath.replaceAll("/+$", "") : lowPath;
+            if (WATCH_PAGE_URL_PATTERN.matcher(normPath).find()) return false;
+            return "/canais-de-tv".equals(normPath)
+                    || "/canais-de-tv.html".equals(normPath)
+                    || "/canais-de-tv.php".equals(normPath)
+                    || "/tv-ao-vivo".equals(normPath)
+                    || "/tv-ao-vivo.html".equals(normPath)
+                    || "/tv-ao-vivo.php".equals(normPath)
+                    || "/canais".equals(normPath)
+                    || "/canais.html".equals(normPath)
+                    || "/canais-ao-vivo".equals(normPath)
+                    || "/tv-online".equals(normPath)
+                    || normPath.startsWith("/browse-canais")
+                    || normPath.startsWith("/browse-tv");
+        } catch (Exception ignored) {
+            return false;
+        }
     }
 
     private void showTvZapCurtain(String counter, String name) {
