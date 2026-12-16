@@ -1,13 +1,13 @@
 {
-  "webVersion": 19,
-  "configSha256": "e7e7d11b6dc70fd84fd9ebfc05d63bad4bfef02086d2b021757878ef35e97198",
+  "webVersion": 20,
+  "configSha256": "4efcd67ecacb2bfca505a43a06dc4b39ae181160e290c92226957a5de84a0c4a",
   "cssSha256": "7a851a0ca830a795a001606578d44e0ec7556fb0e7ee80afc6c9c79d0b36c419",
-  "jsSha256": "7e5a9fe95fd79461269b3ce579277f7b7c4df7c57f687c7920a7eeaa34fd5349",
-  "dexVersion": 10,
-  "dexSha256": "7d1a596f876d98979f57f7254dd01d4b1dce6b386af7cbe328023f800b7e9988",
-  "dexSig": "WU4n8gGFjlgBwHcaSwAXg9Sbx0zQYMn/vUjmMcivFbAfvkGW83S8ozhaXP0OF0B3dQ0uSaeu4coIqGZetBVtjkH0nIsfsTT7UPb+5HqydNg/KZOYE+C4wF9pHRFJldf/cQcNyfVqqyvIldhZ1/6HTApheRBiSWmdgQE6jZtIhuMfgVgO7xmrGATAh2sb8wVmdnzX+Q4mL9anbazqksgVbeV0clLvdKFvWegFv/iGmE0s4kyHkIvZ1ATdMfs8TkdcbeObOcyMJ2u6+/qyagtWBrodZwiRSolLZhVIYjCdD44vxzRWyc+wzvyLAkFgrIbjz4iXwj3BoiuONHkTlzhBBw==",
+  "jsSha256": "a9e5c230e463a48e048dfe758a6f31eaba18ace9f9c01fed510907e70b7041be",
+  "dexVersion": 11,
+  "dexSha256": "8ce1af3683d23da35aa602dea0c5326418b29414219b38cb8e7ce6c9c642a99c",
+  "dexSig": "v1RnOcbBkTERl82G65/JOM5tYuE2yYTQlaDkXSedhwYBaBp3Klx6B+Sr43ue+rEXcQRHjzDqLkWOH+kCjT4/TCj0HkmHWlOZSj2GOTFCuYZtpE2lt75fQyUd8mhKhUu1dy5GoOgPWSzhTxs3/97GYtpjgMNWJGEJbiBN598OrKI1MpQyj2xlvuy9S5k6yGxoF43EeomwTJuGuKvRKzkSAZmlkuTIJWYh0tlP9yDWey7yngUu+OGdhN9HKIHK+eFNNEv4R3LLVrQKy4mLx9nO2JmnuRV6KCndj0wcmuL5PrqFdSVGrz0frRsstwZ6m7WL8jIFk8Ehz6octHwbss4uaQ==",
   "minShellVersion": 1,
   "apkUrl": "https://github.com/comeraperuibe944/redecanais-tv/releases/latest/download/redecanais.apk",
   "apkSha256": "",
-  "manifestSig": "BkEFXzDHmtJzV83uzRvDk69EVXMo7IarrC0OJfnf3/FvaenAdy1KeUb67g1wPrAQHmof4DKhPI9X6nHdExMhYoHMT406I+juirhhfHS1g1tX81clbe1t+KW2YaF8ucGVsxGQcR1tuk2MoaAoAC3FKhXLel70tPtnk2I23+MeV5AOAMou9in+/gVcU0Daa50Srn+vK1q3L6BHRKttqZ0D6I0Ru2TR9JzTKSOkEWmaM+yiEcQvIidHMgEasS1XGf9n/T2x9uNywi2LBB/+qIxJ4E3fzWIakU3K1B3LYwbqVNydIUjAoth81i1nYtfFPMKwS6vLV4403vnpNsCNUD3D6A=="
+  "manifestSig": "Za0bBdlCzKdTbWM3/npYrfajUZ24CYZmnSVIrUl4StO/woTePSNFPzJ9TBDMVzKt8hQt9gyxed+9K0tPNH7J6vHIsb6Ki9Rfh0L7qIoFo+nUF8UUDaVPt7Dm2fksGZTPsMIauafyvATsi6GtsBSYTwaM5wmuD7Xz+R7WFolKnkIuzXKlz0wuX0UHyz0t+kmqNqZJMjW1+W70Z4MMeM472UqV4TPi0eeGPinGYMKhRcwI1NUjoZbZ6fcNY/isQYBRGN8UljPWgiWDik0xQ1Zv4dmw4D7QU7rUDzErzBYq6B3Hl+5SerrgW8kE8DJLW2dmsNh3NvvPGm3JntjMqBMZcg=="
 }
