@@ -2730,6 +2730,7 @@
       card.setAttribute('data-st-poster', item.poster || '');
     } else {
       card.setAttribute('data-rc-st-action', 'open-catalog-item');
+      card.setAttribute('data-st-id', item.id || '');
       card.setAttribute('data-st-title', item.name || '');
       card.setAttribute('data-st-type', item.type || 'movie');
       card.setAttribute('data-st-poster', item.poster || '');
@@ -3299,7 +3300,7 @@
     }
   }
 
-  function stShowPickerModal(title, statusText, items, queryUsed, posterHint) {
+  function stShowPickerModal(title, statusText, items, queryUsed, posterHint, mediaIdHint, typeHint, yearHint) {
     cancelCamera();
     var modal = document.getElementById('rc-st-picker-modal');
     if (!modal) {
@@ -3318,7 +3319,7 @@
         var it = items[i];
         var thumbSrc = it.poster || posterHint || '';
         listHtml +=
-          '<div class="rc-st-picker-item" data-rc-st-action="pick-result" data-st-url="' + stEscapeHtml(it.url) + '" data-st-title="' + stEscapeHtml(it.title) + '" data-st-poster="' + stEscapeHtml(thumbSrc) + '">' +
+          '<div class="rc-st-picker-item" data-rc-st-action="pick-result" data-st-url="' + stEscapeHtml(it.url) + '" data-st-title="' + stEscapeHtml(it.title) + '" data-st-poster="' + stEscapeHtml(thumbSrc) + '" data-st-id="' + stEscapeHtml(mediaIdHint || '') + '" data-st-type="' + stEscapeHtml(typeHint || '') + '" data-st-year="' + stEscapeHtml(yearHint || '') + '">' +
             (thumbSrc ? '<img class="rc-st-picker-thumb" src="' + stEscapeHtml(thumbSrc) + '" />' : '') +
             '<div class="rc-st-picker-info">' +
               '<div class="rc-st-picker-name">' + stEscapeHtml(it.title) + '</div>' +
@@ -3343,15 +3344,17 @@
     if (firstItem) setFocus(firstItem, 'init');
   }
 
-  function stResolveAndPlay(title, type, posterHint, yearHint, autoJumpSingle) {
+  function stResolveAndPlay(title, type, posterHint, yearHint, autoJumpSingle, mediaIdHint) {
     var seq = ++stResolveSeq;
     try {
-      if (window.AndroidCompat && window.AndroidCompat.setPendingWatchMeta) {
+      if (window.AndroidCompat && window.AndroidCompat.setPendingWatchMetaEx) {
+        window.AndroidCompat.setPendingWatchMetaEx(title || '', posterHint || '', mediaIdHint || '', type || '', yearHint || '');
+      } else if (window.AndroidCompat && window.AndroidCompat.setPendingWatchMeta) {
         window.AndroidCompat.setPendingWatchMeta(title || '', posterHint || '');
       }
     } catch (e) {}
 
-    stShowPickerModal(title, 'Buscando op\u00e7\u00f5es no RedeCanais...', [], title, posterHint);
+    stShowPickerModal(title, 'Buscando op\u00e7\u00f5es no RedeCanais...', [], title, posterHint, mediaIdHint, type, yearHint);
 
     var baseClean = String(title || '').replace(/\s*[:\-]\s+.*$/, '').trim();
     var queries = [title];
@@ -3372,7 +3375,10 @@
           notFoundMsg,
           [],
           title,
-          posterHint
+          posterHint,
+          mediaIdHint,
+          type,
+          yearHint
         );
         return;
       }
@@ -3386,7 +3392,9 @@
       var second = results.length > 1 ? results[1] : null;
       if (autoJumpSingle && top.score >= 120 && (!second || second.score < 95)) {
         try {
-          if (window.AndroidCompat && window.AndroidCompat.setPendingWatchMeta) {
+          if (window.AndroidCompat && window.AndroidCompat.setPendingWatchMetaEx) {
+            window.AndroidCompat.setPendingWatchMetaEx(top.title || title, posterHint || top.poster || '', mediaIdHint || '', type || '', yearHint || '');
+          } else if (window.AndroidCompat && window.AndroidCompat.setPendingWatchMeta) {
             window.AndroidCompat.setPendingWatchMeta(top.title || title, posterHint || top.poster || '');
           }
           if (window.AndroidCompat && window.AndroidCompat.beginMediaTransition) {
@@ -3402,7 +3410,10 @@
         results.length + ' resultado(s) encontrado(s). Escolha a op\u00e7\u00e3o desejada:',
         results,
         title,
-        posterHint
+        posterHint,
+        mediaIdHint,
+        type,
+        yearHint
       );
     }
 
@@ -3914,7 +3925,8 @@
         el.getAttribute('data-st-type') || 'movie',
         el.getAttribute('data-st-bg') || el.getAttribute('data-st-poster') || '',
         el.getAttribute('data-st-year') || '',
-        stSettings.autoPlaySingle !== false
+        stSettings.autoPlaySingle !== false,
+        el.getAttribute('data-st-id') || ''
       );
       return true;
     }
@@ -3941,14 +3953,18 @@
       var pickUrl = el.getAttribute('data-st-url') || '';
       if (pickUrl) {
         try {
-          if (window.AndroidCompat && window.AndroidCompat.setPendingWatchMeta) {
-            window.AndroidCompat.setPendingWatchMeta(
-              el.getAttribute('data-st-title') || '',
-              el.getAttribute('data-st-poster') || ''
-            );
+          var pickTitle = el.getAttribute('data-st-title') || '';
+          var pickPoster = el.getAttribute('data-st-poster') || '';
+          var pickId = el.getAttribute('data-st-id') || '';
+          var pickType = el.getAttribute('data-st-type') || '';
+          var pickYear = el.getAttribute('data-st-year') || '';
+          if (window.AndroidCompat && window.AndroidCompat.setPendingWatchMetaEx) {
+            window.AndroidCompat.setPendingWatchMetaEx(pickTitle, pickPoster, pickId, pickType, pickYear);
+          } else if (window.AndroidCompat && window.AndroidCompat.setPendingWatchMeta) {
+            window.AndroidCompat.setPendingWatchMeta(pickTitle, pickPoster);
           }
           if (window.AndroidCompat && window.AndroidCompat.beginMediaTransition) {
-            window.AndroidCompat.beginMediaTransition(el.getAttribute('data-st-title') || '');
+            window.AndroidCompat.beginMediaTransition(pickTitle);
           }
         } catch (eM2) {}
         stTeardownHomeForNavigation();

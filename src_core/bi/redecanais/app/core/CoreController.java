@@ -179,11 +179,16 @@ public class CoreController implements AppDelegate {
     private int domainRecoverySeq = 0;
     private WatchHistoryStore watchHistoryStore;
     private CatalogFetcher catalogFetcher;
+    private SubtitleManager subtitleManager;
     private volatile String currentWatchUrl = "";
     private volatile String currentWatchTitle = "";
     private volatile String currentWatchPoster = "";
     private volatile String pendingWatchTitle = "";
     private volatile String pendingWatchPoster = "";
+    private volatile String pendingWatchMediaId = "";
+    private volatile String pendingWatchMediaType = "";
+    private volatile String pendingWatchYear = "";
+    private volatile String pendingWatchBaseTitle = "";
     private volatile long pendingWatchSetAtMs = 0L;
 
     private static final class TvChannelItem {
@@ -633,6 +638,7 @@ public class CoreController implements AppDelegate {
         this.lastUserInputMs = SystemClock.uptimeMillis();
         this.watchHistoryStore = new WatchHistoryStore(activity);
         this.catalogFetcher = new CatalogFetcher(activity);
+        this.subtitleManager = new SubtitleManager();
 
         try {
             activity.requestWindowFeature(Window.FEATURE_NO_TITLE);
@@ -743,6 +749,9 @@ public class CoreController implements AppDelegate {
         resumeWebViewAfterNativePlayback();
         if (catalogFetcher != null) {
             catalogFetcher.shutdown();
+        }
+        if (subtitleManager != null) {
+            subtitleManager.shutdown();
         }
         if (webView != null) {
             webView.destroy();
@@ -1022,6 +1031,7 @@ public class CoreController implements AppDelegate {
                 ViewGroup.LayoutParams.MATCH_PARENT));
 
         nativeVideoOverlay = new NativeVideoOverlay(activity);
+        nativeVideoOverlay.setSubtitleManager(subtitleManager);
         nativeVideoOverlay.setListener(new NativeVideoOverlay.Listener() {
             @Override
             public void onCompatPlayerClosed() {
@@ -1739,6 +1749,22 @@ public class CoreController implements AppDelegate {
         public void setPendingWatchMeta(final String title, final String poster) {
             pendingWatchTitle = (title != null) ? title.trim() : "";
             pendingWatchPoster = (poster != null) ? poster.trim() : "";
+            pendingWatchMediaId = "";
+            pendingWatchMediaType = "";
+            pendingWatchYear = "";
+            pendingWatchBaseTitle = pendingWatchTitle;
+            pendingWatchSetAtMs = SystemClock.uptimeMillis();
+        }
+
+        @JavascriptInterface
+        public void setPendingWatchMetaEx(final String title, final String poster,
+                                          final String mediaId, final String mediaType, final String year) {
+            pendingWatchTitle = (title != null) ? title.trim() : "";
+            pendingWatchPoster = (poster != null) ? poster.trim() : "";
+            pendingWatchMediaId = (mediaId != null) ? mediaId.trim() : "";
+            pendingWatchMediaType = (mediaType != null) ? mediaType.trim() : "";
+            pendingWatchYear = (year != null) ? year.trim() : "";
+            pendingWatchBaseTitle = pendingWatchTitle;
             pendingWatchSetAtMs = SystemClock.uptimeMillis();
         }
 
@@ -1748,6 +1774,10 @@ public class CoreController implements AppDelegate {
                 currentWatchUrl = "";
                 currentWatchTitle = "";
                 currentWatchPoster = "";
+                pendingWatchMediaId = "";
+                pendingWatchMediaType = "";
+                pendingWatchYear = "";
+                pendingWatchBaseTitle = "";
                 return;
             }
             currentWatchUrl = (pageUrl != null) ? pageUrl.trim() : "";
@@ -2019,9 +2049,30 @@ public class CoreController implements AppDelegate {
         if (hasFreshPending && !pendingWatchPoster.isEmpty()) {
             currentWatchPoster = pendingWatchPoster;
         }
-        int resumeMs = (watchHistoryStore != null && pageUrl != null && !isTvChannelsUrl(pageUrl) && !tvZapModeActive)
+        boolean isLiveTv = tvZapModeActive || isTvChannelsUrl(pageUrl);
+        int resumeMs = (watchHistoryStore != null && pageUrl != null && !isLiveTv)
                 ? watchHistoryStore.getResumePositionMs(pageUrl) : 0;
-        nativeVideoOverlay.startPlayback(primary, backup, title, headers, resumeMs);
+
+        String effectiveSubTitle = !currentWatchTitle.isEmpty() ? currentWatchTitle : (title != null ? title : "");
+        String resolvedMediaId = "";
+        String resolvedMediaType = "";
+        String resolvedYear = "";
+        if (!isLiveTv && !pendingWatchMediaId.isEmpty()) {
+            boolean matchesBase = false;
+            if (!pendingWatchBaseTitle.isEmpty() && !effectiveSubTitle.isEmpty()) {
+                String lowBase = pendingWatchBaseTitle.toLowerCase(java.util.Locale.US);
+                String lowCur = effectiveSubTitle.toLowerCase(java.util.Locale.US);
+                matchesBase = lowCur.contains(lowBase) || lowBase.contains(lowCur);
+            }
+            if (hasFreshPending || matchesBase) {
+                resolvedMediaId = pendingWatchMediaId;
+                resolvedMediaType = pendingWatchMediaType;
+                resolvedYear = pendingWatchYear;
+            }
+        }
+        nativeVideoOverlay.startPlayback(
+                primary, backup, title, headers, resumeMs,
+                pageUrl, effectiveSubTitle, resolvedMediaId, resolvedMediaType, resolvedYear, !isLiveTv);
     }
 
     private String resolveAbsoluteUrl(String baseUrl, String relPath) {

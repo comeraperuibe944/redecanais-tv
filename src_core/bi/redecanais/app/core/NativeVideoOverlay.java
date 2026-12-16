@@ -1,7 +1,9 @@
 package bi.redecanais.app.core;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.graphics.Color;
+import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.media.AudioAttributes;
 import android.media.AudioManager;
@@ -30,7 +32,7 @@ import java.util.Map;
 
 /**
  * Hardware-accelerated native Android TV video player overlay (SurfaceView + MediaPlayer)
- * used as the primary compatibility player with live aspect ratio & crop controls.
+ * used as the primary compatibility player with live aspect ratio, crop & auto-synced subtitle controls.
  */
 public class NativeVideoOverlay extends FrameLayout implements
         SurfaceHolder.Callback,
@@ -44,6 +46,9 @@ public class NativeVideoOverlay extends FrameLayout implements
     private static final long SEEK_STEP_MS = 10000L;
     private static final long HUD_AUTOHIDE_MS = 3500L;
     private static final long MENU_HUD_AUTOHIDE_MS = 6500L;
+    private static final int SUB_SYNC_STEP_MS = 500;
+    private static final String SUB_PREFS_NAME = "rc_sub_prefs";
+    private static final String KEY_SUB_ENABLED = "sub_enabled";
 
     public enum AspectMode {
         ORIGINAL("Original", "Proporção real do vídeo"),
@@ -131,6 +136,7 @@ public class NativeVideoOverlay extends FrameLayout implements
     private SurfaceHolder surfaceHolder;
     private boolean surfaceReady = false;
 
+    private TextView subtitleView;
     private ProgressBar loadingSpinner;
     private LinearLayout topBar;
     private TextView titleView;
@@ -142,6 +148,9 @@ public class NativeVideoOverlay extends FrameLayout implements
     private TextView timeView;
     private TextView aspectBtn;
     private TextView audioBtn;
+    private TextView subBtn;
+    private TextView subMinusBtn;
+    private TextView subPlusBtn;
     private TextView hintView;
 
     private MediaPlayer mediaPlayer;
@@ -156,7 +165,7 @@ public class NativeVideoOverlay extends FrameLayout implements
     private AspectMode currentAspectMode = AspectMode.ORIGINAL;
 
     private boolean controlsMenuFocused = false;
-    private int focusedControlIndex = 0; // 0 = aspectBtn, 1 = audioBtn
+    private int focusedControlIndex = 0;
 
     private String primaryUrl;
     private String fallbackUrl;
@@ -167,13 +176,36 @@ public class NativeVideoOverlay extends FrameLayout implements
     private final List<String> audioTrackLabels = new ArrayList<String>();
     private int currentAudioListPos = 0;
 
+    private SubtitleManager subtitleManager;
+    private boolean subtitlesAllowedForCurrentVideo = false;
+    private boolean subtitlesEnabled = true;
+    private boolean subtitlesSearching = false;
+    private int subtitleRequestSeq = 0;
+    private final List<SubtitleManager.SubtitleCandidate> subtitleCandidates = new ArrayList<SubtitleManager.SubtitleCandidate>();
+    private int activeSubtitleIdx = -1;
+    private SubtitleManager.SubtitleTrack activeSubtitleTrack = null;
+    private int subtitleOffsetMs = 0;
+    private int lastCueIdx = -1;
+    private int displayedCueIdx = -2;
+    private String subPageUrl = "";
+    private String subTitle = "";
+    private String subMediaId = "";
+    private String subMediaType = "";
+    private String subYear = "";
+
     private final Runnable progressTick = new Runnable() {
         @Override
         public void run() {
             if (!isActive) return;
+            boolean subActive = subtitlesEnabled && activeSubtitleTrack != null && isPrepared && mediaPlayer != null;
+            if (subActive) {
+                try {
+                    updateSubtitleForPosition(mediaPlayer.getCurrentPosition());
+                } catch (Exception ignored) {}
+            }
             updateProgressUi();
             maybeReportProgress(false);
-            handler.postDelayed(this, 400);
+            handler.postDelayed(this, subActive ? 150L : 400L);
         }
     };
 
@@ -207,6 +239,12 @@ public class NativeVideoOverlay extends FrameLayout implements
     public NativeVideoOverlay(Context context) {
         super(context);
         this.density = context.getResources().getDisplayMetrics().density;
+        try {
+            SharedPreferences sp = context.getSharedPreferences(SUB_PREFS_NAME, Context.MODE_PRIVATE);
+            this.subtitlesEnabled = sp.getBoolean(KEY_SUB_ENABLED, true);
+        } catch (Exception ignored) {
+            this.subtitlesEnabled = true;
+        }
         setBackgroundColor(Color.BLACK);
         setClipChildren(true);
         setClipToPadding(true);
@@ -218,6 +256,10 @@ public class NativeVideoOverlay extends FrameLayout implements
 
     public void setListener(Listener listener) {
         this.listener = listener;
+    }
+
+    public void setSubtitleManager(SubtitleManager manager) {
+        this.subtitleManager = manager;
     }
 
     public boolean isActive() {
@@ -248,6 +290,29 @@ public class NativeVideoOverlay extends FrameLayout implements
                 ViewGroup.LayoutParams.MATCH_PARENT));
         surfaceHolder = surfaceView.getHolder();
         surfaceHolder.addCallback(this);
+
+        subtitleView = new TextView(ctx);
+        subtitleView.setTextColor(Color.WHITE);
+        subtitleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 23);
+        subtitleView.setTypeface(Typeface.DEFAULT_BOLD);
+        subtitleView.setGravity(Gravity.CENTER);
+        subtitleView.setMaxLines(3);
+        subtitleView.setShadowLayer(4f * density, 0f, 1.5f * density, Color.BLACK);
+        GradientDrawable subBg = new GradientDrawable();
+        subBg.setColor(Color.argb(185, 0, 0, 0));
+        subBg.setCornerRadius(8 * density);
+        subtitleView.setBackground(subBg);
+        subtitleView.setPadding(Math.round(18 * density), Math.round(7 * density),
+                Math.round(18 * density), Math.round(7 * density));
+        subtitleView.setVisibility(View.GONE);
+        FrameLayout.LayoutParams subLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        subLp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+        subLp.bottomMargin = Math.round(38 * density);
+        subLp.leftMargin = Math.round(48 * density);
+        subLp.rightMargin = Math.round(48 * density);
+        addView(subtitleView, subLp);
 
         loadingSpinner = new ProgressBar(ctx);
         loadingSpinner.setIndeterminate(true);
@@ -386,6 +451,57 @@ public class NativeVideoOverlay extends FrameLayout implements
         audioBtnParams.leftMargin = Math.round(10 * density);
         metaRow.addView(audioBtn, audioBtnParams);
 
+        subBtn = new TextView(ctx);
+        subBtn.setTextColor(Color.WHITE);
+        subBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        subBtn.setPadding(Math.round(14 * density), Math.round(7 * density),
+                Math.round(14 * density), Math.round(7 * density));
+        subBtn.setVisibility(View.GONE);
+        subBtn.setOnClickListener(new OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                cycleSubtitleTrack(false);
+            }
+        });
+        LinearLayout.LayoutParams subBtnParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        subBtnParams.leftMargin = Math.round(10 * density);
+        metaRow.addView(subBtn, subBtnParams);
+
+        subMinusBtn = new TextView(ctx);
+        subMinusBtn.setTextColor(Color.WHITE);
+        subMinusBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        subMinusBtn.setPadding(Math.round(12 * density), Math.round(7 * density),
+                Math.round(12 * density), Math.round(7 * density));
+        subMinusBtn.setVisibility(View.GONE);
+        subMinusBtn.setOnClickListener(new OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                adjustSubtitleOffset(-SUB_SYNC_STEP_MS, false);
+            }
+        });
+        LinearLayout.LayoutParams subMinusParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        subMinusParams.leftMargin = Math.round(8 * density);
+        metaRow.addView(subMinusBtn, subMinusParams);
+
+        subPlusBtn = new TextView(ctx);
+        subPlusBtn.setTextColor(Color.WHITE);
+        subPlusBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        subPlusBtn.setPadding(Math.round(12 * density), Math.round(7 * density),
+                Math.round(12 * density), Math.round(7 * density));
+        subPlusBtn.setVisibility(View.GONE);
+        subPlusBtn.setOnClickListener(new OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                adjustSubtitleOffset(SUB_SYNC_STEP_MS, false);
+            }
+        });
+        LinearLayout.LayoutParams subPlusParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        subPlusParams.leftMargin = Math.round(8 * density);
+        metaRow.addView(subPlusBtn, subPlusParams);
+
         LinearLayout.LayoutParams mrParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         mrParams.bottomMargin = Math.round(8 * density);
@@ -417,6 +533,7 @@ public class NativeVideoOverlay extends FrameLayout implements
 
     public void beginLoading(String title) {
         releasePlayer();
+        clearSubtitleState();
         handler.removeCallbacks(progressTick);
         handler.removeCallbacks(hideHudRunnable);
         handler.removeCallbacks(hideCenterToastRunnable);
@@ -434,6 +551,7 @@ public class NativeVideoOverlay extends FrameLayout implements
         this.audioTrackIndices.clear();
         this.audioTrackLabels.clear();
         this.currentAudioListPos = 0;
+        this.subtitlesAllowedForCurrentVideo = false;
 
         String cleanTitle = cleanTitle(title);
         titleView.setText(cleanTitle);
@@ -450,7 +568,14 @@ public class NativeVideoOverlay extends FrameLayout implements
     }
 
     public void startPlayback(String primaryUrl, String fallbackUrl, String title, Map<String, String> headers, int resumePositionMs) {
+        startPlayback(primaryUrl, fallbackUrl, title, headers, resumePositionMs, "", title, "", "", "", false);
+    }
+
+    public void startPlayback(String primaryUrl, String fallbackUrl, String title, Map<String, String> headers,
+                              int resumePositionMs, String pageUrl, String subTitleHint,
+                              String mediaId, String mediaType, String yearHint, boolean allowSubtitles) {
         releasePlayer();
+        clearSubtitleState();
         handler.removeCallbacks(progressTick);
         handler.removeCallbacks(hideHudRunnable);
         this.primaryUrl = primaryUrl;
@@ -470,6 +595,14 @@ public class NativeVideoOverlay extends FrameLayout implements
         this.audioTrackIndices.clear();
         this.audioTrackLabels.clear();
         this.currentAudioListPos = 0;
+
+        this.subPageUrl = (pageUrl != null) ? pageUrl : "";
+        this.subTitle = (subTitleHint != null && !subTitleHint.trim().isEmpty()) ? subTitleHint.trim() : (title != null ? title : "");
+        this.subMediaId = (mediaId != null) ? mediaId.trim() : "";
+        this.subMediaType = (mediaType != null) ? mediaType.trim() : "";
+        this.subYear = (yearHint != null) ? yearHint.trim() : "";
+        this.subtitlesAllowedForCurrentVideo = allowSubtitles;
+        this.subtitleOffsetMs = allowSubtitles ? loadSubOffsetForCurrentVideo() : 0;
 
         titleView.setText(cleanTitle(title));
         timeView.setText("Carregando...");
@@ -494,6 +627,7 @@ public class NativeVideoOverlay extends FrameLayout implements
         handler.removeCallbacks(progressTick);
         handler.removeCallbacks(hideHudRunnable);
         handler.removeCallbacks(hideCenterToastRunnable);
+        clearSubtitleState();
         releasePlayer();
         setVisibility(View.GONE);
     }
@@ -508,6 +642,7 @@ public class NativeVideoOverlay extends FrameLayout implements
         handler.removeCallbacks(progressTick);
         handler.removeCallbacks(hideHudRunnable);
         handler.removeCallbacks(hideCenterToastRunnable);
+        clearSubtitleState();
         releasePlayer();
         if (listener != null) {
             listener.onCompatPlayerClosed();
@@ -641,12 +776,84 @@ public class NativeVideoOverlay extends FrameLayout implements
         handler.removeCallbacks(progressTick);
         handler.post(progressTick);
         scheduleHudAutoHide(HUD_AUTOHIDE_MS);
+        startAutoSubtitleLookup(dur);
         handler.postDelayed(new Runnable() {
             @Override
             public void run() {
                 notifyVideoReadyOnce();
             }
         }, 250L);
+    }
+
+    private void startAutoSubtitleLookup(int videoDurationMs) {
+        if (!subtitlesAllowedForCurrentVideo || subtitleManager == null) return;
+        if (subtitlesSearching || !subtitleCandidates.isEmpty()) return;
+        subtitlesSearching = true;
+        updateOptionButtonsUi();
+        final String streamUrl = (triedFallback && fallbackUrl != null) ? fallbackUrl : primaryUrl;
+        final int reqSeq = subtitleManager.searchAndSelectAsync(
+                streamUrl,
+                requestHeaders,
+                subPageUrl,
+                subTitle,
+                subMediaId,
+                subMediaType,
+                subYear,
+                videoDurationMs,
+                new SubtitleManager.SearchCallback() {
+                    @Override
+                    public void onSubtitlesReady(final int requestSeq, final SubtitleManager.SearchResult result) {
+                        handler.post(new Runnable() {
+                            @Override
+                            public void run() {
+                                if (!isActive || requestSeq != subtitleRequestSeq) return;
+                                subtitlesSearching = false;
+                                subtitleCandidates.clear();
+                                if (result != null && result.candidates != null) {
+                                    subtitleCandidates.addAll(result.candidates);
+                                }
+                                if (result != null && result.selectedTrack != null && result.selectedIndex >= 0) {
+                                    activeSubtitleIdx = result.selectedIndex;
+                                    activeSubtitleTrack = result.selectedTrack;
+                                    lastCueIdx = -1;
+                                    displayedCueIdx = -2;
+                                    if (subtitlesEnabled && isPrepared && mediaPlayer != null) {
+                                        try {
+                                            updateSubtitleForPosition(mediaPlayer.getCurrentPosition());
+                                        } catch (Exception ignored) {}
+                                        String lbl = (activeSubtitleIdx < subtitleCandidates.size())
+                                                ? subtitleCandidates.get(activeSubtitleIdx).label : "PT-BR";
+                                        showCenterToast("Legenda: " + lbl, false);
+                                    }
+                                } else {
+                                    activeSubtitleIdx = -1;
+                                    activeSubtitleTrack = null;
+                                }
+                                updateOptionButtonsUi();
+                                updateHintsText();
+                            }
+                        });
+                    }
+                });
+        this.subtitleRequestSeq = reqSeq;
+    }
+
+    private void clearSubtitleState() {
+        if (subtitleManager != null) {
+            subtitleRequestSeq = subtitleManager.cancelAll();
+        } else {
+            subtitleRequestSeq++;
+        }
+        subtitlesSearching = false;
+        subtitleCandidates.clear();
+        activeSubtitleIdx = -1;
+        activeSubtitleTrack = null;
+        lastCueIdx = -1;
+        displayedCueIdx = -2;
+        if (subtitleView != null) {
+            subtitleView.setText("");
+            subtitleView.setVisibility(View.GONE);
+        }
     }
 
     private void notifyVideoReadyOnce() {
@@ -690,23 +897,97 @@ public class NativeVideoOverlay extends FrameLayout implements
         }
     }
 
+    private List<TextView> getVisibleControlButtons() {
+        List<TextView> list = new ArrayList<TextView>();
+        if (aspectBtn != null) list.add(aspectBtn);
+        if (audioBtn != null && audioBtn.getVisibility() == View.VISIBLE) list.add(audioBtn);
+        if (subBtn != null && subBtn.getVisibility() == View.VISIBLE) list.add(subBtn);
+        if (subMinusBtn != null && subMinusBtn.getVisibility() == View.VISIBLE) list.add(subMinusBtn);
+        if (subPlusBtn != null && subPlusBtn.getVisibility() == View.VISIBLE) list.add(subPlusBtn);
+        return list;
+    }
+
+    private void moveControlMenuFocus(int delta) {
+        List<TextView> btns = getVisibleControlButtons();
+        if (btns.size() <= 1) return;
+        focusedControlIndex = ((focusedControlIndex + delta) % btns.size() + btns.size()) % btns.size();
+        updateOptionButtonsUi();
+    }
+
+    private void activateFocusedControlButton() {
+        List<TextView> btns = getVisibleControlButtons();
+        if (btns.isEmpty()) {
+            cycleAspectMode(true);
+            return;
+        }
+        int idx = Math.max(0, Math.min(btns.size() - 1, focusedControlIndex));
+        TextView target = btns.get(idx);
+        if (target == audioBtn) {
+            cycleAudioTrack(true);
+        } else if (target == subBtn) {
+            cycleSubtitleTrack(true);
+        } else if (target == subMinusBtn) {
+            adjustSubtitleOffset(-SUB_SYNC_STEP_MS, true);
+        } else if (target == subPlusBtn) {
+            adjustSubtitleOffset(SUB_SYNC_STEP_MS, true);
+        } else {
+            cycleAspectMode(true);
+        }
+    }
+
     private void updateOptionButtonsUi() {
         if (aspectBadgeView != null) {
             aspectBadgeView.setText("Tela: " + currentAspectMode.label);
         }
         if (aspectBtn != null) {
             aspectBtn.setText("Tela: " + currentAspectMode.label);
-            stylePillButton(aspectBtn, controlsMenuFocused && focusedControlIndex == 0);
         }
         if (audioBtn != null) {
             if (audioTrackIndices.size() > 1) {
                 audioBtn.setVisibility(View.VISIBLE);
                 audioBtn.setText("Áudio: " + audioTrackLabels.get(currentAudioListPos));
-                stylePillButton(audioBtn, controlsMenuFocused && focusedControlIndex == 1);
             } else {
                 audioBtn.setVisibility(View.GONE);
-                if (focusedControlIndex > 0) focusedControlIndex = 0;
             }
+        }
+        if (subBtn != null) {
+            if (!subtitlesAllowedForCurrentVideo) {
+                subBtn.setVisibility(View.GONE);
+            } else {
+                subBtn.setVisibility(View.VISIBLE);
+                if (subtitlesSearching) {
+                    subBtn.setText("Legenda: Buscando...");
+                } else if (subtitleCandidates.isEmpty()) {
+                    subBtn.setText("Legenda: Indisp.");
+                } else if (!subtitlesEnabled || activeSubtitleIdx < 0) {
+                    subBtn.setText("Legenda: Off");
+                } else {
+                    String lbl = (activeSubtitleIdx < subtitleCandidates.size())
+                            ? subtitleCandidates.get(activeSubtitleIdx).label : "PT-BR";
+                    subBtn.setText("Legenda: " + lbl);
+                }
+            }
+        }
+        boolean showSync = subtitlesAllowedForCurrentVideo && subtitlesEnabled && activeSubtitleTrack != null;
+        if (subMinusBtn != null) {
+            subMinusBtn.setVisibility(showSync ? View.VISIBLE : View.GONE);
+            subMinusBtn.setText("Sinc -0.5s");
+        }
+        if (subPlusBtn != null) {
+            subPlusBtn.setVisibility(showSync ? View.VISIBLE : View.GONE);
+            if (subtitleOffsetMs == 0) {
+                subPlusBtn.setText("Sinc +0.5s");
+            } else {
+                subPlusBtn.setText(String.format(java.util.Locale.US, "Sinc %+.1fs", subtitleOffsetMs / 1000f));
+            }
+        }
+
+        List<TextView> visibleBtns = getVisibleControlButtons();
+        if (focusedControlIndex >= visibleBtns.size()) {
+            focusedControlIndex = Math.max(0, visibleBtns.size() - 1);
+        }
+        for (int i = 0; i < visibleBtns.size(); i++) {
+            stylePillButton(visibleBtns.get(i), controlsMenuFocused && focusedControlIndex == i);
         }
     }
 
@@ -727,14 +1008,12 @@ public class NativeVideoOverlay extends FrameLayout implements
 
     private void updateHintsText() {
         if (controlsMenuFocused) {
-            if (audioTrackIndices.size() > 1) {
-                hintView.setText("◀ ▶ Escolher opção  •  OK Alterar  •  ▼ ou Voltar Fechar barra");
-            } else {
-                hintView.setText("OK Alterar proporção/corte  •  ▼ ou Voltar Fechar barra");
-            }
+            hintView.setText("◀ ▶ Escolher opção  •  OK Alterar  •  ▼ ou Voltar Fechar barra");
             return;
         }
-        if (audioTrackIndices.size() > 1) {
+        if (subtitlesAllowedForCurrentVideo) {
+            hintView.setText("◀ -10s  •  OK Pausar  •  +10s ▶  •  ▲ Tela  •  ▼ Legendas / Opções  •  Voltar Sair");
+        } else if (audioTrackIndices.size() > 1) {
             hintView.setText("◀ -10s  •  OK Pausar  •  +10s ▶  •  ▲ Tela / Corte  •  ▼ Opções / Áudio  •  Voltar Sair");
         } else {
             hintView.setText("◀ -10s  •  OK Pausar  •  +10s ▶  •  ▲ Tela / Corte  •  ▼ Barra  •  Voltar Sair");
@@ -774,6 +1053,156 @@ public class NativeVideoOverlay extends FrameLayout implements
         } catch (Exception e) {
             Log.w(TAG, "Failed to switch audio track", e);
         }
+    }
+
+    private void cycleSubtitleTrack(boolean keepMenuFocused) {
+        if (!subtitlesAllowedForCurrentVideo) return;
+        if (!keepMenuFocused) {
+            controlsMenuFocused = false;
+        }
+        if (subtitlesSearching) {
+            showCenterToast("Buscando legendas...", false);
+            setHudVisible(true);
+            scheduleHudAutoHide(keepMenuFocused ? MENU_HUD_AUTOHIDE_MS : HUD_AUTOHIDE_MS);
+            return;
+        }
+        if (subtitleCandidates.isEmpty()) {
+            showCenterToast("Nenhuma legenda disponível", false);
+            setHudVisible(true);
+            scheduleHudAutoHide(keepMenuFocused ? MENU_HUD_AUTOHIDE_MS : HUD_AUTOHIDE_MS);
+            return;
+        }
+
+        int nextIdx;
+        if (!subtitlesEnabled || activeSubtitleIdx < 0) {
+            nextIdx = 0;
+        } else if (activeSubtitleIdx + 1 < subtitleCandidates.size()) {
+            nextIdx = activeSubtitleIdx + 1;
+        } else {
+            nextIdx = -1; // Turn off
+        }
+
+        if (nextIdx < 0) {
+            subtitlesEnabled = false;
+            saveSubEnabledPref(false);
+            displayedCueIdx = -2;
+            if (subtitleView != null) {
+                subtitleView.setText("");
+                subtitleView.setVisibility(View.GONE);
+            }
+            updateOptionButtonsUi();
+            updateHintsText();
+            showCenterToast("Legendas: Desativadas", false);
+            setHudVisible(true);
+            scheduleHudAutoHide(keepMenuFocused ? MENU_HUD_AUTOHIDE_MS : HUD_AUTOHIDE_MS);
+            return;
+        }
+
+        subtitlesEnabled = true;
+        saveSubEnabledPref(true);
+        final int targetIdx = nextIdx;
+        final SubtitleManager.SubtitleCandidate cand = subtitleCandidates.get(targetIdx);
+        if (targetIdx == activeSubtitleIdx && activeSubtitleTrack != null) {
+            displayedCueIdx = -2;
+            if (isPrepared && mediaPlayer != null) {
+                try { updateSubtitleForPosition(mediaPlayer.getCurrentPosition()); } catch (Exception ignored) {}
+            }
+            updateOptionButtonsUi();
+            updateHintsText();
+            showCenterToast("Legenda: " + cand.label, false);
+            setHudVisible(true);
+            scheduleHudAutoHide(keepMenuFocused ? MENU_HUD_AUTOHIDE_MS : HUD_AUTOHIDE_MS);
+            return;
+        }
+
+        activeSubtitleIdx = targetIdx;
+        activeSubtitleTrack = null;
+        lastCueIdx = -1;
+        displayedCueIdx = -2;
+        if (subtitleView != null) {
+            subtitleView.setText("");
+            subtitleView.setVisibility(View.GONE);
+        }
+        updateOptionButtonsUi();
+        updateHintsText();
+        showCenterToast("Carregando legenda: " + cand.label + "...", false);
+        setHudVisible(true);
+        scheduleHudAutoHide(keepMenuFocused ? MENU_HUD_AUTOHIDE_MS : HUD_AUTOHIDE_MS);
+
+        if (subtitleManager != null) {
+            final int reqSeq = subtitleRequestSeq;
+            subtitleManager.loadCandidateAsync(reqSeq, targetIdx, cand, new SubtitleManager.LoadCallback() {
+                @Override
+                public void onTrackLoaded(final int requestSeq, final int candidateIndex, final SubtitleManager.SubtitleTrack track) {
+                    handler.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (!isActive || requestSeq != subtitleRequestSeq || candidateIndex != activeSubtitleIdx) return;
+                            if (track != null && track.count > 0) {
+                                activeSubtitleTrack = track;
+                                lastCueIdx = -1;
+                                displayedCueIdx = -2;
+                                if (subtitlesEnabled && isPrepared && mediaPlayer != null) {
+                                    try { updateSubtitleForPosition(mediaPlayer.getCurrentPosition()); } catch (Exception ignored) {}
+                                }
+                                showCenterToast("Legenda: " + cand.label, false);
+                            } else {
+                                showCenterToast("Falha ao carregar " + cand.label, false);
+                            }
+                            updateOptionButtonsUi();
+                        }
+                    });
+                }
+            });
+        }
+    }
+
+    private void adjustSubtitleOffset(int deltaMs, boolean keepMenuFocused) {
+        if (!subtitlesAllowedForCurrentVideo || !subtitlesEnabled || activeSubtitleTrack == null) return;
+        subtitleOffsetMs = Math.max(-30000, Math.min(30000, subtitleOffsetMs + deltaMs));
+        saveSubOffsetForCurrentVideo(subtitleOffsetMs);
+        lastCueIdx = -1;
+        displayedCueIdx = -2;
+        if (isPrepared && mediaPlayer != null) {
+            try { updateSubtitleForPosition(mediaPlayer.getCurrentPosition()); } catch (Exception ignored) {}
+        }
+        updateOptionButtonsUi();
+        showCenterToast(String.format(java.util.Locale.US, "Sinc. Legenda: %+.1fs", subtitleOffsetMs / 1000f), false);
+        setHudVisible(true);
+        scheduleHudAutoHide(keepMenuFocused ? MENU_HUD_AUTOHIDE_MS : HUD_AUTOHIDE_MS);
+    }
+
+    private void saveSubEnabledPref(boolean enabled) {
+        try {
+            SharedPreferences sp = getContext().getSharedPreferences(SUB_PREFS_NAME, Context.MODE_PRIVATE);
+            sp.edit().putBoolean(KEY_SUB_ENABLED, enabled).apply();
+        } catch (Exception ignored) {}
+    }
+
+    private String currentVideoOffsetKey() {
+        String keySrc = (subPageUrl != null && !subPageUrl.isEmpty()) ? subPageUrl : subTitle;
+        if (keySrc == null || keySrc.isEmpty()) return null;
+        return "off_" + Integer.toHexString(keySrc.hashCode());
+    }
+
+    private int loadSubOffsetForCurrentVideo() {
+        try {
+            String k = currentVideoOffsetKey();
+            if (k == null) return 0;
+            SharedPreferences sp = getContext().getSharedPreferences(SUB_PREFS_NAME, Context.MODE_PRIVATE);
+            return sp.getInt(k, 0);
+        } catch (Exception ignored) {
+            return 0;
+        }
+    }
+
+    private void saveSubOffsetForCurrentVideo(int offsetMs) {
+        try {
+            String k = currentVideoOffsetKey();
+            if (k == null) return;
+            SharedPreferences sp = getContext().getSharedPreferences(SUB_PREFS_NAME, Context.MODE_PRIVATE);
+            sp.edit().putInt(k, offsetMs).apply();
+        } catch (Exception ignored) {}
     }
 
     @Override
@@ -975,11 +1404,7 @@ public class NativeVideoOverlay extends FrameLayout implements
                 || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER) {
             if (action == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
                 if (controlsMenuFocused) {
-                    if (focusedControlIndex == 1 && audioTrackIndices.size() > 1) {
-                        cycleAudioTrack(true);
-                    } else {
-                        cycleAspectMode(true);
-                    }
+                    activateFocusedControlButton();
                 } else {
                     togglePlayPause();
                 }
@@ -1004,10 +1429,7 @@ public class NativeVideoOverlay extends FrameLayout implements
         if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
             if (action == KeyEvent.ACTION_DOWN) {
                 if (controlsMenuFocused) {
-                    if (audioTrackIndices.size() > 1) {
-                        focusedControlIndex = (focusedControlIndex == 0) ? 1 : 0;
-                        updateOptionButtonsUi();
-                    }
+                    moveControlMenuFocus(-1);
                     scheduleHudAutoHide(MENU_HUD_AUTOHIDE_MS);
                 } else {
                     seekBy(-SEEK_STEP_MS);
@@ -1019,10 +1441,7 @@ public class NativeVideoOverlay extends FrameLayout implements
         if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
             if (action == KeyEvent.ACTION_DOWN) {
                 if (controlsMenuFocused) {
-                    if (audioTrackIndices.size() > 1) {
-                        focusedControlIndex = (focusedControlIndex == 1) ? 0 : 1;
-                        updateOptionButtonsUi();
-                    }
+                    moveControlMenuFocus(1);
                     scheduleHudAutoHide(MENU_HUD_AUTOHIDE_MS);
                 } else {
                     seekBy(SEEK_STEP_MS);
@@ -1052,6 +1471,14 @@ public class NativeVideoOverlay extends FrameLayout implements
             return true;
         }
 
+        if (keyCode == KeyEvent.KEYCODE_CAPTIONS
+                || keyCode == KeyEvent.KEYCODE_PROG_RED) {
+            if (action == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                cycleSubtitleTrack(false);
+            }
+            return true;
+        }
+
         if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
             if (action == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
                 if (bottomBar.getVisibility() != View.VISIBLE) {
@@ -1062,7 +1489,10 @@ public class NativeVideoOverlay extends FrameLayout implements
                     scheduleHudAutoHide(HUD_AUTOHIDE_MS);
                 } else if (!controlsMenuFocused) {
                     controlsMenuFocused = true;
-                    focusedControlIndex = (audioTrackIndices.size() > 1) ? 1 : 0;
+                    List<TextView> btns = getVisibleControlButtons();
+                    int subIdx = btns.indexOf(subBtn);
+                    int audIdx = btns.indexOf(audioBtn);
+                    focusedControlIndex = (subIdx >= 0) ? subIdx : ((audIdx >= 0) ? audIdx : 0);
                     updateOptionButtonsUi();
                     updateHintsText();
                     scheduleHudAutoHide(MENU_HUD_AUTOHIDE_MS);
@@ -1109,6 +1539,8 @@ public class NativeVideoOverlay extends FrameLayout implements
             } else {
                 mediaPlayer.seekTo(target);
             }
+            lastCueIdx = -1;
+            updateSubtitleForPosition(target);
             showCenterToast(deltaMs < 0 ? "↺  -10s" : "+10s  ↻", false);
             setHudVisible(true);
             updateProgressUi();
@@ -1120,8 +1552,22 @@ public class NativeVideoOverlay extends FrameLayout implements
         int vis = visible ? View.VISIBLE : View.GONE;
         topBar.setVisibility(vis);
         bottomBar.setVisibility(vis);
+        updateSubtitleVerticalPosition(visible);
         if (visible) {
             updateProgressUi();
+        }
+    }
+
+    private void updateSubtitleVerticalPosition(boolean hudVisible) {
+        if (subtitleView == null) return;
+        ViewGroup.LayoutParams rawLp = subtitleView.getLayoutParams();
+        if (rawLp instanceof FrameLayout.LayoutParams) {
+            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) rawLp;
+            int targetMargin = Math.round((hudVisible ? 124 : 38) * density);
+            if (lp.bottomMargin != targetMargin) {
+                lp.bottomMargin = targetMargin;
+                subtitleView.setLayoutParams(lp);
+            }
         }
     }
 
@@ -1153,6 +1599,38 @@ public class NativeVideoOverlay extends FrameLayout implements
                 listener.onPlaybackProgress(pos, dur);
             }
         } catch (Exception ignored) {}
+    }
+
+    private void updateSubtitleForPosition(int posMs) {
+        if (subtitleView == null) return;
+        if (!subtitlesEnabled || activeSubtitleTrack == null) {
+            if (displayedCueIdx != -2) {
+                displayedCueIdx = -2;
+                subtitleView.setText("");
+                subtitleView.setVisibility(View.GONE);
+            }
+            return;
+        }
+        int effectiveMs = posMs - subtitleOffsetMs;
+        int cueIdx = activeSubtitleTrack.findCueIndex(effectiveMs, lastCueIdx);
+        if (cueIdx >= 0) {
+            lastCueIdx = cueIdx;
+        }
+        if (cueIdx == displayedCueIdx) {
+            return;
+        }
+        displayedCueIdx = cueIdx;
+        if (cueIdx >= 0 && cueIdx < activeSubtitleTrack.count) {
+            subtitleView.setText(activeSubtitleTrack.texts[cueIdx]);
+            if (subtitleView.getVisibility() != View.VISIBLE) {
+                subtitleView.setVisibility(View.VISIBLE);
+            }
+        } else {
+            subtitleView.setText("");
+            if (subtitleView.getVisibility() != View.GONE) {
+                subtitleView.setVisibility(View.GONE);
+            }
+        }
     }
 
     private void updateProgressUi() {
