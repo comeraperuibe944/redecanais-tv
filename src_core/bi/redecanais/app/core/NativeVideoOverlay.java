@@ -182,8 +182,31 @@ public class NativeVideoOverlay extends FrameLayout implements
 
     private String primaryUrl;
     private String fallbackUrl;
+    private String currentStreamUrl;
     private boolean triedFallback = false;
     private Map<String, String> requestHeaders = new HashMap<String, String>();
+
+    private static final int MAX_STREAM_RECONNECTS = 4;
+    private static final long STALL_RECONNECT_MS = 12000L;
+    private static final long PREPARE_TIMEOUT_MS = 18000L;
+    private boolean isBuffering = false;
+    private boolean userPaused = false;
+    private boolean suppressResumeToastOnce = false;
+    private boolean awaitingManualReconnect = false;
+    private int lastKnownPlayPosMs = 0;
+    private int lastWatchdogPosMs = -1;
+    private long lastPosAdvanceAtMs = 0L;
+    private long bufferingStartedAtMs = 0L;
+    private long lastReconnectAtMs = 0L;
+    private int streamReconnectAttempts = 0;
+    private final Runnable prepareTimeoutRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (!isActive || isPrepared) return;
+            Log.w(TAG, "MediaPlayer prepareAsync timed out after " + PREPARE_TIMEOUT_MS + "ms; reconnecting");
+            attemptStreamReconnect("Conexão demorou — reconectando...");
+        }
+    };
 
     private final List<Integer> audioTrackIndices = new ArrayList<Integer>();
     private final List<String> audioTrackLabels = new ArrayList<String>();
@@ -245,6 +268,7 @@ public class NativeVideoOverlay extends FrameLayout implements
             updateProgressUi();
             maybeReportProgress(false);
             checkAutoNextEpisode();
+            checkPlaybackStall();
             handler.postDelayed(this, subActive ? 150L : 400L);
         }
     };
@@ -658,6 +682,7 @@ public class NativeVideoOverlay extends FrameLayout implements
     public void beginLoading(String title) {
         releasePlayer();
         clearSubtitleState();
+        resetWatchdogState();
         hideNextEpPopup();
         this.nextEpDismissedForCurrentVideo = false;
         this.nextEpTriggeredForCurrentVideo = false;
@@ -703,6 +728,7 @@ public class NativeVideoOverlay extends FrameLayout implements
                               String mediaId, String mediaType, String yearHint, boolean allowSubtitles) {
         releasePlayer();
         clearSubtitleState();
+        resetWatchdogState();
         hideNextEpPopup();
         this.nextEpDismissedForCurrentVideo = false;
         this.nextEpTriggeredForCurrentVideo = false;
@@ -762,6 +788,7 @@ public class NativeVideoOverlay extends FrameLayout implements
         handler.removeCallbacks(hideHudRunnable);
         handler.removeCallbacks(hideCenterToastRunnable);
         clearSubtitleState();
+        resetWatchdogState();
         releasePlayer();
         setVisibility(View.GONE);
     }
@@ -781,6 +808,7 @@ public class NativeVideoOverlay extends FrameLayout implements
         handler.removeCallbacks(hideHudRunnable);
         handler.removeCallbacks(hideCenterToastRunnable);
         clearSubtitleState();
+        resetWatchdogState();
         releasePlayer();
         if (listener != null) {
             listener.onCompatPlayerClosed();
@@ -793,13 +821,31 @@ public class NativeVideoOverlay extends FrameLayout implements
         return title.replace(" - RedeCanais", "").replace(" | RedeCanais", "").trim();
     }
 
+    private void resetWatchdogState() {
+        handler.removeCallbacks(prepareTimeoutRunnable);
+        isBuffering = false;
+        userPaused = false;
+        suppressResumeToastOnce = false;
+        awaitingManualReconnect = false;
+        lastKnownPlayPosMs = 0;
+        lastWatchdogPosMs = -1;
+        lastPosAdvanceAtMs = 0L;
+        bufferingStartedAtMs = 0L;
+        lastReconnectAtMs = 0L;
+        streamReconnectAttempts = 0;
+    }
+
     private void openStream(String url) {
         if (url == null || url.isEmpty()) {
             showCenterToast("Erro ao carregar vídeo", false);
             return;
         }
         releasePlayer();
+        currentStreamUrl = url;
         isPrepared = false;
+        isBuffering = true;
+        awaitingManualReconnect = false;
+        bufferingStartedAtMs = System.currentTimeMillis();
         videoWidth = 0;
         videoHeight = 0;
         loadingSpinner.setVisibility(View.VISIBLE);
@@ -824,6 +870,8 @@ public class NativeVideoOverlay extends FrameLayout implements
             mediaPlayer.setOnInfoListener(this);
             mediaPlayer.setDataSource(getContext(), Uri.parse(url), requestHeaders);
             mediaPlayer.prepareAsync();
+            handler.removeCallbacks(prepareTimeoutRunnable);
+            handler.postDelayed(prepareTimeoutRunnable, PREPARE_TIMEOUT_MS);
         } catch (Exception e) {
             Log.e(TAG, "Failed to init MediaPlayer", e);
             tryFallbackOrShowError();
@@ -831,7 +879,9 @@ public class NativeVideoOverlay extends FrameLayout implements
     }
 
     private void releasePlayer() {
+        handler.removeCallbacks(prepareTimeoutRunnable);
         isPrepared = false;
+        isBuffering = false;
         if (mediaPlayer != null) {
             MediaPlayer mp = mediaPlayer;
             mediaPlayer = null;
@@ -849,7 +899,8 @@ public class NativeVideoOverlay extends FrameLayout implements
             openStream(fallbackUrl);
         } else {
             loadingSpinner.setVisibility(View.GONE);
-            showCenterToast("Formato não suportado nesta TV", true);
+            awaitingManualReconnect = true;
+            showCenterToast("Erro no vídeo — pressione OK para reconectar", true);
         }
     }
 
@@ -879,7 +930,14 @@ public class NativeVideoOverlay extends FrameLayout implements
     @Override
     public void onPrepared(MediaPlayer mp) {
         if (!isActive) return;
+        handler.removeCallbacks(prepareTimeoutRunnable);
         isPrepared = true;
+        isBuffering = false;
+        userPaused = false;
+        awaitingManualReconnect = false;
+        bufferingStartedAtMs = 0L;
+        lastWatchdogPosMs = -1;
+        lastPosAdvanceAtMs = System.currentTimeMillis();
         loadingSpinner.setVisibility(View.GONE);
         try {
             int w = mp.getVideoWidth();
@@ -899,6 +957,8 @@ public class NativeVideoOverlay extends FrameLayout implements
         discoverAndSelectPortugueseAudio(mp);
         int seekTarget = pendingResumePositionMs;
         pendingResumePositionMs = 0;
+        boolean suppressToast = suppressResumeToastOnce;
+        suppressResumeToastOnce = false;
         int dur = 0;
         try { dur = mp.getDuration(); } catch (Exception ignored) {}
         boolean didResumeSeek = false;
@@ -910,7 +970,10 @@ public class NativeVideoOverlay extends FrameLayout implements
                     mp.seekTo(seekTarget);
                 }
                 didResumeSeek = true;
-                showCenterToast("▶ Retomando em " + formatMs(seekTarget), false);
+                lastKnownPlayPosMs = seekTarget;
+                if (!suppressToast) {
+                    showCenterToast("▶ Retomando em " + formatMs(seekTarget), false);
+                }
             } catch (Exception ignored) {}
         }
         mp.start();
@@ -1505,8 +1568,15 @@ public class NativeVideoOverlay extends FrameLayout implements
     @Override
     public boolean onInfo(MediaPlayer mp, int what, int extra) {
         if (what == MediaPlayer.MEDIA_INFO_BUFFERING_START) {
+            isBuffering = true;
+            if (bufferingStartedAtMs == 0L) {
+                bufferingStartedAtMs = System.currentTimeMillis();
+            }
             loadingSpinner.setVisibility(View.VISIBLE);
         } else if (what == MediaPlayer.MEDIA_INFO_BUFFERING_END || what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) {
+            isBuffering = false;
+            bufferingStartedAtMs = 0L;
+            lastPosAdvanceAtMs = System.currentTimeMillis();
             loadingSpinner.setVisibility(View.GONE);
             if (what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) {
                 notifyVideoReadyOnce();
@@ -1517,9 +1587,79 @@ public class NativeVideoOverlay extends FrameLayout implements
 
     @Override
     public boolean onError(MediaPlayer mp, int what, int extra) {
-        Log.e(TAG, "MediaPlayer error what=" + what + " extra=" + extra);
-        tryFallbackOrShowError();
+        Log.e(TAG, "MediaPlayer error what=" + what + " extra=" + extra + " pos=" + lastKnownPlayPosMs);
+        if (lastKnownPlayPosMs > 2000 && streamReconnectAttempts < MAX_STREAM_RECONNECTS) {
+            attemptStreamReconnect("Reconectando vídeo...");
+        } else {
+            tryFallbackOrShowError();
+        }
         return true;
+    }
+
+    private void checkPlaybackStall() {
+        if (!isActive || !isPrepared || mediaPlayer == null || userPaused || awaitingManualReconnect) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        try {
+            int pos = mediaPlayer.getCurrentPosition();
+            if (pos > 0) {
+                lastKnownPlayPosMs = pos;
+            }
+            if (pos != lastWatchdogPosMs) {
+                lastWatchdogPosMs = pos;
+                lastPosAdvanceAtMs = now;
+                if (isBuffering) {
+                    isBuffering = false;
+                    bufferingStartedAtMs = 0L;
+                }
+                if (loadingSpinner.getVisibility() == View.VISIBLE) {
+                    loadingSpinner.setVisibility(View.GONE);
+                }
+                if (streamReconnectAttempts > 0 && lastReconnectAtMs > 0L && (now - lastReconnectAtMs) > 8000L) {
+                    streamReconnectAttempts = 0;
+                }
+                return;
+            }
+            // Playback position is frozen
+            boolean stalledOnBuffer = isBuffering && bufferingStartedAtMs > 0L
+                    && (now - bufferingStartedAtMs) >= STALL_RECONNECT_MS;
+            boolean stalledSilent = lastPosAdvanceAtMs > 0L
+                    && (now - lastPosAdvanceAtMs) >= STALL_RECONNECT_MS
+                    && mediaPlayer.isPlaying();
+            if (stalledOnBuffer || stalledSilent) {
+                Log.w(TAG, "Playback stalled at " + pos + "ms (buffering=" + isBuffering + "); reconnecting");
+                attemptStreamReconnect("Conexão travou — reconectando...");
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private void attemptStreamReconnect(String toastMsg) {
+        if (!isActive) return;
+        handler.removeCallbacks(prepareTimeoutRunnable);
+        if (streamReconnectAttempts >= MAX_STREAM_RECONNECTS) {
+            releasePlayer();
+            loadingSpinner.setVisibility(View.GONE);
+            awaitingManualReconnect = true;
+            showCenterToast("Conexão instável — pressione OK para reconectar", true);
+            return;
+        }
+        streamReconnectAttempts++;
+        lastReconnectAtMs = System.currentTimeMillis();
+        int resumePos = Math.max(0, lastKnownPlayPosMs - 1500);
+        pendingResumePositionMs = resumePos;
+        suppressResumeToastOnce = true;
+
+        String targetUrl = (currentStreamUrl != null && !currentStreamUrl.isEmpty()) ? currentStreamUrl : primaryUrl;
+        boolean hasDistinctFallback = fallbackUrl != null && !fallbackUrl.isEmpty() && !fallbackUrl.equals(primaryUrl);
+        if (hasDistinctFallback && (streamReconnectAttempts % 2 == 0)) {
+            targetUrl = targetUrl.equals(primaryUrl) ? fallbackUrl : primaryUrl;
+        }
+
+        if (toastMsg != null && !toastMsg.isEmpty()) {
+            showCenterToast(toastMsg, false);
+        }
+        openStream(targetUrl);
     }
 
     @Override
@@ -1791,15 +1931,26 @@ public class NativeVideoOverlay extends FrameLayout implements
     }
 
     private void togglePlayPause() {
+        if (awaitingManualReconnect) {
+            streamReconnectAttempts = 0;
+            attemptStreamReconnect("Reconectando vídeo...");
+            return;
+        }
         if (!isPrepared || mediaPlayer == null) return;
         try {
             if (mediaPlayer.isPlaying()) {
+                userPaused = true;
                 mediaPlayer.pause();
                 maybeReportProgress(true);
                 setHudVisible(true);
                 handler.removeCallbacks(hideHudRunnable);
                 showCenterToast("❚❚  Pausado", true);
             } else {
+                userPaused = false;
+                lastPosAdvanceAtMs = System.currentTimeMillis();
+                if (isBuffering) {
+                    bufferingStartedAtMs = System.currentTimeMillis();
+                }
                 mediaPlayer.start();
                 showCenterToast("▶  Continuando", false);
                 setHudVisible(true);
@@ -1819,6 +1970,12 @@ public class NativeVideoOverlay extends FrameLayout implements
                 mediaPlayer.seekTo(target, MediaPlayer.SEEK_CLOSEST_SYNC);
             } else {
                 mediaPlayer.seekTo(target);
+            }
+            lastKnownPlayPosMs = target;
+            lastWatchdogPosMs = -1;
+            lastPosAdvanceAtMs = System.currentTimeMillis();
+            if (isBuffering) {
+                bufferingStartedAtMs = System.currentTimeMillis();
             }
             lastCueIdx = -1;
             updateSubtitleForPosition(target);
