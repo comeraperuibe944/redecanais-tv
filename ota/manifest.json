@@ -3,11 +3,11 @@
   "configSha256": "c0084154f2aea7ca41769fd320ac92d398f924cac7ebf46c2520d413ef825209",
   "cssSha256": "7a851a0ca830a795a001606578d44e0ec7556fb0e7ee80afc6c9c79d0b36c419",
   "jsSha256": "9605c179b8102bff005fa1cc6bf974e7b7102717d4b0682d59e109b6816f330f",
-  "dexVersion": 15,
-  "dexSha256": "f7abd868c0fd1b8a4f9e759d52197b2e363035b253b03c70c01456dd348e8f3e",
-  "dexSig": "OK0xtRjZsdfZlongSxz1+uXke1/m2ypuR8qOxfNg5WDuTI2haKvpz1WhpA5OQ1QQL+o0gk/MDIAid/axPlkWCjq0LsW3O0DKnaYANTirl+sEWTfm02crccADpLmaCXAL3OKqdEA2BrGBZN2N7PCT558RSniHN842ksy4U8ztTu6eeamQhPHCzOjt6lLYTXKz9X0gWA6Ifx0xc8H9uRsa1uDF+aRvTC0pAz0fGK+IffKGIkuXfqr7bYIb9uaxNW5++yMHTvHSaqzRdfldIw+oTJuRjW8NCjKkwwFrkKjGoLR2gvImKHeNUzZnEsGsjQ3HNKh1UlS/BGMlaqHJqGsO8w==",
+  "dexVersion": 16,
+  "dexSha256": "773b614b0fbd37a0334239011637008114a722b03ed34f73c9ac93622988d77d",
+  "dexSig": "ViLHAz+QWLUvBdXfeYnXDjDRMsylDgyKXcz1hgamsviNy5OXAPKlBpcNsEiyoUM1c8I2KnJZnPCUBDl6pMRrPBSc7JZf/Grr5ukmkMD3HqYTfK3cidqo2UnYTK4njWT9m3sExfQTJZToHkrjFdCgXZRa7tv65JFVE+OLAVoZPsu6NBdOYa7VtACbs7CxTdNK0v7CIEl92lGVOx2ewhTY220f+fXIHUqbP9VqOhlJyxfvgdJotncD/xGV15xnEtWE03efam99Wl5lLw1qI6nRiAP0yd36/3FS8r/1yNuifXooYIYTPeuywSH94fA+oaZfbM/Q5uCZEX90hC8q6MZfEw==",
   "minShellVersion": 1,
   "apkUrl": "https://github.com/comeraperuibe944/redecanais-tv/releases/latest/download/redecanais.apk",
   "apkSha256": "",
-  "manifestSig": "Ebs6V1zTJdVS5LDmNPAFYGav13QIst5DRANbqhAwarSi61jpJDGGQ7QzwzrROYwsGRnEvHkDFLIoBcN4+4vGj3GO7iA3tEYACXZ90KqPY0fmAsS4ZlVXyxZtD+FBUVwCdqsGEMsujSlPf5Gc0n4ntS1zKkWMaz5+XCAkn558aLI015YGrsM8QQiQOLzxeMabMgnkzoopCJsHcl/TyR0XdrVHfrM32CMWLrPGyaDGXztcPPVbNyCT85pgW/gl4mHEe9mcnwTAyk5jF75SdmnAZWiIh/mEDm2OzcktnxbEeEpLwswqWqVnPtQog8gI0iA4O+HG9ik8JlMQnI0y/6dSYg=="
+  "manifestSig": "Vs7GD7r+E/qBd8TxRS2ZIlowrtiWq5hYM871rdazvxuMEhlWzK4M6GraZcIctW8/zQ9kDo51mNvFI8IVkis4yIKemuHF+r0mpFu4QUCaTQtrxyKfbSbY5xO/DDRNkEUHB8cIXhGzYLYS3psImdN7QIjtnuc9W11K8lvbvcD6vSjQECaKDFchMDaKVkSH2WrX1JBdN84nslxYPYmADGRnDqYooXKhIfs9yyfG/SBKcaJHozy2kBt6nACSWbrjqQqGi/XwxYHoRqea8DlI5cwRUozl0xgyhOG++MLwblTkdfFXx+BHYqhGFkbCO8cCJAUKXId57rn5nY+Qrz3x3vwv5g=="
 }
