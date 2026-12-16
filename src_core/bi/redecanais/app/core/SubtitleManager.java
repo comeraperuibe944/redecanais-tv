@@ -52,8 +52,8 @@ public final class SubtitleManager {
     private static final String TMDB_PT_SEARCH_BASE = "https://tmdb.elfhosted.com/%7B%22language%22%3A%22pt-BR%22%7D/catalog/";
     private static final String USER_AGENT = "Mozilla/5.0 (Linux; Android 14; SmartTV) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36";
 
-    private static final int CONNECT_TIMEOUT_MS = 5000;
-    private static final int READ_TIMEOUT_MS = 7000;
+    private static final int CONNECT_TIMEOUT_MS = 8000;
+    private static final int READ_TIMEOUT_MS = 12000;
     private static final int HASH_CONNECT_TIMEOUT_MS = 3500;
     private static final int HASH_READ_TIMEOUT_MS = 4500;
     private static final int HASH_CHUNK_BYTES = 65536;

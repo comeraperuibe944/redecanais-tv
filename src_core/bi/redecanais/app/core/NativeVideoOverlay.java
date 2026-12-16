@@ -205,6 +205,16 @@ public class NativeVideoOverlay extends FrameLayout implements
     private String subMediaId = "";
     private String subMediaType = "";
     private String subYear = "";
+    private int subtitleRetryCount = 0;
+    private int lastVideoDurationMs = 0;
+    private final Runnable subtitleRetryRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (!isActive || !isPrepared || !subtitlesAllowedForCurrentVideo) return;
+            if (subtitlesSearching || activeSubtitleTrack != null) return;
+            startAutoSubtitleLookup(lastVideoDurationMs);
+        }
+    };
 
     private final Runnable nextEpCountdownTick = new Runnable() {
         @Override
@@ -891,6 +901,7 @@ public class NativeVideoOverlay extends FrameLayout implements
         pendingResumePositionMs = 0;
         int dur = 0;
         try { dur = mp.getDuration(); } catch (Exception ignored) {}
+        boolean didResumeSeek = false;
         if (seekTarget > 0 && (dur <= 0 || seekTarget < dur - 5000)) {
             try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -898,6 +909,7 @@ public class NativeVideoOverlay extends FrameLayout implements
                 } else {
                     mp.seekTo(seekTarget);
                 }
+                didResumeSeek = true;
                 showCenterToast("▶ Retomando em " + formatMs(seekTarget), false);
             } catch (Exception ignored) {}
         }
@@ -906,7 +918,13 @@ public class NativeVideoOverlay extends FrameLayout implements
         handler.removeCallbacks(progressTick);
         handler.post(progressTick);
         scheduleHudAutoHide(HUD_AUTOHIDE_MS);
-        startAutoSubtitleLookup(dur);
+        lastVideoDurationMs = dur;
+        handler.removeCallbacks(subtitleRetryRunnable);
+        if (didResumeSeek) {
+            handler.postDelayed(subtitleRetryRunnable, 1800L);
+        } else {
+            startAutoSubtitleLookup(dur);
+        }
         handler.postDelayed(new Runnable() {
             @Override
             public void run() {
@@ -917,7 +935,8 @@ public class NativeVideoOverlay extends FrameLayout implements
 
     private void startAutoSubtitleLookup(int videoDurationMs) {
         if (!subtitlesAllowedForCurrentVideo || subtitleManager == null) return;
-        if (subtitlesSearching || !subtitleCandidates.isEmpty()) return;
+        if (subtitlesSearching || activeSubtitleTrack != null) return;
+        handler.removeCallbacks(subtitleRetryRunnable);
         subtitlesSearching = true;
         updateOptionButtonsUi();
         final String streamUrl = (triedFallback && fallbackUrl != null) ? fallbackUrl : primaryUrl;
@@ -943,6 +962,7 @@ public class NativeVideoOverlay extends FrameLayout implements
                                     subtitleCandidates.addAll(result.candidates);
                                 }
                                 if (result != null && result.selectedTrack != null && result.selectedIndex >= 0) {
+                                    subtitleRetryCount = 0;
                                     activeSubtitleIdx = result.selectedIndex;
                                     activeSubtitleTrack = result.selectedTrack;
                                     lastCueIdx = -1;
@@ -958,6 +978,12 @@ public class NativeVideoOverlay extends FrameLayout implements
                                 } else {
                                     activeSubtitleIdx = -1;
                                     activeSubtitleTrack = null;
+                                    if (subtitleCandidates.isEmpty() && subtitleRetryCount < 3) {
+                                        subtitleRetryCount++;
+                                        long delayMs = subtitleRetryCount * 4000L;
+                                        handler.removeCallbacks(subtitleRetryRunnable);
+                                        handler.postDelayed(subtitleRetryRunnable, delayMs);
+                                    }
                                 }
                                 updateOptionButtonsUi();
                                 updateHintsText();
@@ -969,6 +995,8 @@ public class NativeVideoOverlay extends FrameLayout implements
     }
 
     private void clearSubtitleState() {
+        handler.removeCallbacks(subtitleRetryRunnable);
+        subtitleRetryCount = 0;
         if (subtitleManager != null) {
             subtitleRequestSeq = subtitleManager.cancelAll();
         } else {
@@ -1197,7 +1225,9 @@ public class NativeVideoOverlay extends FrameLayout implements
             return;
         }
         if (subtitleCandidates.isEmpty()) {
-            showCenterToast("Nenhuma legenda disponível", false);
+            subtitleRetryCount = 0;
+            startAutoSubtitleLookup(lastVideoDurationMs);
+            showCenterToast("Buscando legendas...", false);
             setHudVisible(true);
             scheduleHudAutoHide(keepMenuFocused ? MENU_HUD_AUTOHIDE_MS : HUD_AUTOHIDE_MS);
             return;
