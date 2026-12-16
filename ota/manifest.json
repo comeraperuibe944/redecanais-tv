@@ -3,11 +3,11 @@
   "configSha256": "c0084154f2aea7ca41769fd320ac92d398f924cac7ebf46c2520d413ef825209",
   "cssSha256": "7a851a0ca830a795a001606578d44e0ec7556fb0e7ee80afc6c9c79d0b36c419",
   "jsSha256": "9605c179b8102bff005fa1cc6bf974e7b7102717d4b0682d59e109b6816f330f",
-  "dexVersion": 18,
-  "dexSha256": "41948095f377b991b36c32ff920d4409669b5d6a1502a1ce823ca0257bb08233",
-  "dexSig": "jTf3KJU78FKtLPch336fH2FSHr5ACYgZoXY2yJpZ/ZIijGMa7DhJR6y8xibYP6cykxKiDVBifvgB47jbZyyGBzokeXPQzHaBeJ1zMdAyylPQ/i5Um2spWOUc4tqhl2+zfIFonnHsh4PGjZ38O08SyPw+M0cks1BIQvvGapmGK90xh4luWZe+OmpAZOl8XxvcktmKDZ6RMf1NPPHlBaGvU57NbROBUdHsASt/bp9s6yh7C4tKoDcFh5n1yrGsrv8EsrojGlu1HplCcRvWESCq0WtwZx/JWGCw5LJhKZzBIu3bElJee/zmDRc3Dtuw5n7/EZfPex6S20qMmzDN60G+sw==",
+  "dexVersion": 19,
+  "dexSha256": "9011a52f0bffd59a7e80556619d004ff8b25b58750db0f52c59d7995a7bbaceb",
+  "dexSig": "bvDnJDpEASCbPY45Yyv1U1u7aK60AexuHHHo1WEljkbqf7JjvIxc+pzkJVEwK+ErQce/0MVtKQhWzS5bX0Bh/rtScwEY+AxaRN+Dq8AeZDCkbm/Ch+xZlQbN75ycioPIEMAdf3F6EabEozoPLKPz4/353SDcNQhK0RYGptARqCNjiJLgoNq/TM5me2Elbm3g2RrvuAdMDj+E88XHNAZW0Uq4nF+XLImbikH0YSTdayEHpUTXW3bl2yjRDA/vlIVGfvLqSINGiDkGIROXIRJKb/roY+QwCAI60s2ga6KnSy7igv6V54dxmqY8QkVuqHpEA+/iVWCfDeyp7WqJaC4pJw==",
   "minShellVersion": 1,
   "apkUrl": "https://github.com/comeraperuibe944/redecanais-tv/releases/latest/download/redecanais.apk",
   "apkSha256": "",
-  "manifestSig": "L+gnVz7VaKvPgHtLz4Cu77JMVPBKvvMRo18DxMMOsw+TvOaE2g/8YnRCReHbDaMPso7xi7O9LJ9YAjPJzjRIwVPM3dTWDQZhLhgdnz7uiXztMQhV4OMqi/pRYNxfsf6T8sEcGWxiE0wuJwrcycqJ3unCEHGAS57hwK2dB/rG1wX2Lhe1wpvUpgWvxR7iLXnIyCWNu7zGoS6xtv5oD6YFDSMuU8CXOvul3NRPr9T+K/KHvV4F7P64Jspx5YUSFIvVZjQQTwiqOO7gSpIBtGjEhG1FX2krZ7ZMoJnLpEMUG/bMBJFq7Kp+7PRe7mZnlRc+mPyw+mbJG8lTbf9IjeZX2g=="
+  "manifestSig": "M7MHQf7Yqcyj6JimHX2Kcns9dbqQgnlyJ2IR/UMVQ0dpv03Q+JHQprawlZJHVqTyIO6a4+xFQUfV0qBb2f8ptMblxBDhwRFeuuJBeP+pW2sjOJZnR2XsqWY3sspgmCkC49SqIuxRq6BzS/iPLaxqXWaMQQ2GDRSwCLJZoArbdzSQCQbKB8SRxHlOH4PiZqwymH7b9KMyj5PBmXNoYBvm2JQ+/RCzKdDURO8AE+Tnokf0GLiCgXymPdYK+oHx9JOLye++IJlAAyDu8hJzAz0sbhF3tKzwye77BBLtmCb8zDFa+mpMp6EyXU064Rv/xKoPs/yek73WNgn39TN6IdsmEQ=="
 }
