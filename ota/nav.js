@@ -126,6 +126,7 @@
     lastTriedSig = sig;
     compatTriggered = true;
     silenceWebVideos();
+    reportNextEpisodeHintFromWatchPage();
     try {
       window.AndroidCompat.launchCompatPlayer(vSrc, antigo, iframeSrc, location.href, document.title || '');
       return true;
@@ -1664,6 +1665,10 @@
         targetRow = candRow;
         break;
       }
+      if (candRow.kind === 'other' && Math.abs(candRow.top - curRow.top) > 6) {
+        targetRow = candRow;
+        break;
+      }
       var rowOverlap = Math.min(curRect.right, candRow.right) - Math.max(curRect.left, candRow.left);
       if (rowOverlap > 0 || curRow.kind === 'header' || curRow.kind === 'head' || curRow.kind === 'carousel') {
         targetRow = candRow;
@@ -1695,6 +1700,111 @@
         : ((scrollInFlight && scrollActiveTarget !== null) ? scrollActiveTarget : getDocScrollTop()));
     animateCameraTo(null, baseY + (dir === 'down' ? step : -step));
     return 'scrolled';
+  }
+
+  function extractEpisodeLabelForAnchor(a) {
+    if (!a) return '';
+    var parts = [];
+    var node = a.previousSibling;
+    var steps = 0;
+    while (node && steps < 18) {
+      steps++;
+      if (node.nodeType === 3) {
+        var txt = (node.nodeValue || '').replace(/\s+/g, ' ');
+        if (txt) parts.unshift(txt);
+      } else if (node.nodeType === 1) {
+        var tag = (node.tagName || '').toUpperCase();
+        if (tag === 'BR' || tag === 'P' || tag === 'DIV' || tag === 'HR' || tag === 'LI' || /^H[1-6]$/.test(tag)) {
+          break;
+        }
+        if (tag !== 'A') {
+          var t2 = (node.textContent || '').replace(/\s+/g, ' ');
+          if (t2) parts.unshift(t2);
+        }
+      }
+      node = node.previousSibling;
+    }
+    var joined = parts.join('').replace(/\s+/g, ' ').replace(/^[\s\-\u2013\u2014\/|:]+|[\s\-\u2013\u2014\/|:]+$/g, '');
+    if (!joined) {
+      var aText = (a.textContent || '').replace(/\s+/g, ' ').trim();
+      if (aText && !/^(assistir|dublado|legendado|player)$/i.test(aText)) {
+        joined = aText;
+      }
+    }
+    if (joined.length > 96) {
+      joined = joined.slice(0, 93) + '...';
+    }
+    return joined;
+  }
+
+  function classifyEpisodeAnchorVariant(a) {
+    var txt = ((a && a.textContent) || '').replace(/\s+/g, ' ').trim().toLowerCase();
+    if (txt.indexOf('legendad') >= 0) return 'legendado';
+    if (txt.indexOf('dublad') >= 0) return 'dublado';
+    if (txt.indexOf('assistir') >= 0) return 'assistir';
+    return 'other';
+  }
+
+  function isLikelyEpisodeLink(a) {
+    if (!a || !a.href) return false;
+    var rawHref = a.getAttribute('href') || '';
+    if (!rawHref || rawHref.charAt(0) === '#' || rawHref.indexOf('javascript:') === 0) return false;
+    var lowHref = a.href.toLowerCase();
+    if (lowHref.indexOf('.html') < 0) return false;
+    if (lowHref.indexOf('/browse-') >= 0 || lowHref.indexOf('/mapafilmes') >= 0 || lowHref.indexOf('/mapaseries') >= 0) return false;
+    var variant = classifyEpisodeAnchorVariant(a);
+    if (variant !== 'other') return true;
+    return /episodio|epis%c3%b3dio|temporada|ep-?\d|s\d+e\d+/i.test(lowHref);
+  }
+
+  function syncEpisodeQueueForLink(clickedAnchor) {
+    try {
+      if (!clickedAnchor || !isLikelyEpisodeLink(clickedAnchor)) return;
+      if (document.documentElement.classList.contains('rc-stremio-active')) return;
+      var clickedVariant = classifyEpisodeAnchorVariant(clickedAnchor);
+      var allAnchors = document.querySelectorAll('a[href]');
+      var queue = [];
+      var seen = {};
+      var clickedIdx = -1;
+      for (var i = 0; i < allAnchors.length; i++) {
+        var a = allAnchors[i];
+        if (!isLikelyEpisodeLink(a)) continue;
+        var v = classifyEpisodeAnchorVariant(a);
+        if (clickedVariant === 'legendado' && v === 'dublado') continue;
+        if (clickedVariant === 'dublado' && v === 'legendado') continue;
+        if (clickedVariant === 'assistir' && v === 'other') continue;
+        var href = a.href;
+        if (!href || seen[href]) continue;
+        seen[href] = true;
+        var lbl = extractEpisodeLabelForAnchor(a) || ('Episódio ' + (queue.length + 1));
+        if (a === clickedAnchor || href === clickedAnchor.href) {
+          clickedIdx = queue.length;
+        }
+        queue.push({ url: href, title: lbl });
+      }
+      if (clickedIdx >= 0 && queue.length >= 2 && window.AndroidCompat && window.AndroidCompat.setEpisodeQueue) {
+        window.AndroidCompat.setEpisodeQueue(JSON.stringify(queue), clickedIdx);
+      }
+      if (clickedIdx >= 0 && queue[clickedIdx] && window.AndroidCompat && window.AndroidCompat.beginMediaTransition) {
+        window.AndroidCompat.beginMediaTransition(queue[clickedIdx].title || '');
+      }
+    } catch (e) {}
+  }
+
+  function reportNextEpisodeHintFromWatchPage() {
+    try {
+      if (!window.AndroidCompat || !window.AndroidCompat.setNextEpisodeHint) return;
+      var links = document.querySelectorAll('a[href]');
+      for (var i = 0; i < links.length; i++) {
+        var a = links[i];
+        var txt = (a.textContent || '').replace(/\s+/g, ' ').trim();
+        if (!txt) continue;
+        if (/pr[oó]ximo(\s+epis[oó]dio)?/i.test(txt) && a.href && a.href.toLowerCase().indexOf('.html') >= 0 && a.href !== location.href) {
+          window.AndroidCompat.setNextEpisodeHint(a.href, txt);
+          return;
+        }
+      }
+    } catch (e) {}
   }
 
   function activate() {
@@ -1743,6 +1853,7 @@
     }
 
     if (el.tagName === 'A' && el.href && el.getAttribute('href') && el.getAttribute('href').charAt(0) !== '#') {
+      syncEpisodeQueueForLink(el);
       window.location.href = el.href;
       return JSON.stringify({ action: 'navigated', url: el.href });
     }

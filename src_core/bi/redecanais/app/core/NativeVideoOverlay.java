@@ -78,6 +78,7 @@ public class NativeVideoOverlay extends FrameLayout implements
         void onVideoReadyToShow();
         void onPlaybackProgress(long positionMs, long durationMs);
         void onPlaybackCompleted();
+        void onPlayNextEpisode();
     }
 
     private static class VideoSurfaceContainer extends FrameLayout {
@@ -152,6 +153,11 @@ public class NativeVideoOverlay extends FrameLayout implements
     private TextView subMinusBtn;
     private TextView subPlusBtn;
     private TextView hintView;
+    private LinearLayout nextEpCard;
+    private TextView nextEpCountdownView;
+    private TextView nextEpTitleView;
+    private TextView nextEpPlayBtn;
+    private TextView nextEpCancelBtn;
 
     private MediaPlayer mediaPlayer;
     private boolean isPrepared = false;
@@ -166,6 +172,13 @@ public class NativeVideoOverlay extends FrameLayout implements
 
     private boolean controlsMenuFocused = false;
     private int focusedControlIndex = 0;
+
+    private String nextEpisodeTitle = null;
+    private boolean nextEpPopupVisible = false;
+    private boolean nextEpDismissedForCurrentVideo = false;
+    private boolean nextEpTriggeredForCurrentVideo = false;
+    private int nextEpCountdownSec = 5;
+    private int nextEpFocusedBtn = 0;
 
     private String primaryUrl;
     private String fallbackUrl;
@@ -193,6 +206,22 @@ public class NativeVideoOverlay extends FrameLayout implements
     private String subMediaType = "";
     private String subYear = "";
 
+    private final Runnable nextEpCountdownTick = new Runnable() {
+        @Override
+        public void run() {
+            if (!isActive || !nextEpPopupVisible || nextEpTriggeredForCurrentVideo) return;
+            nextEpCountdownSec--;
+            if (nextEpCountdownSec <= 0) {
+                triggerNextEpisodeNow();
+                return;
+            }
+            if (nextEpCountdownView != null) {
+                nextEpCountdownView.setText("Indo para o próximo episódio em " + nextEpCountdownSec + "...");
+            }
+            handler.postDelayed(this, 1000L);
+        }
+    };
+
     private final Runnable progressTick = new Runnable() {
         @Override
         public void run() {
@@ -205,6 +234,7 @@ public class NativeVideoOverlay extends FrameLayout implements
             }
             updateProgressUi();
             maybeReportProgress(false);
+            checkAutoNextEpisode();
             handler.postDelayed(this, subActive ? 150L : 400L);
         }
     };
@@ -516,8 +546,95 @@ public class NativeVideoOverlay extends FrameLayout implements
         botParams.gravity = Gravity.BOTTOM;
         addView(bottomBar, botParams);
 
+        nextEpCard = new LinearLayout(ctx);
+        nextEpCard.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable nextBg = new GradientDrawable();
+        nextBg.setColor(Color.argb(236, 18, 16, 36));
+        nextBg.setCornerRadius(12 * density);
+        nextBg.setStroke(Math.max(1, Math.round(1.5f * density)), Color.parseColor("#7B5BF5"));
+        nextEpCard.setBackground(nextBg);
+        nextEpCard.setPadding(Math.round(18 * density), Math.round(14 * density),
+                Math.round(18 * density), Math.round(14 * density));
+        nextEpCard.setVisibility(View.GONE);
+
+        nextEpCountdownView = new TextView(ctx);
+        nextEpCountdownView.setTextColor(Color.parseColor("#B39DFF"));
+        nextEpCountdownView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        nextEpCountdownView.setTypeface(Typeface.DEFAULT_BOLD);
+        nextEpCard.addView(nextEpCountdownView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        nextEpTitleView = new TextView(ctx);
+        nextEpTitleView.setTextColor(Color.WHITE);
+        nextEpTitleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
+        nextEpTitleView.setTypeface(Typeface.DEFAULT_BOLD);
+        nextEpTitleView.setMaxLines(2);
+        nextEpTitleView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams nextTitleLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        nextTitleLp.topMargin = Math.round(4 * density);
+        nextEpCard.addView(nextEpTitleView, nextTitleLp);
+
+        LinearLayout nextBtnRow = new LinearLayout(ctx);
+        nextBtnRow.setOrientation(LinearLayout.HORIZONTAL);
+        nextBtnRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams nextBtnRowLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        nextBtnRowLp.topMargin = Math.round(12 * density);
+
+        nextEpPlayBtn = new TextView(ctx);
+        nextEpPlayBtn.setText("Próximo agora");
+        nextEpPlayBtn.setTextColor(Color.WHITE);
+        nextEpPlayBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        nextEpPlayBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        nextEpPlayBtn.setPadding(Math.round(14 * density), Math.round(8 * density),
+                Math.round(14 * density), Math.round(8 * density));
+        nextEpPlayBtn.setOnClickListener(new OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                triggerNextEpisodeNow();
+            }
+        });
+        nextBtnRow.addView(nextEpPlayBtn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        nextEpCancelBtn = new TextView(ctx);
+        nextEpCancelBtn.setText("Cancelar");
+        nextEpCancelBtn.setTextColor(Color.WHITE);
+        nextEpCancelBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        nextEpCancelBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        nextEpCancelBtn.setPadding(Math.round(14 * density), Math.round(8 * density),
+                Math.round(14 * density), Math.round(8 * density));
+        nextEpCancelBtn.setOnClickListener(new OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                dismissNextEpPopup();
+            }
+        });
+        LinearLayout.LayoutParams cancelLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cancelLp.leftMargin = Math.round(10 * density);
+        nextBtnRow.addView(nextEpCancelBtn, cancelLp);
+
+        nextEpCard.addView(nextBtnRow, nextBtnRowLp);
+
+        FrameLayout.LayoutParams nextCardLp = new FrameLayout.LayoutParams(
+                Math.round(360 * density), ViewGroup.LayoutParams.WRAP_CONTENT);
+        nextCardLp.gravity = Gravity.BOTTOM | Gravity.END;
+        nextCardLp.rightMargin = Math.round(32 * density);
+        nextCardLp.bottomMargin = Math.round(42 * density);
+        addView(nextEpCard, nextCardLp);
+
         updateOptionButtonsUi();
+        updateNextEpButtonsUi();
         updateHintsText();
+    }
+
+    public void setNextEpisodeInfo(String nextTitle) {
+        this.nextEpisodeTitle = (nextTitle != null && !nextTitle.trim().isEmpty()) ? nextTitle.trim() : null;
+        this.nextEpDismissedForCurrentVideo = false;
+        this.nextEpTriggeredForCurrentVideo = false;
+        hideNextEpPopup();
     }
 
     @Override
@@ -531,6 +648,9 @@ public class NativeVideoOverlay extends FrameLayout implements
     public void beginLoading(String title) {
         releasePlayer();
         clearSubtitleState();
+        hideNextEpPopup();
+        this.nextEpDismissedForCurrentVideo = false;
+        this.nextEpTriggeredForCurrentVideo = false;
         handler.removeCallbacks(progressTick);
         handler.removeCallbacks(hideHudRunnable);
         handler.removeCallbacks(hideCenterToastRunnable);
@@ -573,6 +693,9 @@ public class NativeVideoOverlay extends FrameLayout implements
                               String mediaId, String mediaType, String yearHint, boolean allowSubtitles) {
         releasePlayer();
         clearSubtitleState();
+        hideNextEpPopup();
+        this.nextEpDismissedForCurrentVideo = false;
+        this.nextEpTriggeredForCurrentVideo = false;
         handler.removeCallbacks(progressTick);
         handler.removeCallbacks(hideHudRunnable);
         this.primaryUrl = primaryUrl;
@@ -621,6 +744,10 @@ public class NativeVideoOverlay extends FrameLayout implements
         notifiedVideoReady = false;
         pendingResumePositionMs = 0;
         controlsMenuFocused = false;
+        hideNextEpPopup();
+        nextEpisodeTitle = null;
+        nextEpDismissedForCurrentVideo = false;
+        nextEpTriggeredForCurrentVideo = false;
         handler.removeCallbacks(progressTick);
         handler.removeCallbacks(hideHudRunnable);
         handler.removeCallbacks(hideCenterToastRunnable);
@@ -636,6 +763,10 @@ public class NativeVideoOverlay extends FrameLayout implements
         notifiedVideoReady = false;
         pendingResumePositionMs = 0;
         controlsMenuFocused = false;
+        hideNextEpPopup();
+        nextEpisodeTitle = null;
+        nextEpDismissedForCurrentVideo = false;
+        nextEpTriggeredForCurrentVideo = false;
         handler.removeCallbacks(progressTick);
         handler.removeCallbacks(hideHudRunnable);
         handler.removeCallbacks(hideCenterToastRunnable);
@@ -1366,9 +1497,120 @@ public class NativeVideoOverlay extends FrameLayout implements
         controlsMenuFocused = false;
         updateOptionButtonsUi();
         setHudVisible(true);
-        showCenterToast("Fim do vídeo", true);
         if (listener != null) {
             listener.onPlaybackCompleted();
+        }
+        if (nextEpisodeTitle != null && !nextEpDismissedForCurrentVideo && !nextEpTriggeredForCurrentVideo) {
+            if (!nextEpPopupVisible) {
+                showNextEpPopup();
+            }
+        } else {
+            showCenterToast("Fim do vídeo", true);
+        }
+    }
+
+    private void updateNextEpButtonsUi() {
+        if (nextEpPlayBtn == null || nextEpCancelBtn == null) return;
+        styleNextEpButton(nextEpPlayBtn, nextEpFocusedBtn == 0);
+        styleNextEpButton(nextEpCancelBtn, nextEpFocusedBtn == 1);
+    }
+
+    private void styleNextEpButton(TextView btn, boolean focused) {
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(8 * density);
+        if (focused) {
+            bg.setColor(Color.parseColor("#7B5BF5"));
+            btn.setScaleX(1.05f);
+            btn.setScaleY(1.05f);
+        } else {
+            bg.setColor(Color.argb(185, 42, 40, 68));
+            btn.setScaleX(1.0f);
+            btn.setScaleY(1.0f);
+        }
+        btn.setBackground(bg);
+    }
+
+    private void showNextEpPopup() {
+        if (nextEpCard == null || nextEpisodeTitle == null || nextEpTriggeredForCurrentVideo) return;
+        handler.removeCallbacks(nextEpCountdownTick);
+        nextEpPopupVisible = true;
+        nextEpCountdownSec = 5;
+        nextEpFocusedBtn = 0;
+        if (nextEpCountdownView != null) {
+            nextEpCountdownView.setText("Indo para o próximo episódio em " + nextEpCountdownSec + "...");
+        }
+        if (nextEpTitleView != null) {
+            nextEpTitleView.setText(nextEpisodeTitle);
+        }
+        updateNextEpButtonsUi();
+        updateNextEpVerticalPosition(bottomBar != null && bottomBar.getVisibility() == View.VISIBLE);
+        nextEpCard.setVisibility(View.VISIBLE);
+        handler.postDelayed(nextEpCountdownTick, 1000L);
+    }
+
+    private void hideNextEpPopup() {
+        handler.removeCallbacks(nextEpCountdownTick);
+        nextEpPopupVisible = false;
+        if (nextEpCard != null) {
+            nextEpCard.setVisibility(View.GONE);
+        }
+    }
+
+    private void dismissNextEpPopup() {
+        nextEpDismissedForCurrentVideo = true;
+        hideNextEpPopup();
+    }
+
+    private void triggerNextEpisodeNow() {
+        if (nextEpTriggeredForCurrentVideo) return;
+        nextEpTriggeredForCurrentVideo = true;
+        hideNextEpPopup();
+        if (listener != null) {
+            listener.onPlayNextEpisode();
+        }
+    }
+
+    private void checkAutoNextEpisode() {
+        if (!isPrepared || mediaPlayer == null || nextEpisodeTitle == null || nextEpTriggeredForCurrentVideo) {
+            return;
+        }
+        try {
+            int dur = mediaPlayer.getDuration();
+            int pos = mediaPlayer.getCurrentPosition();
+            if (dur < 60000 || pos <= 0) return;
+            int creditsThresholdMs;
+            if (dur >= 35 * 60 * 1000) {
+                creditsThresholdMs = 45000;
+            } else if (dur >= 15 * 60 * 1000) {
+                creditsThresholdMs = 35000;
+            } else {
+                creditsThresholdMs = Math.max(15000, dur / 10);
+            }
+            int remaining = dur - pos;
+            if (remaining > creditsThresholdMs + 10000) {
+                if (nextEpPopupVisible) {
+                    hideNextEpPopup();
+                }
+                nextEpDismissedForCurrentVideo = false;
+                return;
+            }
+            if (nextEpDismissedForCurrentVideo || nextEpPopupVisible) return;
+            if (remaining <= creditsThresholdMs && remaining > 0 && mediaPlayer.isPlaying()) {
+                showNextEpPopup();
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private void updateNextEpVerticalPosition(boolean hudVisible) {
+        if (nextEpCard == null) return;
+        ViewGroup.LayoutParams rawLp = nextEpCard.getLayoutParams();
+        if (rawLp instanceof FrameLayout.LayoutParams) {
+            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) rawLp;
+            int targetMargin = Math.round((hudVisible ? 136 : 42) * density);
+            if (lp.bottomMargin != targetMargin) {
+                lp.bottomMargin = targetMargin;
+                nextEpCard.setLayoutParams(lp);
+            }
         }
     }
 
@@ -1379,7 +1621,9 @@ public class NativeVideoOverlay extends FrameLayout implements
 
         if (keyCode == KeyEvent.KEYCODE_BACK) {
             if (action == KeyEvent.ACTION_UP) {
-                if (controlsMenuFocused) {
+                if (nextEpPopupVisible) {
+                    dismissNextEpPopup();
+                } else if (controlsMenuFocused) {
                     controlsMenuFocused = false;
                     updateOptionButtonsUi();
                     updateHintsText();
@@ -1402,7 +1646,13 @@ public class NativeVideoOverlay extends FrameLayout implements
         if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER
                 || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER) {
             if (action == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
-                if (controlsMenuFocused) {
+                if (nextEpPopupVisible) {
+                    if (nextEpFocusedBtn == 0) {
+                        triggerNextEpisodeNow();
+                    } else {
+                        dismissNextEpPopup();
+                    }
+                } else if (controlsMenuFocused) {
                     activateFocusedControlButton();
                 } else {
                     togglePlayPause();
@@ -1427,7 +1677,10 @@ public class NativeVideoOverlay extends FrameLayout implements
 
         if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
             if (action == KeyEvent.ACTION_DOWN) {
-                if (controlsMenuFocused) {
+                if (nextEpPopupVisible) {
+                    nextEpFocusedBtn = 0;
+                    updateNextEpButtonsUi();
+                } else if (controlsMenuFocused) {
                     moveControlMenuFocus(-1);
                     scheduleHudAutoHide(MENU_HUD_AUTOHIDE_MS);
                 } else {
@@ -1439,7 +1692,10 @@ public class NativeVideoOverlay extends FrameLayout implements
 
         if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
             if (action == KeyEvent.ACTION_DOWN) {
-                if (controlsMenuFocused) {
+                if (nextEpPopupVisible) {
+                    nextEpFocusedBtn = 1;
+                    updateNextEpButtonsUi();
+                } else if (controlsMenuFocused) {
                     moveControlMenuFocus(1);
                     scheduleHudAutoHide(MENU_HUD_AUTOHIDE_MS);
                 } else {
@@ -1552,6 +1808,7 @@ public class NativeVideoOverlay extends FrameLayout implements
         topBar.setVisibility(vis);
         bottomBar.setVisibility(vis);
         updateSubtitleVerticalPosition(visible);
+        updateNextEpVerticalPosition(visible);
         if (visible) {
             updateProgressUi();
         }

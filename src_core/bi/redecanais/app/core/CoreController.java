@@ -202,11 +202,25 @@ public class CoreController implements AppDelegate {
         }
     }
 
+    private static final class EpisodeItem {
+        final String url;
+        final String title;
+
+        EpisodeItem(String url, String title) {
+            this.url = url;
+            this.title = title;
+        }
+    }
+
     private final ArrayList<String> pageHistory = new ArrayList<String>();
     private boolean navigatingBack = false;
     private boolean zappingTvChannel = false;
     private final List<TvChannelItem> tvChannelList = new ArrayList<TvChannelItem>();
     private int currentTvChannelIndex = -1;
+    private final List<EpisodeItem> episodeQueue = new ArrayList<EpisodeItem>();
+    private int currentEpisodeIndex = -1;
+    private String nextEpisodeHintUrl = "";
+    private String nextEpisodeHintTitle = "";
     private boolean tvZapModeActive = false;
     private boolean tvZapDebouncePending = false;
     private int tvZapSeq = 0;
@@ -1184,6 +1198,11 @@ public class CoreController implements AppDelegate {
                     watchHistoryStore.markCompleted(url);
                 }
             }
+
+            @Override
+            public void onPlayNextEpisode() {
+                playNextEpisodeNow();
+            }
         });
         rootLayout.addView(nativeVideoOverlay, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -1923,6 +1942,47 @@ public class CoreController implements AppDelegate {
         }
 
         @JavascriptInterface
+        public void setEpisodeQueue(final String json, final int currentIndex) {
+            handler.post(new Runnable() {
+                @Override
+                public void run() {
+                    episodeQueue.clear();
+                    currentEpisodeIndex = -1;
+                    nextEpisodeHintUrl = "";
+                    nextEpisodeHintTitle = "";
+                    if (json == null || json.isEmpty()) return;
+                    try {
+                        org.json.JSONArray arr = new org.json.JSONArray(json);
+                        for (int i = 0; i < arr.length(); i++) {
+                            org.json.JSONObject o = arr.optJSONObject(i);
+                            if (o == null) continue;
+                            String u = o.optString("url", "").trim();
+                            String t = o.optString("title", "").trim();
+                            if (!u.isEmpty()) {
+                                episodeQueue.add(new EpisodeItem(u, t.isEmpty() ? ("Episódio " + (episodeQueue.size() + 1)) : t));
+                            }
+                        }
+                        if (currentIndex >= 0 && currentIndex < episodeQueue.size()) {
+                            currentEpisodeIndex = currentIndex;
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void setNextEpisodeHint(final String nextUrl, final String nextTitle) {
+            handler.post(new Runnable() {
+                @Override
+                public void run() {
+                    nextEpisodeHintUrl = (nextUrl != null) ? nextUrl.trim() : "";
+                    nextEpisodeHintTitle = (nextTitle != null) ? nextTitle.trim() : "";
+                }
+            });
+        }
+
+        @JavascriptInterface
         public void setCurrentPageMeta(final String pageUrl, final String title, final String poster, final boolean isHome) {
             if (isHome) {
                 currentWatchUrl = "";
@@ -1932,6 +1992,15 @@ public class CoreController implements AppDelegate {
                 pendingWatchMediaType = "";
                 pendingWatchYear = "";
                 pendingWatchBaseTitle = "";
+                handler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        episodeQueue.clear();
+                        currentEpisodeIndex = -1;
+                        nextEpisodeHintUrl = "";
+                        nextEpisodeHintTitle = "";
+                    }
+                });
                 return;
             }
             currentWatchUrl = (pageUrl != null) ? pageUrl.trim() : "";
@@ -2223,6 +2292,8 @@ public class CoreController implements AppDelegate {
                     return;
                 }
                 started[0] = true;
+                EpisodeItem nextEp = isLiveTv ? null : resolveNextEpisodeForUrl(fPageUrl);
+                nativeVideoOverlay.setNextEpisodeInfo(nextEp != null ? nextEp.title : null);
                 if (!isLiveTv || tvChannelList.size() >= 2) {
                     suspendWebViewForNativePlayback();
                 }
@@ -2245,6 +2316,90 @@ public class CoreController implements AppDelegate {
                     });
         } else {
             launchOverlayNow.run();
+        }
+    }
+
+    private static String normalizeEpisodeUrl(String url) {
+        if (url == null) return "";
+        String s = url.trim().toLowerCase(java.util.Locale.US);
+        int hash = s.indexOf('#');
+        if (hash >= 0) s = s.substring(0, hash);
+        int q = s.indexOf('?');
+        if (q >= 0) s = s.substring(0, q);
+        if (s.startsWith("https://")) s = s.substring(8);
+        else if (s.startsWith("http://")) s = s.substring(7);
+        if (s.startsWith("www.")) s = s.substring(4);
+        int slash = s.indexOf('/');
+        if (slash >= 0) s = s.substring(slash);
+        while (s.endsWith("/") && s.length() > 1) s = s.substring(0, s.length() - 1);
+        return s;
+    }
+
+    private EpisodeItem resolveNextEpisodeForUrl(String pageUrl) {
+        String normCur = normalizeEpisodeUrl(pageUrl);
+        if (!episodeQueue.isEmpty()) {
+            if (!normCur.isEmpty()) {
+                for (int i = 0; i < episodeQueue.size(); i++) {
+                    if (normCur.equals(normalizeEpisodeUrl(episodeQueue.get(i).url))) {
+                        currentEpisodeIndex = i;
+                        break;
+                    }
+                }
+            }
+            if (currentEpisodeIndex >= 0 && currentEpisodeIndex + 1 < episodeQueue.size()) {
+                return episodeQueue.get(currentEpisodeIndex + 1);
+            }
+        }
+        if (nextEpisodeHintUrl != null && !nextEpisodeHintUrl.isEmpty()) {
+            if (normCur.isEmpty() || !normCur.equals(normalizeEpisodeUrl(nextEpisodeHintUrl))) {
+                String lbl = (nextEpisodeHintTitle != null && !nextEpisodeHintTitle.isEmpty())
+                        ? nextEpisodeHintTitle : "Próximo Episódio";
+                return new EpisodeItem(nextEpisodeHintUrl, lbl);
+            }
+        }
+        return null;
+    }
+
+    private void playNextEpisodeNow() {
+        if (isHostFinishing() || nativeVideoOverlay == null) return;
+        EpisodeItem next = resolveNextEpisodeForUrl(currentWatchUrl);
+        if (next == null || next.url == null || next.url.isEmpty()) return;
+
+        if (watchHistoryStore != null && currentWatchUrl != null && !currentWatchUrl.isEmpty()
+                && !isTvChannelsUrl(currentWatchUrl) && !tvZapModeActive) {
+            watchHistoryStore.markCompleted(currentWatchUrl);
+        }
+
+        if (!episodeQueue.isEmpty() && currentEpisodeIndex >= 0
+                && currentEpisodeIndex + 1 < episodeQueue.size()
+                && next == episodeQueue.get(currentEpisodeIndex + 1)) {
+            currentEpisodeIndex++;
+        } else {
+            nextEpisodeHintUrl = "";
+            nextEpisodeHintTitle = "";
+        }
+
+        compatLaunchSeq++;
+        compatLaunching = true;
+        mediaTransitionActive = true;
+        mediaTransitionStartedMs = SystemClock.uptimeMillis();
+        mediaTransitionTitle = next.title;
+        lastInterceptedMediaUrl = null;
+        pendingWatchTitle = next.title;
+        pendingWatchSetAtMs = SystemClock.uptimeMillis();
+
+        nativeVideoOverlay.setNextEpisodeInfo(null);
+        nativeVideoOverlay.beginLoading(next.title);
+
+        if (!pageHistory.isEmpty()) {
+            pageHistory.set(pageHistory.size() - 1, next.url);
+        } else {
+            pageHistory.add(next.url);
+        }
+
+        resumeWebViewAfterNativePlayback();
+        if (webView != null) {
+            webView.loadUrl(next.url);
         }
     }
 
