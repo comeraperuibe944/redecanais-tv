@@ -186,6 +186,67 @@ public final class WatchHistoryStore {
         }
     }
 
+    public boolean isCompleted(long positionMs, long durationMs) {
+        if (durationMs <= 0L || positionMs < 0L) return false;
+        double completionRatio = completePct / 100.0d;
+        return ((double) positionMs / (double) durationMs) >= completionRatio;
+    }
+
+    public void advanceToNextEpisode(String completedUrl, String nextUrl, String nextTitle, String poster) {
+        String nextKey = normalizeKey(nextUrl);
+        if (nextKey.isEmpty()) {
+            markCompleted(completedUrl);
+            return;
+        }
+        String completedKey = normalizeKey(completedUrl);
+        synchronized (lock) {
+            String inheritedPoster = (poster != null) ? poster.trim() : "";
+            if (!completedKey.isEmpty()) {
+                int oldIdx = findIndexByKey(completedKey);
+                if (oldIdx >= 0) {
+                    if (inheritedPoster.isEmpty()) {
+                        inheritedPoster = items.get(oldIdx).optString("poster", "");
+                    }
+                    items.remove(oldIdx);
+                }
+            }
+            int existingNextIdx = findIndexByKey(nextKey);
+            JSONObject existingNext = (existingNextIdx >= 0) ? items.remove(existingNextIdx) : null;
+            if (existingNext != null && inheritedPoster.isEmpty()) {
+                inheritedPoster = existingNext.optString("poster", "");
+            }
+            JSONObject entry = (existingNext != null) ? existingNext : new JSONObject();
+            try {
+                entry.put("key", nextKey);
+                entry.put("url", nextUrl);
+                String safeTitle = (nextTitle != null) ? nextTitle.trim() : "";
+                if (!safeTitle.isEmpty()) {
+                    entry.put("title", safeTitle);
+                } else if (!entry.has("title")) {
+                    entry.put("title", "Próximo episódio");
+                }
+                if (!inheritedPoster.isEmpty()) {
+                    entry.put("poster", inheritedPoster);
+                } else if (!entry.has("poster")) {
+                    entry.put("poster", "");
+                }
+                if (existingNext == null) {
+                    entry.put("positionMs", 0L);
+                    entry.put("durationMs", 0L);
+                    entry.put("progressPct", 0);
+                }
+                entry.put("updatedAt", System.currentTimeMillis());
+                items.add(0, entry);
+                while (items.size() > MAX_ITEMS) {
+                    items.remove(items.size() - 1);
+                }
+                saveToDiskLocked();
+            } catch (Throwable t) {
+                Log.w(TAG, "Failed to advance continue watching to next episode", t);
+            }
+        }
+    }
+
     public void markCompleted(String url) {
         remove(url);
     }

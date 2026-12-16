@@ -1187,6 +1187,14 @@ public class CoreController implements AppDelegate {
                         ? currentWatchTitle : pendingWatchTitle;
                 String posterToSave = (currentWatchPoster != null && !currentWatchPoster.isEmpty())
                         ? currentWatchPoster : pendingWatchPoster;
+                if (watchHistoryStore.isCompleted(positionMs, durationMs)) {
+                    EpisodeItem nextEp = resolveNextEpisodeForUrl(url);
+                    if (nextEp != null && nextEp.url != null && !nextEp.url.isEmpty()) {
+                        watchHistoryStore.advanceToNextEpisode(
+                                url, nextEp.url, formatEpisodeDisplayTitle(nextEp.title), posterToSave);
+                        return;
+                    }
+                }
                 watchHistoryStore.recordProgress(url, titleToSave, posterToSave, positionMs, durationMs);
             }
 
@@ -1195,7 +1203,15 @@ public class CoreController implements AppDelegate {
                 if (watchHistoryStore == null) return;
                 String url = currentWatchUrl;
                 if (url != null && !url.isEmpty() && !isTvChannelsUrl(url) && !tvZapModeActive) {
-                    watchHistoryStore.markCompleted(url);
+                    EpisodeItem nextEp = resolveNextEpisodeForUrl(url);
+                    if (nextEp != null && nextEp.url != null && !nextEp.url.isEmpty()) {
+                        String posterToSave = (currentWatchPoster != null && !currentWatchPoster.isEmpty())
+                                ? currentWatchPoster : pendingWatchPoster;
+                        watchHistoryStore.advanceToNextEpisode(
+                                url, nextEp.url, formatEpisodeDisplayTitle(nextEp.title), posterToSave);
+                    } else {
+                        watchHistoryStore.markCompleted(url);
+                    }
                 }
             }
 
@@ -2360,14 +2376,30 @@ public class CoreController implements AppDelegate {
         return null;
     }
 
+    private String formatEpisodeDisplayTitle(String epTitle) {
+        String cleanEp = (epTitle != null) ? epTitle.trim() : "";
+        String base = (pendingWatchBaseTitle != null) ? pendingWatchBaseTitle.trim() : "";
+        if (!base.isEmpty() && !cleanEp.isEmpty()) {
+            String lowEp = cleanEp.toLowerCase(java.util.Locale.US);
+            String lowBase = base.toLowerCase(java.util.Locale.US);
+            if (!lowEp.contains(lowBase)) {
+                return base + " \u2022 " + cleanEp;
+            }
+        }
+        return !cleanEp.isEmpty() ? cleanEp : base;
+    }
+
     private void playNextEpisodeNow() {
         if (isHostFinishing() || nativeVideoOverlay == null) return;
         EpisodeItem next = resolveNextEpisodeForUrl(currentWatchUrl);
         if (next == null || next.url == null || next.url.isEmpty()) return;
 
+        String displayNextTitle = formatEpisodeDisplayTitle(next.title);
         if (watchHistoryStore != null && currentWatchUrl != null && !currentWatchUrl.isEmpty()
                 && !isTvChannelsUrl(currentWatchUrl) && !tvZapModeActive) {
-            watchHistoryStore.markCompleted(currentWatchUrl);
+            String posterToSave = (currentWatchPoster != null && !currentWatchPoster.isEmpty())
+                    ? currentWatchPoster : pendingWatchPoster;
+            watchHistoryStore.advanceToNextEpisode(currentWatchUrl, next.url, displayNextTitle, posterToSave);
         }
 
         if (!episodeQueue.isEmpty() && currentEpisodeIndex >= 0
