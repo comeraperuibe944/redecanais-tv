@@ -1981,6 +1981,13 @@ public class CoreController implements AppDelegate {
                         if (currentIndex >= 0 && currentIndex < episodeQueue.size()) {
                             currentEpisodeIndex = currentIndex;
                         }
+                        if (watchHistoryStore != null && arr.length() >= 2) {
+                            String seriesName = (pendingWatchBaseTitle != null && !pendingWatchBaseTitle.isEmpty())
+                                    ? pendingWatchBaseTitle : pendingWatchTitle;
+                            String posterHint = (currentWatchPoster != null && !currentWatchPoster.isEmpty())
+                                    ? currentWatchPoster : pendingWatchPoster;
+                            watchHistoryStore.saveEpisodeQueue(arr, seriesName, posterHint);
+                        }
                     } catch (Throwable ignored) {
                     }
                 }
@@ -1994,6 +2001,15 @@ public class CoreController implements AppDelegate {
                 public void run() {
                     nextEpisodeHintUrl = (nextUrl != null) ? nextUrl.trim() : "";
                     nextEpisodeHintTitle = (nextTitle != null) ? nextTitle.trim() : "";
+                    if (watchHistoryStore != null && !nextEpisodeHintUrl.isEmpty()
+                            && currentWatchUrl != null && !currentWatchUrl.isEmpty()) {
+                        String seriesName = (pendingWatchBaseTitle != null && !pendingWatchBaseTitle.isEmpty())
+                                ? pendingWatchBaseTitle : pendingWatchTitle;
+                        String posterHint = (currentWatchPoster != null && !currentWatchPoster.isEmpty())
+                                ? currentWatchPoster : pendingWatchPoster;
+                        watchHistoryStore.saveSingleNextEpisode(
+                                currentWatchUrl, nextEpisodeHintUrl, nextEpisodeHintTitle, seriesName, posterHint);
+                    }
                 }
             });
         }
@@ -2371,6 +2387,24 @@ public class CoreController implements AppDelegate {
                 String lbl = (nextEpisodeHintTitle != null && !nextEpisodeHintTitle.isEmpty())
                         ? nextEpisodeHintTitle : "Próximo Episódio";
                 return new EpisodeItem(nextEpisodeHintUrl, lbl);
+            }
+        }
+        if (watchHistoryStore != null && pageUrl != null && !pageUrl.isEmpty()) {
+            org.json.JSONObject saved = watchHistoryStore.getNextEpisodeInfo(pageUrl);
+            if (saved != null) {
+                String savedNextUrl = saved.optString("nextUrl", "").trim();
+                String savedNextTitle = saved.optString("nextTitle", "").trim();
+                String savedSeries = saved.optString("seriesTitle", "").trim();
+                String savedPoster = saved.optString("poster", "").trim();
+                if (!savedSeries.isEmpty() && (pendingWatchBaseTitle == null || pendingWatchBaseTitle.isEmpty())) {
+                    pendingWatchBaseTitle = savedSeries;
+                }
+                if (!savedPoster.isEmpty() && (currentWatchPoster == null || currentWatchPoster.isEmpty())) {
+                    currentWatchPoster = savedPoster;
+                }
+                if (!savedNextUrl.isEmpty() && (normCur.isEmpty() || !normCur.equals(normalizeEpisodeUrl(savedNextUrl)))) {
+                    return new EpisodeItem(savedNextUrl, savedNextTitle.isEmpty() ? "Próximo Episódio" : savedNextTitle);
+                }
             }
         }
         return null;

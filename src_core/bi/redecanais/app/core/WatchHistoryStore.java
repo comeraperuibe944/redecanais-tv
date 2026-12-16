@@ -17,12 +17,15 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.concurrent.ThreadFactory;
 
 /**
  * Thread-safe persistent store for "Continuar Assistindo" (Continue Watching).
  * Applies minimum watch tolerance (~3 min, scaled down to 90s for short episodes)
- * and removes entries automatically once >= 80% of the video has been watched.
+ * and advances completed series episodes to the next episode automatically.
  */
 public final class WatchHistoryStore {
     private static final String TAG = "RcWatchHistory";
@@ -30,13 +33,21 @@ public final class WatchHistoryStore {
     private static final String PREFS_NAME = "rc_watch_prefs";
     private static final String KEY_MIN_WATCH_MIN = "min_watch_minutes";
     private static final String KEY_COMPLETE_PCT = "complete_pct";
+    private static final String KEY_EPISODE_NEXT_MAP = "episode_next_map_v1";
     private static final int MAX_ITEMS = 30;
+    private static final int MAX_EPISODE_LINKS = 250;
     private static final long RESUME_REWIND_MS = 5000L;
 
     private final File storageFile;
     private final SharedPreferences prefs;
     private final Object lock = new Object();
     private final List<JSONObject> items = new ArrayList<JSONObject>();
+    private final LinkedHashMap<String, JSONObject> episodeNextMap = new LinkedHashMap<String, JSONObject>(64, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, JSONObject> eldest) {
+            return size() > MAX_EPISODE_LINKS;
+        }
+    };
     private final ExecutorService ioExecutor = Executors.newSingleThreadExecutor(new ThreadFactory() {
         @Override
         public Thread newThread(final Runnable r) {
@@ -63,6 +74,7 @@ public final class WatchHistoryStore {
         this.minWatchMinutes = Math.max(1, Math.min(10, prefs.getInt(KEY_MIN_WATCH_MIN, 3)));
         this.completePct = Math.max(60, Math.min(95, prefs.getInt(KEY_COMPLETE_PCT, 80)));
         loadFromDisk();
+        loadEpisodeMap();
     }
 
     public void shutdown() {
@@ -394,6 +406,93 @@ public final class WatchHistoryStore {
             if (fos != null) {
                 try { fos.close(); } catch (Throwable ignored) {}
             }
+        }
+    }
+
+    public void saveEpisodeQueue(JSONArray queue, String seriesTitle, String poster) {
+        if (queue == null || queue.length() < 2) return;
+        String safeSeries = (seriesTitle != null) ? seriesTitle.trim() : "";
+        String safePoster = (poster != null) ? poster.trim() : "";
+        synchronized (lock) {
+            boolean changed = false;
+            for (int i = 0; i < queue.length() - 1; i++) {
+                JSONObject cur = queue.optJSONObject(i);
+                JSONObject nxt = queue.optJSONObject(i + 1);
+                if (cur == null || nxt == null) continue;
+                String curKey = normalizeKey(cur.optString("url", ""));
+                String nextUrl = nxt.optString("url", "").trim();
+                String nextTitle = nxt.optString("title", "").trim();
+                if (curKey.isEmpty() || nextUrl.isEmpty()) continue;
+                try {
+                    JSONObject val = new JSONObject();
+                    val.put("nextUrl", nextUrl);
+                    val.put("nextTitle", nextTitle.isEmpty() ? ("Episódio " + (i + 2)) : nextTitle);
+                    if (!safeSeries.isEmpty()) val.put("seriesTitle", safeSeries);
+                    if (!safePoster.isEmpty()) val.put("poster", safePoster);
+                    episodeNextMap.put(curKey, val);
+                    changed = true;
+                } catch (Throwable ignored) {}
+            }
+            if (changed) {
+                saveEpisodeMapLocked();
+            }
+        }
+    }
+
+    public void saveSingleNextEpisode(String currentUrl, String nextUrl, String nextTitle, String seriesTitle, String poster) {
+        String curKey = normalizeKey(currentUrl);
+        if (curKey.isEmpty() || nextUrl == null || nextUrl.trim().isEmpty()) return;
+        synchronized (lock) {
+            try {
+                JSONObject val = new JSONObject();
+                val.put("nextUrl", nextUrl.trim());
+                val.put("nextTitle", (nextTitle != null && !nextTitle.trim().isEmpty()) ? nextTitle.trim() : "Próximo Episódio");
+                if (seriesTitle != null && !seriesTitle.trim().isEmpty()) val.put("seriesTitle", seriesTitle.trim());
+                if (poster != null && !poster.trim().isEmpty()) val.put("poster", poster.trim());
+                episodeNextMap.put(curKey, val);
+                saveEpisodeMapLocked();
+            } catch (Throwable ignored) {}
+        }
+    }
+
+    public JSONObject getNextEpisodeInfo(String currentUrl) {
+        String curKey = normalizeKey(currentUrl);
+        if (curKey.isEmpty()) return null;
+        synchronized (lock) {
+            return episodeNextMap.get(curKey);
+        }
+    }
+
+    private void loadEpisodeMap() {
+        synchronized (lock) {
+            episodeNextMap.clear();
+            try {
+                String raw = prefs.getString(KEY_EPISODE_NEXT_MAP, "");
+                if (raw == null || raw.isEmpty()) return;
+                JSONObject root = new JSONObject(raw);
+                Iterator<String> it = root.keys();
+                while (it.hasNext()) {
+                    String k = it.next();
+                    JSONObject v = root.optJSONObject(k);
+                    if (k != null && !k.isEmpty() && v != null && !v.optString("nextUrl", "").isEmpty()) {
+                        episodeNextMap.put(k, v);
+                    }
+                }
+            } catch (Throwable t) {
+                Log.w(TAG, "Failed to load episode next map", t);
+            }
+        }
+    }
+
+    private void saveEpisodeMapLocked() {
+        try {
+            JSONObject root = new JSONObject();
+            for (Map.Entry<String, JSONObject> entry : episodeNextMap.entrySet()) {
+                root.put(entry.getKey(), entry.getValue());
+            }
+            prefs.edit().putString(KEY_EPISODE_NEXT_MAP, root.toString()).apply();
+        } catch (Throwable t) {
+            Log.w(TAG, "Failed to save episode next map", t);
         }
     }
 }

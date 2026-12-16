@@ -1750,18 +1750,27 @@
     var rawHref = a.getAttribute('href') || '';
     if (!rawHref || rawHref.charAt(0) === '#' || rawHref.indexOf('javascript:') === 0) return false;
     var lowHref = a.href.toLowerCase();
-    if (lowHref.indexOf('.html') < 0) return false;
-    if (lowHref.indexOf('/browse-') >= 0 || lowHref.indexOf('/mapafilmes') >= 0 || lowHref.indexOf('/mapaseries') >= 0) return false;
+    if (lowHref.indexOf('/browse-') >= 0 || lowHref.indexOf('/mapafilmes') >= 0 || lowHref.indexOf('/mapaseries') >= 0 || lowHref.indexOf('/search') >= 0) return false;
     var variant = classifyEpisodeAnchorVariant(a);
-    if (variant !== 'other') return true;
-    return /episodio|epis%c3%b3dio|temporada|ep-?\d|s\d+e\d+/i.test(lowHref);
+    if (variant !== 'other') {
+      try {
+        var u = new URL(a.href, location.href);
+        if (u.host && location.host && u.host !== location.host) return false;
+      } catch (e) {}
+      return true;
+    }
+    return lowHref.indexOf('.html') >= 0 && /episodio|epis%c3%b3dio|temporada|ep-?\d|s\d+e\d+/i.test(lowHref);
   }
 
   function syncEpisodeQueueForLink(clickedAnchor) {
     try {
-      if (!clickedAnchor || !isLikelyEpisodeLink(clickedAnchor)) return;
       if (document.documentElement.classList.contains('rc-stremio-active')) return;
-      var clickedVariant = classifyEpisodeAnchorVariant(clickedAnchor);
+      var anchor = clickedAnchor;
+      if (anchor && anchor.tagName !== 'A' && anchor.closest) {
+        anchor = anchor.closest('a[href]');
+      }
+      if (!anchor || !isLikelyEpisodeLink(anchor)) return;
+      var clickedVariant = classifyEpisodeAnchorVariant(anchor);
       var allAnchors = document.querySelectorAll('a[href]');
       var queue = [];
       var seen = {};
@@ -1777,7 +1786,7 @@
         if (!href || seen[href]) continue;
         seen[href] = true;
         var lbl = extractEpisodeLabelForAnchor(a) || ('Episódio ' + (queue.length + 1));
-        if (a === clickedAnchor || href === clickedAnchor.href) {
+        if (a === anchor || href === anchor.href) {
           clickedIdx = queue.length;
         }
         queue.push({ url: href, title: lbl });
@@ -1791,6 +1800,54 @@
     } catch (e) {}
   }
 
+  function autoSyncSeriesPageQueue() {
+    try {
+      if (document.documentElement.classList.contains('rc-stremio-active')) return;
+      if (!window.AndroidCompat || !window.AndroidCompat.setEpisodeQueue) return;
+      var allAnchors = document.querySelectorAll('a[href]');
+      var dubQueue = [];
+      var legQueue = [];
+      var seenDub = {};
+      var seenLeg = {};
+      for (var i = 0; i < allAnchors.length; i++) {
+        var a = allAnchors[i];
+        if (!isLikelyEpisodeLink(a)) continue;
+        var v = classifyEpisodeAnchorVariant(a);
+        var href = a.href;
+        if (!href) continue;
+        var lbl = extractEpisodeLabelForAnchor(a);
+        if (v === 'legendado') {
+          if (!seenLeg[href]) {
+            seenLeg[href] = true;
+            legQueue.push({ url: href, title: lbl || ('Episódio ' + (legQueue.length + 1)) });
+          }
+        } else if (v === 'dublado' || v === 'assistir') {
+          if (!seenDub[href]) {
+            seenDub[href] = true;
+            dubQueue.push({ url: href, title: lbl || ('Episódio ' + (dubQueue.length + 1)) });
+          }
+        }
+      }
+      if (dubQueue.length >= 2) {
+        window.AndroidCompat.setEpisodeQueue(JSON.stringify(dubQueue), -1);
+      }
+      if (legQueue.length >= 2) {
+        window.AndroidCompat.setEpisodeQueue(JSON.stringify(legQueue), -1);
+      }
+    } catch (e) {}
+  }
+
+  if (!window.__rcEpClickHooked) {
+    window.__rcEpClickHooked = true;
+    document.addEventListener('click', function(ev) {
+      try {
+        var t = ev && ev.target;
+        if (t) syncEpisodeQueueForLink(t);
+      } catch (e) {}
+    }, true);
+    setTimeout(autoSyncSeriesPageQueue, 500);
+  }
+
   function reportNextEpisodeHintFromWatchPage() {
     try {
       if (!window.AndroidCompat || !window.AndroidCompat.setNextEpisodeHint) return;
@@ -1799,7 +1856,7 @@
         var a = links[i];
         var txt = (a.textContent || '').replace(/\s+/g, ' ').trim();
         if (!txt) continue;
-        if (/pr[oó]ximo(\s+epis[oó]dio)?/i.test(txt) && a.href && a.href.toLowerCase().indexOf('.html') >= 0 && a.href !== location.href) {
+        if (/pr[oó]ximo(\s+epis[oó]dio)?|ep\.?\s*seguinte/i.test(txt) && a.href && a.href !== location.href) {
           window.AndroidCompat.setNextEpisodeHint(a.href, txt);
           return;
         }

@@ -403,13 +403,13 @@ public final class SubtitleManager {
         Map<String, String> restHeaders = new HashMap<String, String>();
         restHeaders.put("User-Agent", OS_REST_USER_AGENT);
 
-        // 1) Primary: OpenSubtitles REST API (PT-BR only, full release/CC/SDH/auto-translation metadata)
+        // 1) Primary: OpenSubtitles REST API (Portuguese only, full release/CC/SDH/auto-translation metadata)
         String numImdb = stripImdbPrefix(imdbId);
         if (hashInfo != null && seq == activeSeq.get()) {
             String restHashUrl = OPENSUBTITLES_REST_BASE
                     + "moviebytesize-" + hashInfo.fileSize
                     + "/moviehash-" + hashInfo.hashHex
-                    + "/sublanguageid-pob";
+                    + "/sublanguageid-pob,por";
             parseOpenSubtitlesRestJson(
                     fetchText(restHashUrl, restHeaders, CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS, seq),
                     list, seenUrls, true);
@@ -418,8 +418,8 @@ public final class SubtitleManager {
         if (!numImdb.isEmpty() && seq == activeSeq.get()) {
             // OpenSubtitles REST requires query path params in alphabetical order
             String restUrl = isSeries
-                    ? (OPENSUBTITLES_REST_BASE + "episode-" + episode + "/imdbid-" + numImdb + "/season-" + season + "/sublanguageid-pob")
-                    : (OPENSUBTITLES_REST_BASE + "imdbid-" + numImdb + "/sublanguageid-pob");
+                    ? (OPENSUBTITLES_REST_BASE + "episode-" + episode + "/imdbid-" + numImdb + "/season-" + season + "/sublanguageid-pob,por")
+                    : (OPENSUBTITLES_REST_BASE + "imdbid-" + numImdb + "/sublanguageid-pob,por");
             parseOpenSubtitlesRestJson(
                     fetchText(restUrl, restHeaders, CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS, seq),
                     list, seenUrls, false);
@@ -1131,13 +1131,23 @@ public final class SubtitleManager {
     }
 
     private static String cleanTitleForSearch(String rawTitle, String pageUrl) {
-        String s = (rawTitle != null) ? rawTitle.trim() : "";
-        if (s.isEmpty() && pageUrl != null) {
+        String s = cleanTitleChunk(rawTitle);
+        if (s.length() < 2 && pageUrl != null && !pageUrl.isEmpty()) {
             int slash = pageUrl.lastIndexOf('/');
             String slug = (slash >= 0) ? pageUrl.substring(slash + 1) : pageUrl;
+            int q = slug.indexOf('?');
+            if (q >= 0) slug = slug.substring(0, q);
             slug = slug.replaceAll("_[0-9a-fA-F]{6,16}\\.html?$", "");
-            s = slug.replace('-', ' ').replace('_', ' ').trim();
+            slug = slug.replaceAll("\\.html?$", "");
+            s = cleanTitleChunk(slug.replace('-', ' ').replace('_', ' '));
         }
+        return s;
+    }
+
+    private static String cleanTitleChunk(String raw) {
+        if (raw == null) return "";
+        String s = raw.trim();
+        if (s.isEmpty()) return "";
         s = s.replaceAll("(?i)\\s*[-|]\\s*redecanais.*$", "");
         s = s.replaceAll("(?i)^\\s*assistir\\s+", "");
         s = s.replaceAll("(?i)\\b\\d{1,2}[a\\u00aa\\u00b0]?\\s*temporada.*$", "");
@@ -1146,7 +1156,7 @@ public final class SubtitleManager {
         s = s.replaceAll("(?i)\\bs\\d{1,2}\\s*[ex]\\d{1,3}.*$", "");
         s = s.replaceAll("(?i)\\b(dublado|legendado|dual\\s*[a\\u00e1]udio|nacional|online|gr[a\\u00e1]tis|completo|full\\s*hd|4k|hd|bluray|web-dl)\\b", " ");
         s = s.replaceAll("\\(?\\b(19\\d{2}|20\\d{2})\\b\\)?", " ");
-        s = s.replaceAll("[\\-–—:|/]+\\s*$", "");
+        s = s.replaceAll("[\\-–—:|/\\u2022]+\\s*$", "");
         s = s.replaceAll("\\s+", " ").trim();
         return s;
     }
