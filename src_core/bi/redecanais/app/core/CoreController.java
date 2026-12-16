@@ -864,10 +864,24 @@ public class CoreController implements AppDelegate {
         try { webView.setVisibility(View.GONE); } catch (Exception ignored) {}
         try { webView.onPause(); } catch (Exception ignored) {}
         try { webView.pauseTimers(); } catch (Exception ignored) {}
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            try {
-                webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_WAIVED, true);
-            } catch (Exception ignored) {}
+    }
+
+    private boolean recreateWebViewIfNeeded() {
+        if (webView != null || rootLayout == null || isHostFinishing()) return false;
+        try {
+            int stremioBg = Color.parseColor("#0E0C21");
+            webView = new WebView(activity);
+            webView.setBackgroundColor(stremioBg);
+            webView.setFocusable(true);
+            webView.setFocusableInTouchMode(true);
+            rootLayout.addView(webView, 0, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT));
+            configureWebView();
+            return true;
+        } catch (Throwable t) {
+            Log.e("RcWebView", "Failed to recreate WebView", t);
+            return false;
         }
     }
 
@@ -876,15 +890,11 @@ public class CoreController implements AppDelegate {
         loadingBlankForPlayback = false;
         if (webView == null) {
             webViewSuspendedForPlayback = false;
+            recreateWebViewIfNeeded();
             return;
         }
         if (!webViewSuspendedForPlayback) return;
         webViewSuspendedForPlayback = false;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            try {
-                webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
-            } catch (Exception ignored) {}
-        }
         try { webView.resumeTimers(); } catch (Exception ignored) {}
         try { webView.onResume(); } catch (Exception ignored) {}
         if (customView == null) {
@@ -1503,7 +1513,8 @@ public class CoreController implements AppDelegate {
                 super.onPageFinished(view, url);
                 if ("about:blank".equalsIgnoreCase(url)) {
                     if (webViewSuspendedForPlayback) {
-                        finalizeSuspendWebViewNow();
+                        handler.removeCallbacks(finalizeSuspendWebViewRunnable);
+                        handler.post(finalizeSuspendWebViewRunnable);
                     }
                     return;
                 }
@@ -1632,6 +1643,36 @@ public class CoreController implements AppDelegate {
                         showErrorOverlay(errMsg);
                     }
                 }
+            }
+
+            @Override
+            public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
+                Log.w("RcWebView", "WebView render process gone; recovering without crashing app");
+                if (view != null && view == webView) {
+                    webView = null;
+                    webViewSuspendedForPlayback = false;
+                    loadingBlankForPlayback = false;
+                    try {
+                        if (rootLayout != null) {
+                            rootLayout.removeView(view);
+                        }
+                    } catch (Throwable ignored) {}
+                    try { view.destroy(); } catch (Throwable ignored) {}
+                    if (!isPlaybackActive() && !isHostFinishing()) {
+                        handler.post(new Runnable() {
+                            @Override
+                            public void run() {
+                                if (recreateWebViewIfNeeded() && webView != null) {
+                                    String target = !pageHistory.isEmpty()
+                                            ? pageHistory.get(pageHistory.size() - 1)
+                                            : getStartUrl();
+                                    webView.loadUrl(target);
+                                }
+                            }
+                        });
+                    }
+                }
+                return true;
             }
         });
 
@@ -3584,6 +3625,11 @@ public class CoreController implements AppDelegate {
         }
         if (webView.canGoBack()) {
             webView.goBack();
+            return;
+        }
+        String curUrl = webView.getUrl();
+        if (curUrl == null || curUrl.isEmpty() || "about:blank".equalsIgnoreCase(curUrl)) {
+            webView.loadUrl(getStartUrl());
         }
     }
 }
