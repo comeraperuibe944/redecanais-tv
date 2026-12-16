@@ -1120,6 +1120,9 @@ public class NativeVideoOverlay extends FrameLayout implements
         int vis = visible ? View.VISIBLE : View.GONE;
         topBar.setVisibility(vis);
         bottomBar.setVisibility(vis);
+        if (visible) {
+            updateProgressUi();
+        }
     }
 
     private void scheduleHudAutoHide(long delayMs) {
@@ -1154,6 +1157,7 @@ public class NativeVideoOverlay extends FrameLayout implements
 
     private void updateProgressUi() {
         if (!isPrepared || mediaPlayer == null) return;
+        if (bottomBar == null || bottomBar.getVisibility() != View.VISIBLE) return;
         try {
             int pos = mediaPlayer.getCurrentPosition();
             int dur = mediaPlayer.getDuration();

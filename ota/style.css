@@ -429,7 +429,6 @@ html.rc-stremio-active body > :not(#rc-stremio-home):not(#rc-st-search-modal):no
   display: flex;
   flex-direction: row;
   flex-wrap: nowrap;
-  transform: translate3d(0, 0, 0);
   transition: transform 0.15s cubic-bezier(0.2, 0.9, 0.3, 1);
 }
 

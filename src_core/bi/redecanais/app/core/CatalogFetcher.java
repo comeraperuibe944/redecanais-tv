@@ -1,6 +1,7 @@
 package bi.redecanais.app.core;
 
 import android.content.Context;
+import android.os.Process;
 import android.util.Log;
 
 import org.json.JSONArray;
@@ -22,9 +23,11 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Fetches and caches Stremio addon catalog JSON feeds off-thread (bypasses WebView CORS),
@@ -37,7 +40,7 @@ public final class CatalogFetcher {
     private static final long RAW_PAGE_TTL_MS = 6L * 60L * 60L * 1000L; // 6 hours
     private static final long STALE_CLEANUP_AGE_MS = 24L * 60L * 60L * 1000L; // 24 hours
     private static final int MAX_ITEMS_PER_ROW = 40;
-    private static final int RAW_MEM_CACHE_MAX = 96;
+    private static final int RAW_MEM_CACHE_MAX = 32;
     private static final int CONNECT_TIMEOUT_MS = 8000;
     private static final int READ_TIMEOUT_MS = 10000;
 
@@ -75,7 +78,34 @@ public final class CatalogFetcher {
 
     private final File cacheDir;
     private final File rawPageDir;
-    private final ExecutorService executor = Executors.newFixedThreadPool(5);
+    private final AtomicInteger generation = new AtomicInteger(0);
+    private final ThreadPoolExecutor executor = new ThreadPoolExecutor(
+            3,
+            4,
+            25L,
+            TimeUnit.SECONDS,
+            new LinkedBlockingQueue<Runnable>(),
+            new ThreadFactory() {
+                private final AtomicInteger seq = new AtomicInteger(1);
+
+                @Override
+                public Thread newThread(final Runnable r) {
+                    Thread t = new Thread(new Runnable() {
+                        @Override
+                        public void run() {
+                            try {
+                                Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND);
+                            } catch (Throwable ignored) {
+                            }
+                            if (r != null) {
+                                r.run();
+                            }
+                        }
+                    }, "rc-catalog-" + seq.getAndIncrement());
+                    t.setDaemon(true);
+                    return t;
+                }
+            });
     private final Object rawMemLock = new Object();
     private final LinkedHashMap<String, String> rawMemCache =
             new LinkedHashMap<String, String>(RAW_MEM_CACHE_MAX, 0.75f, true) {
@@ -84,9 +114,16 @@ public final class CatalogFetcher {
                     return size() > RAW_MEM_CACHE_MAX;
                 }
             };
-    private final ConcurrentHashMap<String, Object> inFlightLocks = new ConcurrentHashMap<String, Object>();
+    private final Object[] fetchStripes = new Object[32];
 
     public CatalogFetcher(Context context) {
+        for (int i = 0; i < this.fetchStripes.length; i++) {
+            this.fetchStripes[i] = new Object();
+        }
+        try {
+            this.executor.allowCoreThreadTimeOut(true);
+        } catch (Throwable ignored) {
+        }
         this.cacheDir = new File(context.getCacheDir(), "catalog_cache");
         if (!this.cacheDir.exists()) {
             this.cacheDir.mkdirs();
@@ -99,13 +136,16 @@ public final class CatalogFetcher {
     }
 
     private void scheduleStaleCleanup() {
-        executor.execute(new Runnable() {
-            @Override
-            public void run() {
-                cleanupOldJsonFiles(cacheDir);
-                cleanupOldJsonFiles(rawPageDir);
-            }
-        });
+        try {
+            executor.execute(new Runnable() {
+                @Override
+                public void run() {
+                    cleanupOldJsonFiles(cacheDir);
+                    cleanupOldJsonFiles(rawPageDir);
+                }
+            });
+        } catch (Throwable ignored) {
+        }
     }
 
     private static void cleanupOldJsonFiles(File dir) {
@@ -123,6 +163,32 @@ public final class CatalogFetcher {
                     }
                 }
             }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    public void cancelPending() {
+        generation.incrementAndGet();
+        try {
+            executor.getQueue().clear();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    public void cancelPendingAndTrimMemory() {
+        cancelPending();
+        try {
+            synchronized (rawMemLock) {
+                rawMemCache.clear();
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    public void shutdown() {
+        cancelPendingAndTrimMemory();
+        try {
+            executor.shutdownNow();
         } catch (Throwable ignored) {
         }
     }
@@ -151,18 +217,28 @@ public final class CatalogFetcher {
     }
 
     public void fetchAsync(final String rowId, final String primaryUrl, final String fallbackUrl, final Callback callback) {
-        executor.execute(new Runnable() {
-            @Override
-            public void run() {
-                String result = fetchSync(rowId, primaryUrl, fallbackUrl);
-                if (callback != null) {
-                    callback.onResult(rowId, result);
+        final int taskGen = generation.get();
+        try {
+            executor.execute(new Runnable() {
+                @Override
+                public void run() {
+                    if (taskGen != generation.get()) return;
+                    String result = fetchSyncInternal(rowId, primaryUrl, fallbackUrl, taskGen);
+                    if (taskGen == generation.get() && result != null && callback != null) {
+                        callback.onResult(rowId, result);
+                    }
                 }
-            }
-        });
+            });
+        } catch (Throwable ignored) {
+        }
     }
 
     public String fetchSync(String rowId, String primaryUrl, String fallbackUrl) {
+        return fetchSyncInternal(rowId, primaryUrl, fallbackUrl, generation.get());
+    }
+
+    private String fetchSyncInternal(String rowId, String primaryUrl, String fallbackUrl, int taskGen) {
+        if (taskGen != generation.get()) return null;
         String cacheKey = sha256Hex("v3|" + (rowId != null ? rowId : "") + "|" + (primaryUrl != null ? primaryUrl : ""));
         File cacheFile = new File(cacheDir, cacheKey + ".json");
 
@@ -170,10 +246,13 @@ public final class CatalogFetcher {
         if (cached != null) {
             return cached;
         }
+        if (taskGen != generation.get()) return null;
 
-        String normalized = fetchCatalog(primaryUrl);
+        String normalized = fetchCatalog(primaryUrl, taskGen);
+        if (taskGen != generation.get()) return null;
         if ((normalized == null || "[]".equals(normalized)) && fallbackUrl != null && !fallbackUrl.trim().isEmpty()) {
-            normalized = fetchCatalog(fallbackUrl);
+            normalized = fetchCatalog(fallbackUrl, taskGen);
+            if (taskGen != generation.get()) return null;
         }
 
         if (normalized != null && !"[]".equals(normalized)) {
@@ -268,12 +347,14 @@ public final class CatalogFetcher {
         return null;
     }
 
-    private String fetchCatalog(String urlStr) {
+    private String fetchCatalog(String urlStr, int taskGen) {
+        if (taskGen != generation.get()) return null;
         FetchSpec spec = parseSpec(urlStr);
         if (spec.cleanUrl.isEmpty()) return null;
 
         JSONArray combined = new JSONArray();
         for (int p = 0; p < spec.pages; p++) {
+            if (taskGen != generation.get()) return null;
             int skip = spec.startSkip + p * 20;
             String pageUrl = buildPageUrl(spec.cleanUrl, skip);
             if (p > 0 && (pageUrl == null || pageUrl.equals(spec.cleanUrl))) {
@@ -283,7 +364,8 @@ public final class CatalogFetcher {
                 pageUrl = spec.cleanUrl;
             }
 
-            String raw = fetchRawPageCached(pageUrl);
+            String raw = fetchRawPageCached(pageUrl, taskGen);
+            if (taskGen != generation.get()) return null;
             JSONArray pageMetas = (raw != null) ? extractRawMetas(raw) : null;
             if (pageMetas == null || pageMetas.length() == 0) {
                 break;
@@ -300,28 +382,24 @@ public final class CatalogFetcher {
             }
         }
 
-        if (combined.length() == 0) {
+        if (taskGen != generation.get() || combined.length() == 0) {
             return null;
         }
         return processMetas(combined, spec.mode);
     }
 
-    private String fetchRawPageCached(String pageUrl) {
-        if (pageUrl == null || pageUrl.isEmpty()) return null;
+    private String fetchRawPageCached(String pageUrl, int taskGen) {
+        if (pageUrl == null || pageUrl.isEmpty() || taskGen != generation.get()) return null;
 
         synchronized (rawMemLock) {
             String mem = rawMemCache.get(pageUrl);
             if (mem != null) return mem;
         }
 
-        Object lockObj = inFlightLocks.get(pageUrl);
-        if (lockObj == null) {
-            Object candidate = new Object();
-            Object existing = inFlightLocks.putIfAbsent(pageUrl, candidate);
-            lockObj = (existing != null) ? existing : candidate;
-        }
+        Object lockObj = fetchStripes[(pageUrl.hashCode() & 0x7fffffff) % fetchStripes.length];
 
         synchronized (lockObj) {
+            if (taskGen != generation.get()) return null;
             synchronized (rawMemLock) {
                 String mem = rawMemCache.get(pageUrl);
                 if (mem != null) return mem;
@@ -336,7 +414,9 @@ public final class CatalogFetcher {
                 return disk;
             }
 
-            String net = fetchRawJson(pageUrl);
+            if (taskGen != generation.get()) return null;
+            String net = fetchRawJson(pageUrl, taskGen);
+            if (taskGen != generation.get()) return null;
             if (net != null) {
                 String trimmed = net.trim();
                 if (trimmed.startsWith("{")) {
@@ -374,9 +454,10 @@ public final class CatalogFetcher {
         return base + "/skip=" + skip + ".json";
     }
 
-    private String fetchRawJson(String urlStr) {
-        if (urlStr == null || urlStr.trim().isEmpty()) return null;
+    private String fetchRawJson(String urlStr, int taskGen) {
+        if (urlStr == null || urlStr.trim().isEmpty() || taskGen != generation.get()) return null;
         HttpURLConnection conn = null;
+        InputStream is = null;
         try {
             URL url = new URL(urlStr.trim());
             conn = (HttpURLConnection) url.openConnection();
@@ -387,23 +468,30 @@ public final class CatalogFetcher {
             conn.setRequestProperty("Accept", "application/json");
             conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14; SmartTV) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36");
             int code = conn.getResponseCode();
-            if (code < 200 || code >= 300) {
-                Log.w(TAG, "HTTP " + code + " for " + urlStr);
+            if (code < 200 || code >= 300 || taskGen != generation.get()) {
+                if (code < 200 || code >= 300) {
+                    Log.w(TAG, "HTTP " + code + " for " + urlStr);
+                }
                 return null;
             }
-            InputStream is = conn.getInputStream();
+            is = conn.getInputStream();
             ByteArrayOutputStream bos = new ByteArrayOutputStream();
             byte[] buf = new byte[8192];
             int n;
             while ((n = is.read(buf)) > 0) {
+                if (taskGen != generation.get()) {
+                    return null;
+                }
                 bos.write(buf, 0, n);
             }
-            is.close();
             return new String(bos.toByteArray(), "UTF-8");
         } catch (Throwable t) {
             Log.w(TAG, "Fetch failed for " + urlStr + ": " + t.getMessage());
             return null;
         } finally {
+            if (is != null) {
+                try { is.close(); } catch (Throwable ignored) {}
+            }
             if (conn != null) {
                 try { conn.disconnect(); } catch (Throwable ignored) {}
             }

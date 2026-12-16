@@ -83,13 +83,25 @@
     compatConfirmed = true;
     compatTriggered = true;
     if (window.__rcCompatPoll) { clearInterval(window.__rcCompatPoll); window.__rcCompatPoll = null; }
+    if (window.__rcStWebProgressTimer) { clearInterval(window.__rcStWebProgressTimer); window.__rcStWebProgressTimer = null; }
     try {
       var v = findVideoRecursive(document, 0);
       if (v) { v.pause(); v.muted = true; v.removeAttribute('src'); v.load(); }
+      var vids = document.querySelectorAll('video');
+      for (var vi = 0; vi < vids.length; vi++) {
+        vids[vi].pause();
+        vids[vi].muted = true;
+        vids[vi].removeAttribute('src');
+        vids[vi].load();
+      }
     } catch (e) {}
     try {
-      var player = document.getElementById('rcPlayer') || document.querySelector('iframe[name="Player"]');
+      var player = document.getElementById('rcPlayer');
       if (player) { player.src = 'about:blank'; }
+      var pFrames = document.querySelectorAll('iframe[name="Player"]');
+      for (var fi = 0; fi < pFrames.length; fi++) {
+        pFrames[fi].src = 'about:blank';
+      }
     } catch (e) {}
   }
 
@@ -2346,7 +2358,7 @@
     track.__rcGeomEpoch = stGeomEpoch;
   }
 
-  function stHydrateRowRange(track, fromIdx, toIdx) {
+  function stHydrateRowRange(track, fromIdx, toIdx, pruneOutside) {
     if (!track) return;
     var inner = track.firstElementChild;
     if (!inner || !inner.classList || !inner.classList.contains('rc-st-row-inner')) return;
@@ -2361,6 +2373,23 @@
         if (realSrc) {
           img.style.display = '';
           img.src = realSrc;
+        }
+      }
+    }
+    if (pruneOutside && cards.length > 14) {
+      var keepFrom = Math.max(0, fromIdx - 4);
+      var keepTo = Math.min(cards.length - 1, toIdx + 3);
+      for (var j = 0; j < cards.length; j++) {
+        if (j >= keepFrom && j <= keepTo) continue;
+        var pImg = cards[j].querySelector('img.rc-st-poster');
+        if (pImg) {
+          var curSrc = pImg.getAttribute('src');
+          if (curSrc) {
+            if (!pImg.getAttribute('data-rc-src')) {
+              pImg.setAttribute('data-rc-src', curSrc);
+            }
+            pImg.removeAttribute('src');
+          }
         }
       }
     }
@@ -2393,6 +2422,13 @@
         img.removeAttribute('src');
       }
     }
+    var trk = (sec.lastElementChild && sec.lastElementChild.classList && sec.lastElementChild.classList.contains('rc-st-row-track'))
+      ? sec.lastElementChild
+      : (sec.querySelector ? sec.querySelector('.rc-st-row-track') : null);
+    var innerEl = trk ? trk.firstElementChild : null;
+    if (trk && !trk.__rcScrollX && innerEl && innerEl.classList && innerEl.classList.contains('rc-st-row-inner')) {
+      innerEl.style.transform = '';
+    }
   }
 
   function stScheduleWindowMaintenance(centerIdx) {
@@ -2411,9 +2447,9 @@
         if (sec.id === 'rc-st-cw-sec') continue;
         var idx = sec.__rcCatIdx;
         if (typeof idx !== 'number' || idx < 0) continue;
-        if (idx >= cIdx - 10 && idx <= cIdx + 12) {
+        if (idx >= cIdx - 3 && idx <= cIdx + 5) {
           if (sec.__rcParked) stHydrateSection(sec);
-        } else if (idx < cIdx - 14 || idx > cIdx + 16) {
+        } else if (idx < cIdx - 5 || idx > cIdx + 7) {
           if (!sec.__rcParked) stDehydrateSection(sec);
         }
       }
@@ -2790,7 +2826,7 @@
       track.__rcLastFocusCard = null;
       track.__rcGeomEpoch = 0;
       track.__rcCardCount = 0;
-      inner.style.transform = 'translate3d(0, 0, 0)';
+      inner.style.transform = '';
       if (hadLastBoard) stLastBoardCard = null;
       if (hadPrevFocus) stPrevFocusEl = null;
       candCache = null;
@@ -2801,7 +2837,7 @@
     }
     var frag = document.createDocumentFragment();
     for (var i = 0; i < arr.length; i++) {
-      var cwCard = stCreateCardEl(arr[i], true, i < 9);
+      var cwCard = stCreateCardEl(arr[i], true, i < 7);
       cwCard.__rcIdx = i;
       frag.appendChild(cwCard);
     }
@@ -2811,7 +2847,7 @@
     track.__rcLastFocusCard = null;
     track.__rcGeomEpoch = 0;
     track.__rcCardCount = arr.length;
-    inner.style.transform = 'translate3d(0, 0, 0)';
+    inner.style.transform = '';
     sec.style.display = 'block';
     candCache = null;
     if (hadCurFocus || hadLastBoard || hadPrevFocus) {
@@ -2872,7 +2908,7 @@
     }
     var frag = document.createDocumentFragment();
     for (var i = 0; i < metas.length; i++) {
-      var cardEl = stCreateCardEl(metas[i], false, i < 9);
+      var cardEl = stCreateCardEl(metas[i], false, i < 7);
       cardEl.__rcIdx = i;
       frag.appendChild(cardEl);
     }
@@ -2883,7 +2919,7 @@
     track.__rcGeomEpoch = 0;
     track.__rcCardCount = metas.length;
     track.__rcRendered = true;
-    inner.style.transform = 'translate3d(0, 0, 0)';
+    inner.style.transform = '';
     if (sec) {
       sec.__rcParked = false;
       sec.style.display = 'block';
@@ -2948,6 +2984,50 @@
         setFocus(topCard, 'init');
       }
     }
+  }
+
+  function stTeardownHomeForNavigation() {
+    if (stEnsureTimer) {
+      clearTimeout(stEnsureTimer);
+      stEnsureTimer = 0;
+    }
+    if (stWindowTimer) {
+      clearTimeout(stWindowTimer);
+      stWindowTimer = 0;
+    }
+    if (stRenderDrainTimer) {
+      clearTimeout(stRenderDrainTimer);
+      stRenderDrainTimer = 0;
+    }
+    if (window.__rcScrollGuardTimer) {
+      clearTimeout(window.__rcScrollGuardTimer);
+      window.__rcScrollGuardTimer = null;
+    }
+    stRenderQueue = [];
+    stCatalogData = {};
+    stCatalogFetched = {};
+    stActiveRowSec = null;
+    stPendingDownSec = null;
+    stLastBoardCard = null;
+    stPrevFocusEl = null;
+    candCache = null;
+    stMountedCount = 0;
+    var root = document.getElementById('rc-stremio-home');
+    if (root) {
+      var imgs = root.getElementsByClassName('rc-st-poster');
+      for (var i = 0; i < imgs.length; i++) {
+        imgs[i].removeAttribute('src');
+      }
+      var main = document.getElementById('rc-st-main');
+      if (main) {
+        main.innerHTML = '';
+      }
+    }
+    try {
+      if (window.AndroidCompat && window.AndroidCompat.releaseHomeResources) {
+        window.AndroidCompat.releaseHomeResources();
+      }
+    } catch (eRel) {}
   }
 
   function stBuildHomeDom() {
@@ -3313,6 +3393,7 @@
             window.AndroidCompat.beginMediaTransition(top.title || title || '');
           }
         } catch (eM) {}
+        stTeardownHomeForNavigation();
         window.location.href = top.url;
         return;
       }
@@ -3736,6 +3817,11 @@
     if (sec !== stActiveRowSec) {
       if (stActiveRowSec && stActiveRowSec.classList) {
         stActiveRowSec.classList.remove('rc-st-row-active');
+        var prevTrack = stActiveRowSec.querySelector ? stActiveRowSec.querySelector('.rc-st-row-track') : null;
+        var prevInner = prevTrack ? prevTrack.firstElementChild : null;
+        if (prevTrack && !prevTrack.__rcScrollX && prevInner && prevInner.classList && prevInner.classList.contains('rc-st-row-inner')) {
+          prevInner.style.transform = '';
+        }
       }
       stActiveRowSec = sec;
       if (sec && sec.classList) {
@@ -3763,7 +3849,7 @@
       var cardRight = cardLeft + cardWidth;
 
       if (typeof idx === 'number' && typeof stHydrateRowRange === 'function') {
-        stHydrateRowRange(track, idx - 2, idx + 8);
+        stHydrateRowRange(track, idx - 1, idx + 6, true);
       }
 
       var relLeft = cardLeft - curX;
@@ -3846,6 +3932,7 @@
             window.AndroidCompat.beginMediaTransition(el.getAttribute('data-st-title') || '');
           }
         } catch (eM) {}
+        stTeardownHomeForNavigation();
         window.location.href = url;
       }
       return true;
@@ -3864,6 +3951,7 @@
             window.AndroidCompat.beginMediaTransition(el.getAttribute('data-st-title') || '');
           }
         } catch (eM2) {}
+        stTeardownHomeForNavigation();
         window.location.href = pickUrl;
       }
       return true;
@@ -3917,6 +4005,7 @@
           window.AndroidCompat.beginMediaTransition('Canais TV');
         }
       } catch (eTv) {}
+      stTeardownHomeForNavigation();
       window.location.href = tvUrl;
       return true;
     }
@@ -4007,10 +4096,24 @@
   }, true);
 
   try {
+    window.addEventListener('pagehide', function() {
+      if (document.getElementById('rc-stremio-home')) {
+        stTeardownHomeForNavigation();
+      }
+    });
+  } catch (ePh) {}
+
+  try {
     window.addEventListener('pageshow', function() {
       stTvNavPending = false;
-      if (document.getElementById('rc-stremio-home')) {
-        stRenderContinueWatching();
+      if (stIsHomePage() && !stClassicForced()) {
+        var stRoot = document.getElementById('rc-stremio-home');
+        if (stRoot && stMountedCount === 0) {
+          stRoot.remove();
+          stBuildHomeDom();
+        } else if (stRoot) {
+          stRenderContinueWatching();
+        }
       } else {
         stSyncWatchPageMeta();
       }
@@ -4018,6 +4121,7 @@
   } catch (ePs) {}
 
   if (stIsHomePage()) {
+    try { window.addEventListener('unload', function() {}); } catch (eUnl) {}
     if (stClassicForced()) {
       stInjectClassicRestoreButton();
     } else {
