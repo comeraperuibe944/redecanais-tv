@@ -298,10 +298,7 @@ public class NativeVideoOverlay extends FrameLayout implements
         subtitleView.setGravity(Gravity.CENTER);
         subtitleView.setMaxLines(3);
         subtitleView.setShadowLayer(4f * density, 0f, 1.5f * density, Color.BLACK);
-        GradientDrawable subBg = new GradientDrawable();
-        subBg.setColor(Color.argb(185, 0, 0, 0));
-        subBg.setCornerRadius(8 * density);
-        subtitleView.setBackground(subBg);
+        subtitleView.setBackgroundColor(Color.argb(185, 0, 0, 0));
         subtitleView.setPadding(Math.round(18 * density), Math.round(7 * density),
                 Math.round(18 * density), Math.round(7 * density));
         subtitleView.setVisibility(View.GONE);
