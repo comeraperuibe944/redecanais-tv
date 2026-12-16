@@ -593,7 +593,7 @@ public class NativeVideoOverlay extends FrameLayout implements
         nextBtnRowLp.topMargin = Math.round(12 * density);
 
         nextEpPlayBtn = new TextView(ctx);
-        nextEpPlayBtn.setText("Próximo agora");
+        nextEpPlayBtn.setText("Pular agora");
         nextEpPlayBtn.setTextColor(Color.WHITE);
         nextEpPlayBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         nextEpPlayBtn.setTypeface(Typeface.DEFAULT_BOLD);
@@ -1526,15 +1526,13 @@ public class NativeVideoOverlay extends FrameLayout implements
     public void onCompletion(MediaPlayer mp) {
         controlsMenuFocused = false;
         updateOptionButtonsUi();
-        setHudVisible(true);
         if (listener != null) {
             listener.onPlaybackCompleted();
         }
         if (nextEpisodeTitle != null && !nextEpDismissedForCurrentVideo && !nextEpTriggeredForCurrentVideo) {
-            if (!nextEpPopupVisible) {
-                showNextEpPopup();
-            }
+            triggerNextEpisodeNow();
         } else {
+            setHudVisible(true);
             showCenterToast("Fim do vídeo", true);
         }
     }
@@ -1564,10 +1562,9 @@ public class NativeVideoOverlay extends FrameLayout implements
         if (nextEpCard == null || nextEpisodeTitle == null || nextEpTriggeredForCurrentVideo) return;
         handler.removeCallbacks(nextEpCountdownTick);
         nextEpPopupVisible = true;
-        nextEpCountdownSec = 5;
         nextEpFocusedBtn = 0;
         if (nextEpCountdownView != null) {
-            nextEpCountdownView.setText("Indo para o próximo episódio em " + nextEpCountdownSec + "...");
+            nextEpCountdownView.setText("PRÓXIMO EPISÓDIO");
         }
         if (nextEpTitleView != null) {
             nextEpTitleView.setText(nextEpisodeTitle);
@@ -1575,7 +1572,6 @@ public class NativeVideoOverlay extends FrameLayout implements
         updateNextEpButtonsUi();
         updateNextEpVerticalPosition(bottomBar != null && bottomBar.getVisibility() == View.VISIBLE);
         nextEpCard.setVisibility(View.VISIBLE);
-        handler.postDelayed(nextEpCountdownTick, 1000L);
     }
 
     private void hideNextEpPopup() {
