@@ -3,6 +3,7 @@ package bi.redecanais.app.core;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.net.Uri;
+import android.os.Process;
 import android.util.Log;
 
 import org.json.JSONArray;
@@ -14,6 +15,9 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ThreadFactory;
 
 /**
  * Thread-safe persistent store for "Continuar Assistindo" (Continue Watching).
@@ -33,6 +37,23 @@ public final class WatchHistoryStore {
     private final SharedPreferences prefs;
     private final Object lock = new Object();
     private final List<JSONObject> items = new ArrayList<JSONObject>();
+    private final ExecutorService ioExecutor = Executors.newSingleThreadExecutor(new ThreadFactory() {
+        @Override
+        public Thread newThread(final Runnable r) {
+            Thread t = new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND);
+                    } catch (Throwable ignored) {
+                    }
+                    if (r != null) r.run();
+                }
+            }, "rc-history-io");
+            t.setDaemon(true);
+            return t;
+        }
+    });
     private volatile int minWatchMinutes = 3;
     private volatile int completePct = 80;
 
@@ -42,6 +63,13 @@ public final class WatchHistoryStore {
         this.minWatchMinutes = Math.max(1, Math.min(10, prefs.getInt(KEY_MIN_WATCH_MIN, 3)));
         this.completePct = Math.max(60, Math.min(95, prefs.getInt(KEY_COMPLETE_PCT, 80)));
         loadFromDisk();
+    }
+
+    public void shutdown() {
+        try {
+            ioExecutor.shutdown();
+        } catch (Throwable ignored) {
+        }
     }
 
     public static long computeMinSaveThresholdMs(long durationMs) {
@@ -263,14 +291,33 @@ public final class WatchHistoryStore {
     }
 
     private void saveToDiskLocked() {
-        File tmp = new File(storageFile.getParentFile(), FILE_NAME + ".tmp");
-        FileOutputStream fos = null;
+        final String payload;
         try {
             JSONArray arr = new JSONArray();
             for (int i = 0; i < items.size(); i++) {
                 arr.put(items.get(i));
             }
-            byte[] data = arr.toString().getBytes("UTF-8");
+            payload = arr.toString();
+        } catch (Throwable t) {
+            Log.w(TAG, "Failed to serialize watch history", t);
+            return;
+        }
+        try {
+            ioExecutor.execute(new Runnable() {
+                @Override
+                public void run() {
+                    writePayloadToDisk(payload);
+                }
+            });
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void writePayloadToDisk(String payload) {
+        File tmp = new File(storageFile.getParentFile(), FILE_NAME + ".tmp");
+        FileOutputStream fos = null;
+        try {
+            byte[] data = payload.getBytes("UTF-8");
             fos = new FileOutputStream(tmp);
             fos.write(data);
             fos.getFD().sync();

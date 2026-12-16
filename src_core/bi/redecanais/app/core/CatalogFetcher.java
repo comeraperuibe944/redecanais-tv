@@ -40,7 +40,7 @@ public final class CatalogFetcher {
     private static final long RAW_PAGE_TTL_MS = 6L * 60L * 60L * 1000L; // 6 hours
     private static final long STALE_CLEANUP_AGE_MS = 24L * 60L * 60L * 1000L; // 24 hours
     private static final int MAX_ITEMS_PER_ROW = 40;
-    private static final int RAW_MEM_CACHE_MAX = 32;
+    private static final int RAW_MEM_CACHE_MAX = 12;
     private static final int CONNECT_TIMEOUT_MS = 8000;
     private static final int READ_TIMEOUT_MS = 10000;
 
@@ -80,9 +80,9 @@ public final class CatalogFetcher {
     private final File rawPageDir;
     private final AtomicInteger generation = new AtomicInteger(0);
     private final ThreadPoolExecutor executor = new ThreadPoolExecutor(
-            3,
-            4,
-            25L,
+            2,
+            2,
+            15L,
             TimeUnit.SECONDS,
             new LinkedBlockingQueue<Runnable>(),
             new ThreadFactory() {

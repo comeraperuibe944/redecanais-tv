@@ -2,6 +2,7 @@ package bi.redecanais.app.core;
 
 import android.app.Activity;
 import android.app.UiModeManager;
+import android.content.ComponentCallbacks2;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -216,6 +217,14 @@ public class CoreController implements AppDelegate {
     private int compatLaunchSeq = 0;
     private boolean compatLaunching = false;
     private boolean webViewSuspendedForPlayback = false;
+    private boolean loadingBlankForPlayback = false;
+    private ComponentCallbacks2 memoryCallback;
+    private final Runnable finalizeSuspendWebViewRunnable = new Runnable() {
+        @Override
+        public void run() {
+            finalizeSuspendWebViewNow();
+        }
+    };
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private boolean okKeyPressed = false;
@@ -639,6 +648,7 @@ public class CoreController implements AppDelegate {
         this.watchHistoryStore = new WatchHistoryStore(activity);
         this.catalogFetcher = new CatalogFetcher(activity);
         this.subtitleManager = new SubtitleManager();
+        registerMemoryCallbacks();
 
         try {
             activity.requestWindowFeature(Window.FEATURE_NO_TITLE);
@@ -665,6 +675,63 @@ public class CoreController implements AppDelegate {
         }
 
         handler.postDelayed(markHealthyRunnable, 3000L);
+    }
+
+    private void registerMemoryCallbacks() {
+        if (activity == null || memoryCallback != null) return;
+        try {
+            memoryCallback = new ComponentCallbacks2() {
+                @Override
+                public void onTrimMemory(int level) {
+                    if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW
+                            || level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+                        handleLowMemoryTrim(level);
+                    }
+                }
+
+                @Override
+                public void onConfigurationChanged(Configuration newConfig) {
+                }
+
+                @Override
+                public void onLowMemory() {
+                    handleLowMemoryTrim(ComponentCallbacks2.TRIM_MEMORY_COMPLETE);
+                }
+            };
+            activity.getApplication().registerComponentCallbacks(memoryCallback);
+        } catch (Throwable ignored) {
+            memoryCallback = null;
+        }
+    }
+
+    private void unregisterMemoryCallbacks() {
+        if (activity == null || memoryCallback == null) return;
+        try {
+            activity.getApplication().unregisterComponentCallbacks(memoryCallback);
+        } catch (Throwable ignored) {
+        }
+        memoryCallback = null;
+    }
+
+    private void handleLowMemoryTrim(final int level) {
+        if (catalogFetcher != null) {
+            catalogFetcher.cancelPendingAndTrimMemory();
+        }
+        handler.post(new Runnable() {
+            @Override
+            public void run() {
+                if (isHostFinishing() || webView == null) return;
+                if (!verificationChallengeActive) {
+                    try { webView.clearCache(false); } catch (Exception ignored) {}
+                    if (!isPlaybackActive() && !webViewSuspendedForPlayback
+                            && level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+                        webView.evaluateJavascript(
+                                "if (window.__rcTvNav && window.__rcTvNav.trimMemory) window.__rcTvNav.trimMemory();",
+                                null);
+                    }
+                }
+            }
+        });
     }
 
     private boolean detectFireTvDevice() {
@@ -746,12 +813,16 @@ public class CoreController implements AppDelegate {
         cancelNativeSmoothScroll();
         stopCursorMovement();
         handler.removeCallbacksAndMessages(null);
+        unregisterMemoryCallbacks();
         resumeWebViewAfterNativePlayback();
         if (catalogFetcher != null) {
             catalogFetcher.shutdown();
         }
         if (subtitleManager != null) {
             subtitleManager.shutdown();
+        }
+        if (watchHistoryStore != null) {
+            watchHistoryStore.shutdown();
         }
         if (webView != null) {
             webView.destroy();
@@ -775,22 +846,45 @@ public class CoreController implements AppDelegate {
         }
         if (webView == null || webViewSuspendedForPlayback) return;
         webViewSuspendedForPlayback = true;
+        loadingBlankForPlayback = true;
         cancelNativeSmoothScroll();
         resetDpadQueue();
+        handler.removeCallbacks(finalizeSuspendWebViewRunnable);
         try { webView.stopLoading(); } catch (Exception ignored) {}
+        try { webView.loadUrl("about:blank"); } catch (Exception ignored) {}
+        handler.postDelayed(finalizeSuspendWebViewRunnable, 250L);
+    }
+
+    private void finalizeSuspendWebViewNow() {
+        handler.removeCallbacks(finalizeSuspendWebViewRunnable);
+        loadingBlankForPlayback = false;
+        if (webView == null || !webViewSuspendedForPlayback) return;
+        try { webView.clearHistory(); } catch (Exception ignored) {}
         try { webView.clearCache(false); } catch (Exception ignored) {}
-        try { webView.setVisibility(View.INVISIBLE); } catch (Exception ignored) {}
+        try { webView.setVisibility(View.GONE); } catch (Exception ignored) {}
         try { webView.onPause(); } catch (Exception ignored) {}
         try { webView.pauseTimers(); } catch (Exception ignored) {}
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            try {
+                webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_WAIVED, true);
+            } catch (Exception ignored) {}
+        }
     }
 
     private void resumeWebViewAfterNativePlayback() {
+        handler.removeCallbacks(finalizeSuspendWebViewRunnable);
+        loadingBlankForPlayback = false;
         if (webView == null) {
             webViewSuspendedForPlayback = false;
             return;
         }
         if (!webViewSuspendedForPlayback) return;
         webViewSuspendedForPlayback = false;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            try {
+                webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
+            } catch (Exception ignored) {}
+        }
         try { webView.resumeTimers(); } catch (Exception ignored) {}
         try { webView.onResume(); } catch (Exception ignored) {}
         if (customView == null) {
@@ -1149,7 +1243,7 @@ public class CoreController implements AppDelegate {
         WebSettings settings = webView.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
-        settings.setDatabaseEnabled(true);
+        settings.setDatabaseEnabled(false);
         settings.setAllowContentAccess(true);
         settings.setAllowFileAccess(false);
         settings.setLoadWithOverviewMode(true);
@@ -1263,6 +1357,9 @@ public class CoreController implements AppDelegate {
             @Override
             public void onPageStarted(WebView view, String url, Bitmap favicon) {
                 super.onPageStarted(view, url, favicon);
+                if ("about:blank".equalsIgnoreCase(url) && (loadingBlankForPlayback || webViewSuspendedForPlayback)) {
+                    return;
+                }
                 resumeWebViewAfterNativePlayback();
                 if (catalogFetcher != null) {
                     if (isHomePageUrl(url)) {
@@ -1387,6 +1484,9 @@ public class CoreController implements AppDelegate {
             @Override
             public void onPageCommitVisible(WebView view, String url) {
                 super.onPageCommitVisible(view, url);
+                if ("about:blank".equalsIgnoreCase(url)) {
+                    return;
+                }
                 Log.d("RcPerf", "pageCommitVisible +" + (SystemClock.uptimeMillis() - pageLoadStartMs) + "ms url=" + url);
                 earlyViewportApplied = false;
                 lastEarlyViewportTryMs = 0L;
@@ -1401,9 +1501,22 @@ public class CoreController implements AppDelegate {
             @Override
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
+                if ("about:blank".equalsIgnoreCase(url)) {
+                    if (webViewSuspendedForPlayback) {
+                        finalizeSuspendWebViewNow();
+                    }
+                    return;
+                }
                 Log.d("RcPerf", "pageFinished +" + (SystemClock.uptimeMillis() - pageLoadStartMs) + "ms url=" + url);
                 pageFinishedOnce = true;
                 progressBar.setVisibility(View.GONE);
+                if (isHomePageUrl(url)) {
+                    if (view != null) {
+                        try { view.clearHistory(); } catch (Exception ignored) {}
+                    }
+                    pageHistory.clear();
+                    pageHistory.add(url);
+                }
                 if (!pageHadLoadError && !httpChallengeDetected && !verificationChallengeActive
                         && (errorOverlay == null || errorOverlay.getVisibility() != View.VISIBLE)
                         && !isCloudflareChallengeUrl(url)
@@ -2020,24 +2133,6 @@ public class CoreController implements AppDelegate {
         activity.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         enterImmersiveMode();
         final int launchSeq = compatLaunchSeq;
-        if (webView != null) {
-            webView.evaluateJavascript(
-                    "if (window.__rcTvNav && window.__rcTvNav.stopWebPlayer) window.__rcTvNav.stopWebPlayer();",
-                    new ValueCallback<String>() {
-                        @Override
-                        public void onReceiveValue(String value) {
-                            if (isHostFinishing() || nativeVideoOverlay == null || !nativeVideoOverlay.isActive()) {
-                                return;
-                            }
-                            if (launchSeq != compatLaunchSeq) {
-                                return;
-                            }
-                            if (!tvZapModeActive || tvChannelList.size() >= 2) {
-                                suspendWebViewForNativePlayback();
-                            }
-                        }
-                    });
-        }
         currentWatchUrl = (pageUrl != null) ? pageUrl : "";
         boolean hasFreshPending = !pendingWatchTitle.isEmpty()
                 && (SystemClock.uptimeMillis() - pendingWatchSetAtMs) < 90000L;
@@ -2049,14 +2144,14 @@ public class CoreController implements AppDelegate {
         if (hasFreshPending && !pendingWatchPoster.isEmpty()) {
             currentWatchPoster = pendingWatchPoster;
         }
-        boolean isLiveTv = tvZapModeActive || isTvChannelsUrl(pageUrl);
-        int resumeMs = (watchHistoryStore != null && pageUrl != null && !isLiveTv)
+        final boolean isLiveTv = tvZapModeActive || isTvChannelsUrl(pageUrl);
+        final int resumeMs = (watchHistoryStore != null && pageUrl != null && !isLiveTv)
                 ? watchHistoryStore.getResumePositionMs(pageUrl) : 0;
 
-        String effectiveSubTitle = !currentWatchTitle.isEmpty() ? currentWatchTitle : (title != null ? title : "");
-        String resolvedMediaId = "";
-        String resolvedMediaType = "";
-        String resolvedYear = "";
+        final String effectiveSubTitle = !currentWatchTitle.isEmpty() ? currentWatchTitle : (title != null ? title : "");
+        String resolvedMediaIdTmp = "";
+        String resolvedMediaTypeTmp = "";
+        String resolvedYearTmp = "";
         if (!isLiveTv && !pendingWatchMediaId.isEmpty()) {
             boolean matchesBase = false;
             if (!pendingWatchBaseTitle.isEmpty() && !effectiveSubTitle.isEmpty()) {
@@ -2065,14 +2160,51 @@ public class CoreController implements AppDelegate {
                 matchesBase = lowCur.contains(lowBase) || lowBase.contains(lowCur);
             }
             if (hasFreshPending || matchesBase) {
-                resolvedMediaId = pendingWatchMediaId;
-                resolvedMediaType = pendingWatchMediaType;
-                resolvedYear = pendingWatchYear;
+                resolvedMediaIdTmp = pendingWatchMediaId;
+                resolvedMediaTypeTmp = pendingWatchMediaType;
+                resolvedYearTmp = pendingWatchYear;
             }
         }
-        nativeVideoOverlay.startPlayback(
-                primary, backup, title, headers, resumeMs,
-                pageUrl, effectiveSubTitle, resolvedMediaId, resolvedMediaType, resolvedYear, !isLiveTv);
+        final String resolvedMediaId = resolvedMediaIdTmp;
+        final String resolvedMediaType = resolvedMediaTypeTmp;
+        final String resolvedYear = resolvedYearTmp;
+        final String fPrimary = primary;
+        final String fBackup = backup;
+        final String fTitle = title;
+        final String fPageUrl = pageUrl;
+        final Map<String, String> fHeaders = headers;
+
+        final boolean[] started = new boolean[]{false};
+        final Runnable launchOverlayNow = new Runnable() {
+            @Override
+            public void run() {
+                if (started[0] || isHostFinishing() || nativeVideoOverlay == null || launchSeq != compatLaunchSeq) {
+                    return;
+                }
+                started[0] = true;
+                if (!isLiveTv || tvChannelList.size() >= 2) {
+                    suspendWebViewForNativePlayback();
+                }
+                nativeVideoOverlay.startPlayback(
+                        fPrimary, fBackup, fTitle, fHeaders, resumeMs,
+                        fPageUrl, effectiveSubTitle, resolvedMediaId, resolvedMediaType, resolvedYear, !isLiveTv);
+            }
+        };
+
+        if (webView != null && !webViewSuspendedForPlayback) {
+            handler.postDelayed(launchOverlayNow, 140L);
+            webView.evaluateJavascript(
+                    "if (window.__rcTvNav && window.__rcTvNav.stopWebPlayer) window.__rcTvNav.stopWebPlayer();",
+                    new ValueCallback<String>() {
+                        @Override
+                        public void onReceiveValue(String value) {
+                            handler.removeCallbacks(launchOverlayNow);
+                            launchOverlayNow.run();
+                        }
+                    });
+        } else {
+            launchOverlayNow.run();
+        }
     }
 
     private String resolveAbsoluteUrl(String baseUrl, String relPath) {

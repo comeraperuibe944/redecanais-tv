@@ -695,10 +695,12 @@ public class NativeVideoOverlay extends FrameLayout implements
     private void releasePlayer() {
         isPrepared = false;
         if (mediaPlayer != null) {
-            try { mediaPlayer.stop(); } catch (Exception ignored) {}
-            try { mediaPlayer.reset(); } catch (Exception ignored) {}
-            try { mediaPlayer.release(); } catch (Exception ignored) {}
+            MediaPlayer mp = mediaPlayer;
             mediaPlayer = null;
+            try { mp.setDisplay(null); } catch (Exception ignored) {}
+            try { mp.stop(); } catch (Exception ignored) {}
+            try { mp.reset(); } catch (Exception ignored) {}
+            try { mp.release(); } catch (Exception ignored) {}
         }
     }
 
@@ -1590,7 +1592,7 @@ public class NativeVideoOverlay extends FrameLayout implements
     private void maybeReportProgress(boolean force) {
         if (!isPrepared || mediaPlayer == null || listener == null) return;
         long now = System.currentTimeMillis();
-        if (!force && (now - lastReportedProgressAtMs) < 5000L) return;
+        if (!force && (now - lastReportedProgressAtMs) < 15000L) return;
         try {
             int pos = mediaPlayer.getCurrentPosition();
             int dur = mediaPlayer.getDuration();
