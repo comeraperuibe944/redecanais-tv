@@ -6,6 +6,7 @@ import android.util.Log;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
@@ -18,6 +19,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -29,19 +31,21 @@ import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.zip.GZIPInputStream;
 
 /**
  * Lightweight native subtitle resolver, downloader, parser, and auto-sync selector
  * designed for 1 GB RAM Android TV / Fire TV devices.
  *
- * Uses free public Stremio endpoints (OpenSubtitles v3, Cinemeta, TMDB ElfHosted) with:
- *  1) OpenSubtitles 64-bit videoHash + videoSize exact-file match via two 64 KB Range requests.
- *  2) Runtime-coverage scoring across top PT-BR/PT candidates against real MediaPlayer duration.
- *  3) Compact primitive-array cue storage (< 100 KB per movie) with O(1) amortized / O(log N) lookup.
+ * Prioritizes Portuguese-only (PT-BR) subtitles matching Brazilian dubbing (Closed Captions /
+ * SDH / official streaming WEB-DL releases from Netflix, Prime, Disney+, Max, Globoplay)
+ * via OpenSubtitles REST API (with Stremio OpenSubtitles v3 as PT-BR fallback).
  */
 public final class SubtitleManager {
 
     private static final String TAG = "RcSubtitles";
+    private static final String OPENSUBTITLES_REST_BASE = "https://rest.opensubtitles.org/search/";
+    private static final String OS_REST_USER_AGENT = "VLSub 0.11.1";
     private static final String OPENSUBTITLES_V3_BASE = "https://opensubtitles-v3.strem.io/subtitles/";
     private static final String CINEMETA_SEARCH_BASE = "https://v3-cinemeta.strem.io/catalog/";
     private static final String TMDB_META_BASE = "https://tmdb.elfhosted.com/meta/";
@@ -77,14 +81,19 @@ public final class SubtitleManager {
         public final String label;
         public final boolean hashMatched;
         public final int langPriority;
+        public final int qualityScore;
+        public final String tag;
 
-        SubtitleCandidate(String id, String url, String langCode, String label, boolean hashMatched, int langPriority) {
+        SubtitleCandidate(String id, String url, String langCode, String label,
+                          boolean hashMatched, int langPriority, int qualityScore, String tag) {
             this.id = id;
             this.url = url;
             this.langCode = langCode;
             this.label = label;
             this.hashMatched = hashMatched;
             this.langPriority = langPriority;
+            this.qualityScore = qualityScore;
+            this.tag = (tag != null) ? tag : "";
         }
     }
 
@@ -326,67 +335,32 @@ public final class SubtitleManager {
         }
 
         String queryId = isSeries ? (imdbId + ":" + season + ":" + episode) : imdbId;
-        List<SubtitleCandidate> candidates = fetchCandidates(resolvedType, queryId, hashInfo, seq);
+        List<SubtitleCandidate> candidates = fetchCandidates(resolvedType, imdbId, isSeries, season, episode, queryId, hashInfo, seq);
         if (seq != activeSeq.get() || candidates.isEmpty()) {
             return new SearchResult(candidates, -1, null);
         }
 
-        // Layer 2: Auto-select best synced candidate (hash match first, then runtime fit scoring)
+        // Layer 2: Auto-select best synced PT-BR candidate (dubbing/CC/official streaming + runtime fit)
         int bestIdx = -1;
         SubtitleTrack bestTrack = null;
 
-        // First preference: hash-matched PT-BR or PT subtitle
-        for (int i = 0; i < candidates.size(); i++) {
+        int evaluated = 0;
+        double bestScore = -1e9;
+        for (int i = 0; i < candidates.size() && evaluated < 4; i++) {
             SubtitleCandidate c = candidates.get(i);
-            if (c.hashMatched && c.langPriority <= 1) {
-                SubtitleTrack parsed = downloadAndParseTrack(c.url, seq);
-                if (seq != activeSeq.get()) return new SearchResult(candidates, -1, null);
-                if (parsed != null && parsed.count >= 10) {
-                    bestIdx = i;
-                    bestTrack = parsed;
-                    break;
-                }
+            evaluated++;
+            SubtitleTrack parsed = downloadAndParseTrack(c.url, seq);
+            if (seq != activeSeq.get()) return new SearchResult(candidates, -1, null);
+            if (parsed == null || parsed.count < 5) continue;
+
+            double score = scoreTrackFit(parsed, c, videoDurationMs);
+            if (score > bestScore) {
+                bestScore = score;
+                bestIdx = i;
+                bestTrack = parsed;
             }
-        }
-
-        // Second preference: score up to top 3 PT-BR/PT candidates by runtime coverage fit
-        if (bestTrack == null) {
-            int evaluated = 0;
-            double bestScore = -1e9;
-            for (int i = 0; i < candidates.size() && evaluated < 3; i++) {
-                SubtitleCandidate c = candidates.get(i);
-                if (c.langPriority > 1) break;
-                evaluated++;
-                SubtitleTrack parsed = downloadAndParseTrack(c.url, seq);
-                if (seq != activeSeq.get()) return new SearchResult(candidates, -1, null);
-                if (parsed == null || parsed.count < 5) continue;
-
-                double score = scoreTrackFit(parsed, c, videoDurationMs);
-                if (score > bestScore) {
-                    bestScore = score;
-                    bestIdx = i;
-                    bestTrack = parsed; // discards previous candidate track immediately
-                }
-                // Early exit if we already found an excellent PT-BR runtime match
-                if (score >= 92.0d && c.langPriority == 0) {
-                    break;
-                }
-            }
-        }
-
-        // Third fallback: if no PT-BR/PT succeeded, try top EN candidate
-        if (bestTrack == null) {
-            for (int i = 0; i < candidates.size(); i++) {
-                SubtitleCandidate c = candidates.get(i);
-                if (c.langPriority == 2) {
-                    SubtitleTrack parsed = downloadAndParseTrack(c.url, seq);
-                    if (seq != activeSeq.get()) return new SearchResult(candidates, -1, null);
-                    if (parsed != null && parsed.count >= 5) {
-                        bestIdx = i;
-                        bestTrack = parsed;
-                        break;
-                    }
-                }
+            if (score >= 150.0d && c.langPriority == 0 && (c.hashMatched || c.qualityScore >= 80)) {
+                break;
             }
         }
 
@@ -396,8 +370,9 @@ public final class SubtitleManager {
     private static double scoreTrackFit(SubtitleTrack track, SubtitleCandidate cand, int videoDurationMs) {
         double score = 0.0d;
         if (cand.hashMatched) score += 60.0d;
-        if (cand.langPriority == 0) score += 12.0d; // PT-BR
+        if (cand.langPriority == 0) score += 16.0d; // PT-BR
         else if (cand.langPriority == 1) score += 6.0d; // PT
+        score += cand.qualityScore * 0.6d;
 
         if (track.count >= 80) score += 10.0d;
         else if (track.count >= 30) score += 5.0d;
@@ -410,40 +385,57 @@ public final class SubtitleManager {
             } else if (ratio >= 0.72d && ratio <= 1.02d) {
                 score += 55.0d;
             } else if (ratio > 1.02d && ratio <= 1.06d) {
-                // Slight overrun (e.g. 23.976 vs 25fps mismatch)
                 score -= 20.0d;
             } else if (ratio > 1.06d) {
-                // Extended cut or wrong file
                 score -= 60.0d;
             } else if (ratio < 0.60d) {
-                // Truncated or wrong episode
                 score -= 55.0d;
             }
         }
         return score;
     }
 
-    private List<SubtitleCandidate> fetchCandidates(String type, String queryId, VideoHashInfo hashInfo, int seq) {
+    private List<SubtitleCandidate> fetchCandidates(String type, String imdbId, boolean isSeries,
+                                                    int season, int episode, String queryId,
+                                                    VideoHashInfo hashInfo, int seq) {
         List<SubtitleCandidate> list = new ArrayList<SubtitleCandidate>();
         HashSet<String> seenUrls = new HashSet<String>();
+        Map<String, String> restHeaders = new HashMap<String, String>();
+        restHeaders.put("User-Agent", OS_REST_USER_AGENT);
 
-        if (hashInfo != null) {
-            String hashUrl = OPENSUBTITLES_V3_BASE + type + "/" + queryId
-                    + "/videoHash=" + hashInfo.hashHex + "&videoSize=" + hashInfo.fileSize + ".json";
-            parseOpenSubtitlesJson(fetchText(hashUrl, null, CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS, seq), list, seenUrls);
+        // 1) Primary: OpenSubtitles REST API (PT-BR only, full release/CC/SDH/auto-translation metadata)
+        String numImdb = stripImdbPrefix(imdbId);
+        if (hashInfo != null && seq == activeSeq.get()) {
+            String restHashUrl = OPENSUBTITLES_REST_BASE
+                    + "moviebytesize-" + hashInfo.fileSize
+                    + "/moviehash-" + hashInfo.hashHex
+                    + "/sublanguageid-pob";
+            parseOpenSubtitlesRestJson(
+                    fetchText(restHashUrl, restHeaders, CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS, seq),
+                    list, seenUrls, true);
         }
 
-        boolean hasPt = false;
-        for (int i = 0; i < list.size(); i++) {
-            if (list.get(i).langPriority <= 1) {
-                hasPt = true;
-                break;
+        if (!numImdb.isEmpty() && seq == activeSeq.get()) {
+            // OpenSubtitles REST requires query path params in alphabetical order
+            String restUrl = isSeries
+                    ? (OPENSUBTITLES_REST_BASE + "episode-" + episode + "/imdbid-" + numImdb + "/season-" + season + "/sublanguageid-pob")
+                    : (OPENSUBTITLES_REST_BASE + "imdbid-" + numImdb + "/sublanguageid-pob");
+            parseOpenSubtitlesRestJson(
+                    fetchText(restUrl, restHeaders, CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS, seq),
+                    list, seenUrls, false);
+        }
+
+        // 2) Fallback: Stremio OpenSubtitles v3 (still strictly PT-BR / PT only)
+        if (list.size() < 2 && seq == activeSeq.get()) {
+            if (hashInfo != null) {
+                String hashUrl = OPENSUBTITLES_V3_BASE + type + "/" + queryId
+                        + "/videoHash=" + hashInfo.hashHex + "&videoSize=" + hashInfo.fileSize + ".json";
+                parseOpenSubtitlesJson(fetchText(hashUrl, null, CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS, seq), list, seenUrls);
             }
-        }
-
-        if (!hasPt && seq == activeSeq.get()) {
-            String plainUrl = OPENSUBTITLES_V3_BASE + type + "/" + queryId + ".json";
-            parseOpenSubtitlesJson(fetchText(plainUrl, null, CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS, seq), list, seenUrls);
+            if (list.size() < 2 && seq == activeSeq.get()) {
+                String plainUrl = OPENSUBTITLES_V3_BASE + type + "/" + queryId + ".json";
+                parseOpenSubtitlesJson(fetchText(plainUrl, null, CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS, seq), list, seenUrls);
+            }
         }
 
         if (list.isEmpty()) return list;
@@ -452,14 +444,17 @@ public final class SubtitleManager {
             @Override
             public int compare(SubtitleCandidate a, SubtitleCandidate b) {
                 if (a.langPriority != b.langPriority) return a.langPriority - b.langPriority;
+                int aRank = a.qualityScore + (a.hashMatched ? 70 : 0);
+                int bRank = b.qualityScore + (b.hashMatched ? 70 : 0);
+                if (aRank != bRank) return bRank - aRank;
                 if (a.hashMatched != b.hashMatched) return a.hashMatched ? -1 : 1;
                 return 0;
             }
         });
 
-        // Cap per language for a clean, lightweight picker
-        int[] limits = new int[]{6, 3, 2, 1};
-        int[] counts = new int[]{0, 0, 0, 0};
+        // Portuguese-only picker: up to 8 PT-BR + 2 PT
+        int[] limits = new int[]{8, 2};
+        int[] counts = new int[]{0, 0};
         List<SubtitleCandidate> finalList = new ArrayList<SubtitleCandidate>();
         for (int i = 0; i < list.size(); i++) {
             SubtitleCandidate c = list.get(i);
@@ -467,11 +462,111 @@ public final class SubtitleManager {
             if (p < 0 || p >= limits.length) continue;
             if (counts[p] >= limits[p]) continue;
             counts[p]++;
-            String baseLabel = (p == 0) ? "PT-BR" : ((p == 1) ? "PT" : ((p == 2) ? "EN" : "ES"));
-            String numbered = baseLabel + " " + counts[p] + (c.hashMatched ? " \u2605" : "");
-            finalList.add(new SubtitleCandidate(c.id, c.url, c.langCode, numbered, c.hashMatched, p));
+            String baseLabel = (p == 0) ? "PT-BR" : "PT";
+            String tagPart = (c.tag != null && !c.tag.isEmpty()) ? (" " + c.tag) : "";
+            String numbered = baseLabel + tagPart + " " + counts[p] + (c.hashMatched ? " \u2605" : "");
+            finalList.add(new SubtitleCandidate(c.id, c.url, c.langCode, numbered, c.hashMatched, p, c.qualityScore, c.tag));
         }
         return finalList;
+    }
+
+    private static String stripImdbPrefix(String imdbId) {
+        if (imdbId == null) return "";
+        String s = imdbId.trim().toLowerCase(Locale.US);
+        if (s.startsWith("tt")) s = s.substring(2);
+        return s.replaceAll("[^0-9]", "");
+    }
+
+    private static void parseOpenSubtitlesRestJson(String json, List<SubtitleCandidate> out,
+                                                   HashSet<String> seenUrls, boolean fromHashQuery) {
+        if (json == null || json.isEmpty()) return;
+        try {
+            JSONArray arr = new JSONArray(json);
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject obj = arr.optJSONObject(i);
+                if (obj == null) continue;
+                String lang = obj.optString("SubLanguageID", obj.optString("ISO639", "")).trim().toLowerCase(Locale.US);
+                int prio = mapLangPriority(lang);
+                if (prio < 0) continue;
+                if ("1".equals(obj.optString("SubAutoTranslation", "0"))) continue;
+                if ("1".equals(obj.optString("SubForeignPartsOnly", "0"))) continue;
+                if ("1".equals(obj.optString("SubBad", "0"))) continue;
+                int sumCd = obj.optInt("SubSumCD", 1);
+                if (sumCd > 1) continue;
+
+                String url = obj.optString("SubDownloadLink", "").trim();
+                if (url.isEmpty() || !seenUrls.add(url)) continue;
+
+                String fileName = obj.optString("SubFileName", "");
+                String relName = obj.optString("MovieReleaseName", "");
+                String comment = obj.optString("SubAuthorComment", "");
+                boolean isHi = "1".equals(obj.optString("SubHearingImpaired", "0"));
+                boolean isTrusted = "1".equals(obj.optString("SubFromTrusted", "0"));
+                int downloads = 0;
+                try { downloads = Integer.parseInt(obj.optString("SubDownloadsCnt", "0")); } catch (Exception ignored) {}
+                boolean hashMatched = fromHashQuery || "moviehash".equalsIgnoreCase(obj.optString("MatchedBy", ""));
+
+                int[] qOut = new int[1];
+                String tag = scoreDubbingMetadata(fileName, relName, comment, isHi, isTrusted, downloads, qOut);
+                String id = obj.optString("IDSubtitleFile", String.valueOf(i));
+                out.add(new SubtitleCandidate(id, url, lang, lang, hashMatched, prio, qOut[0], tag));
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "Failed to parse OpenSubtitles REST JSON", t);
+        }
+    }
+
+    private static String scoreDubbingMetadata(String fileName, String relName, String comment,
+                                               boolean isHi, boolean isTrusted, int downloads, int[] scoreOut) {
+        String meta = ((fileName != null ? fileName : "") + " "
+                + (relName != null ? relName : "") + " "
+                + (comment != null ? comment : "")).toLowerCase(Locale.US);
+        int score = 0;
+        String tag = "";
+
+        // Strongest signal for subtitles that match Brazilian Portuguese dubbing:
+        // Closed Captions (CC) / SDH / explicit Dublado / Dubbing transcription
+        boolean isDubOrCc = isHi
+                || meta.contains("dublado") || meta.contains(".dub.") || meta.contains("_dub_") || meta.contains("[dub")
+                || meta.contains("closed caption") || meta.contains(".cc.") || meta.contains("_cc_") || meta.contains("[cc]") || meta.contains("(cc)")
+                || meta.contains("sdh") || meta.contains("para surdos") || meta.contains("deficientes auditivos");
+        if (isDubOrCc) {
+            score += 95;
+            tag = "CC";
+        }
+
+        // Official Brazilian streaming releases (Netflix, Prime, Disney+, Max, Globoplay, Apple TV+)
+        boolean isOfficialStream = meta.contains("netflix") || meta.contains(".nf.") || meta.contains("_nf_")
+                || meta.contains("amzn") || meta.contains("amazon") || meta.contains("prime")
+                || meta.contains("dsnp") || meta.contains("disney")
+                || meta.contains("hmax") || meta.contains("hbomax") || meta.contains(".max.")
+                || meta.contains("atvp") || meta.contains("globoplay") || meta.contains("paramount") || meta.contains("pmtp")
+                || meta.contains("oficial") || meta.contains("official");
+        if (isOfficialStream) {
+            score += 55;
+            if (tag.isEmpty()) tag = "WEB";
+        } else if (meta.contains("web-dl") || meta.contains("webdl") || meta.contains("webrip") || meta.contains("web.")) {
+            score += 30;
+            if (tag.isEmpty()) tag = "WEB";
+        } else if (meta.contains("bluray") || meta.contains("bdrip") || meta.contains("brrip")) {
+            score += 12;
+        }
+
+        // Penalize amateur fan-subs / literal translations / cam rips
+        if (meta.contains("insubs") || meta.contains("legendas.tv") || meta.contains("traduzido")
+                || meta.contains("google") || meta.contains("auto") || meta.contains("machine")) {
+            score -= 35;
+        }
+        if (meta.contains("cam") || meta.contains("hdts") || meta.contains("telesync") || meta.contains("dvdrip")) {
+            score -= 20;
+        }
+
+        if (isTrusted) score += 18;
+        if (downloads > 0) {
+            score += Math.min(24, (int) (Math.log10(downloads + 1) * 5.0d));
+        }
+        scoreOut[0] = score;
+        return tag;
     }
 
     private static void parseOpenSubtitlesJson(String json, List<SubtitleCandidate> out, HashSet<String> seenUrls) {
@@ -490,7 +585,11 @@ public final class SubtitleManager {
                 if (prio < 0) continue;
                 String id = obj.optString("id", String.valueOf(i));
                 boolean hashMatched = "h".equalsIgnoreCase(obj.optString("m", ""));
-                out.add(new SubtitleCandidate(id, url, lang, lang, hashMatched, prio));
+                String fName = obj.optString("subtitleFileName", "");
+                String rName = obj.optString("movieReleaseName", "");
+                int[] qOut = new int[1];
+                String tag = scoreDubbingMetadata(fName, rName, "", false, false, 0, qOut);
+                out.add(new SubtitleCandidate(id, url, lang, lang, hashMatched, prio, qOut[0], tag));
             }
         } catch (Throwable t) {
             Log.w(TAG, "Failed to parse OpenSubtitles JSON", t);
@@ -503,12 +602,6 @@ public final class SubtitleManager {
         }
         if ("por".equals(lang) || "pt".equals(lang) || "portuguese".equals(lang)) {
             return 1;
-        }
-        if ("eng".equals(lang) || "en".equals(lang) || "english".equals(lang)) {
-            return 2;
-        }
-        if ("spa".equals(lang) || "es".equals(lang) || "spanish".equals(lang)) {
-            return 3;
         }
         return -1;
     }
@@ -781,9 +874,45 @@ public final class SubtitleManager {
     }
 
     private SubtitleTrack downloadAndParseTrack(String urlStr, int seq) {
-        byte[] raw = fetchBytes(urlStr, null, CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS, MAX_SUBTITLE_BYTES, seq);
+        Map<String, String> headers = null;
+        if (urlStr != null && urlStr.toLowerCase(Locale.US).contains("opensubtitles.org")) {
+            headers = new HashMap<String, String>();
+            headers.put("User-Agent", OS_REST_USER_AGENT);
+        }
+        byte[] raw = fetchBytes(urlStr, headers, CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS, MAX_SUBTITLE_BYTES, seq);
         if (raw == null || raw.length == 0 || seq != activeSeq.get()) return null;
+        if (raw.length >= 2 && (raw[0] & 0xFF) == 0x1F && (raw[1] & 0xFF) == 0x8B) {
+            raw = gunzipBytes(raw);
+            if (raw == null || raw.length == 0) return null;
+        }
         return parseSubtitleBytes(raw);
+    }
+
+    private static byte[] gunzipBytes(byte[] gz) {
+        GZIPInputStream gis = null;
+        try {
+            gis = new GZIPInputStream(new ByteArrayInputStream(gz));
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int total = 0;
+            int n;
+            while ((n = gis.read(buf)) > 0) {
+                int toWrite = Math.min(n, MAX_SUBTITLE_BYTES - total);
+                if (toWrite > 0) {
+                    bos.write(buf, 0, toWrite);
+                    total += toWrite;
+                }
+                if (total >= MAX_SUBTITLE_BYTES) break;
+            }
+            return bos.toByteArray();
+        } catch (Throwable t) {
+            Log.w(TAG, "Failed to gunzip subtitle", t);
+            return null;
+        } finally {
+            if (gis != null) {
+                try { gis.close(); } catch (Throwable ignored) {}
+            }
+        }
     }
 
     static SubtitleTrack parseSubtitleBytes(byte[] raw) {
