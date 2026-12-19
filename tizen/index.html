@@ -123,16 +123,26 @@
       }
 
       function deliverCatalog(rowId, jsonStr) {
-        if (window.__rcTvNav && window.__rcTvNav.onCatalogData) {
-          window.__rcTvNav.onCatalogData(rowId, jsonStr);
+        if (!window.__rcTvNav || !window.__rcTvNav.onCatalogData) return;
+        var out = '[]';
+        try {
+          var parsed = (typeof jsonStr === 'string') ? JSON.parse(jsonStr) : jsonStr;
+          if (Array.isArray(parsed)) {
+            out = JSON.stringify(parsed);
+          } else if (parsed && Array.isArray(parsed.metas)) {
+            out = JSON.stringify(parsed.metas);
+          }
+        } catch (e) {
+          out = '[]';
         }
+        window.__rcTvNav.onCatalogData(rowId, out);
       }
 
-      var currentOtaLabel = 'Tizen v1.0.1';
+      var currentOtaLabel = 'Tizen v1.0.2';
       try {
         var meta = readJson(OTA_META_KEY, null);
         if (meta && meta.webVersion) {
-          currentOtaLabel = 'Tizen v1.0.1 (OTA web v' + meta.webVersion + ')';
+          currentOtaLabel = 'Tizen v1.0.2 (OTA web v' + meta.webVersion + ')';
         }
       } catch (eM) {}
 
@@ -200,7 +210,7 @@
                 writeJson(CACHE_PREFIX + rowId, { ts: Date.now(), json: res2 });
                 deliverCatalog(rowId, res2);
               } else {
-                deliverCatalog(rowId, '{"metas":[]}');
+                deliverCatalog(rowId, '[]');
               }
             });
           });

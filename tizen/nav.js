@@ -3124,9 +3124,10 @@
       track.__rcRendered = true;
       if (hadPrevFocus) stPrevFocusEl = null;
       if (hadLastBoard) stLastBoardCard = null;
+      window.__rcEmptyRowStreak = (window.__rcEmptyRowStreak || 0) + 1;
       if (sec) {
         sec.style.display = 'none';
-        if (typeof sec.__rcCatIdx === 'number' && sec.__rcCatIdx >= 0 && window.__rcStremioEnsureRows) {
+        if (window.__rcEmptyRowStreak <= 8 && typeof sec.__rcCatIdx === 'number' && sec.__rcCatIdx >= 0 && window.__rcStremioEnsureRows) {
           window.__rcStremioEnsureRows(sec.__rcCatIdx + 4);
         }
       }
@@ -3136,6 +3137,7 @@
       }
       return;
     }
+    window.__rcEmptyRowStreak = 0;
     var frag = document.createDocumentFragment();
     for (var i = 0; i < metas.length; i++) {
       var cardEl = stCreateCardEl(metas[i], false, i < 7);
