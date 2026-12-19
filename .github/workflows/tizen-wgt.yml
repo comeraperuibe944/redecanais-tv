@@ -1,0 +1,47 @@
+name: Build and Publish Tizen WGT
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "tizen/**"
+      - ".github/workflows/tizen-wgt.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-tizen-wgt:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Package Tizen WGT
+        run: |
+          python3 - <<'PY'
+          import os, zipfile
+          src = "tizen"
+          out = "redecanais-tizen.wgt"
+          with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zf:
+              for fn in sorted(os.listdir(src)):
+                  full = os.path.join(src, fn)
+                  if os.path.isfile(full):
+                      zf.write(full, arcname=fn)
+          print("Built", out, os.path.getsize(out), "bytes")
+          PY
+
+      - name: Upload WGT to latest GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG=$(gh release list --limit 1 --json tagName --jq '.[0].tagName')
+          if [ -z "$TAG" ]; then
+            TAG="v4.0"
+            gh release create "$TAG" redecanais-tizen.wgt --title "RedeCanais TV $TAG" --notes "Pacote Tizen TV (.wgt)"
+          else
+            gh release upload "$TAG" redecanais-tizen.wgt --clobber
+          fi
+          gh release view "$TAG" --json assets --jq '.assets[] | {name, size, url}'

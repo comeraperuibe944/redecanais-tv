@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <title>RedeCanais TV</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background: #0e0c21;
+      color: #ffffff;
+      overflow: hidden;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+    }
+    #rc-tizen-boot {
+      position: fixed;
+      top: 0; left: 0; right: 0; bottom: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-direction: column;
+      background: #0e0c21;
+      z-index: 999999;
+    }
+    #rc-tizen-boot.hidden { display: none; }
+    .rc-boot-title { font-size: 28px; font-weight: 700; letter-spacing: 0.5px; }
+    .rc-boot-sub { font-size: 15px; color: #9c98c2; margin-top: 8px; }
+  </style>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="rc-tizen-boot">
+    <div class="rc-boot-title">RedeCanais TV</div>
+    <div class="rc-boot-sub">Carregando catálogo...</div>
+  </div>
+  <script>
+    (function() {
+      var CACHE_PREFIX = 'rc_tz_cat_';
+      var HISTORY_KEY = 'rc_tz_watch_history';
+      var THRESHOLDS_KEY = 'rc_tz_thresholds';
+      var DEFAULT_THRESHOLDS = { minMinutes: 3, completePct: 80 };
+      var RC_ORIGIN = 'https://www.redecanais.ge';
+
+      function readJson(key, fallback) {
+        try {
+          var raw = localStorage.getItem(key);
+          return raw ? JSON.parse(raw) : fallback;
+        } catch (e) {
+          return fallback;
+        }
+      }
+
+      function writeJson(key, val) {
+        try { localStorage.setItem(key, JSON.stringify(val)); } catch (e) {}
+      }
+
+      function registerTizenKeys() {
+        try {
+          if (window.tizen && tizen.tvinputdevice) {
+            var keys = [
+              'MediaPlay', 'MediaPause', 'MediaPlayPause', 'MediaStop',
+              'MediaRewind', 'MediaFastForward',
+              'ColorF0Red', 'ColorF1Green', 'ColorF2Yellow', 'ColorF3Blue'
+            ];
+            for (var i = 0; i < keys.length; i++) {
+              try { tizen.tvinputdevice.registerKey(keys[i]); } catch (eK) {}
+            }
+          }
+        } catch (e) {}
+      }
+
+      function xhrGet(url, cb) {
+        if (!url) { cb(null); return; }
+        var xhr = new XMLHttpRequest();
+        xhr.open('GET', url, true);
+        xhr.timeout = 10000;
+        xhr.onreadystatechange = function() {
+          if (xhr.readyState === 4) {
+            if (xhr.status >= 200 && xhr.status < 300 && xhr.responseText) {
+              cb(xhr.responseText);
+            } else {
+              cb(null);
+            }
+          }
+        };
+        xhr.onerror = function() { cb(null); };
+        xhr.ontimeout = function() { cb(null); };
+        try { xhr.send(); } catch (e) { cb(null); }
+      }
+
+      function deliverCatalog(rowId, jsonStr) {
+        if (window.__rcTvNav && window.__rcTvNav.onCatalogData) {
+          window.__rcTvNav.onCatalogData(rowId, jsonStr);
+        }
+      }
+
+      window.AndroidCompat = {
+        getOtaVersionLabel: function() { return 'Tizen v1.0 (web v23)'; },
+        getWatchHistoryJson: function() {
+          return JSON.stringify(readJson(HISTORY_KEY, []));
+        },
+        reportWebVideoProgress: function(url, title, poster, posMs, durMs) {
+          var th = readJson(THRESHOLDS_KEY, DEFAULT_THRESHOLDS);
+          var list = readJson(HISTORY_KEY, []);
+          var ratio = durMs > 0 ? (posMs / durMs) : 0;
+          if (ratio >= (th.completePct / 100)) {
+            list = list.filter(function(it) { return it && it.url !== url; });
+            writeJson(HISTORY_KEY, list);
+            return;
+          }
+          if (posMs < Math.min(th.minMinutes * 60000, 90000)) return;
+          list = list.filter(function(it) { return it && it.url !== url; });
+          list.unshift({
+            key: url, url: url, title: title || 'Continuar',
+            poster: poster || '', positionMs: posMs, durationMs: durMs,
+            progressPct: durMs > 0 ? Math.min(99, Math.round(ratio * 100)) : 0,
+            updatedAt: Date.now()
+          });
+          if (list.length > 30) list.length = 30;
+          writeJson(HISTORY_KEY, list);
+        },
+        clearWatchHistory: function() {
+          try { localStorage.removeItem(HISTORY_KEY); } catch (e) {}
+        },
+        getWatchThresholdsJson: function() {
+          return JSON.stringify(readJson(THRESHOLDS_KEY, DEFAULT_THRESHOLDS));
+        },
+        setWatchThresholds: function(minMinutes, completePct) {
+          writeJson(THRESHOLDS_KEY, {
+            minMinutes: Math.max(1, Math.min(10, minMinutes || 3)),
+            completePct: Math.max(60, Math.min(95, completePct || 80))
+          });
+        },
+        clearCatalogCache: function() {
+          try {
+            var toDel = [];
+            for (var i = 0; i < localStorage.length; i++) {
+              var k = localStorage.key(i);
+              if (k && k.indexOf(CACHE_PREFIX) === 0) toDel.push(k);
+            }
+            for (var j = 0; j < toDel.length; j++) localStorage.removeItem(toDel[j]);
+          } catch (e) {}
+        },
+        fetchStremioCatalog: function(rowId, primary, fallback) {
+          var cached = readJson(CACHE_PREFIX + rowId, null);
+          if (cached && cached.json && (Date.now() - (cached.ts || 0)) < 1800000) {
+            setTimeout(function() { deliverCatalog(rowId, cached.json); }, 0);
+            return;
+          }
+          xhrGet(primary, function(res) {
+            if (res) {
+              writeJson(CACHE_PREFIX + rowId, { ts: Date.now(), json: res });
+              deliverCatalog(rowId, res);
+              return;
+            }
+            xhrGet(fallback, function(res2) {
+              if (res2) {
+                writeJson(CACHE_PREFIX + rowId, { ts: Date.now(), json: res2 });
+                deliverCatalog(rowId, res2);
+              } else {
+                deliverCatalog(rowId, '{"metas":[]}');
+              }
+            });
+          });
+        },
+        onStremioHomeReady: function() {
+          var boot = document.getElementById('rc-tizen-boot');
+          if (boot) boot.className = 'hidden';
+        },
+        smoothScrollTo: function() {},
+        cancelSmoothScroll: function() {},
+        releaseHomeResources: function() {},
+        beginMediaTransition: function() {},
+        setCurrentPageMeta: function() {},
+        setPendingWatchMeta: function() {},
+        setPendingWatchMetaEx: function() {},
+        setEpisodeQueue: function() {},
+        setNextEpisodeHint: function() {},
+        syncTvChannels: function() {},
+        getResumePositionMs: function(url) {
+          var list = readJson(HISTORY_KEY, []);
+          for (var i = 0; i < list.length; i++) {
+            if (list[i] && list[i].url === url) return list[i].positionMs || 0;
+          }
+          return 0;
+        }
+      };
+
+      // Resolve relative RedeCanais URLs to live mirror when running from file://
+      window.__rcTizenOrigin = RC_ORIGIN;
+
+      registerTizenKeys();
+
+      document.addEventListener('keydown', function(ev) {
+        if (!window.__rcTvNav) return;
+        var code = ev.keyCode || ev.which;
+        if (code === 38) { ev.preventDefault(); window.__rcTvNav.move('up'); }
+        else if (code === 40) { ev.preventDefault(); window.__rcTvNav.move('down'); }
+        else if (code === 37) { ev.preventDefault(); window.__rcTvNav.move('left'); }
+        else if (code === 39) { ev.preventDefault(); window.__rcTvNav.move('right'); }
+        else if (code === 13) { ev.preventDefault(); window.__rcTvNav.activate(); }
+        else if (code === 10009 || code === 27 || code === 8) {
+          ev.preventDefault();
+          if (window.__rcStremioCloseModal && window.__rcStremioCloseModal()) return;
+          if (code === 10009 && window.tizen && tizen.application) {
+            try { tizen.application.getCurrentApplication().exit(); } catch (e) {}
+          }
+        } else if (code === 10252 || code === 415 || code === 19) {
+          if (window.__rcTvNav.togglePlayPause) window.__rcTvNav.togglePlayPause();
+        }
+      }, true);
+    })();
+  </script>
+  <script src="nav.js"></script>
+</body>
+</html>
