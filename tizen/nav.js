@@ -4327,6 +4327,9 @@
     var item = stRenderQueue.shift();
     try {
       var metas = JSON.parse(item.json || '[]');
+      if (!Array.isArray(metas) && metas && Array.isArray(metas.metas)) {
+        metas = metas.metas;
+      }
       stCatalogData[item.id] = Array.isArray(metas) ? metas : [];
       stRenderCatalogRow(item.id, stCatalogData[item.id]);
     } catch (e) {
