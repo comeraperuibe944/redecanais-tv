@@ -1882,6 +1882,10 @@
     if (el.classList.contains('thumbnail')) {
       var link = getCardLink(el);
       if (link && link.href) {
+        if (window.__rcTizenOpenUrl) {
+          window.__rcTizenOpenUrl(link.href, (link.textContent || '').trim(), '', '');
+          return JSON.stringify({ action: 'navigated', url: link.href });
+        }
         window.location.href = link.href;
         return JSON.stringify({ action: 'navigated', url: link.href });
       }
@@ -1911,6 +1915,10 @@
 
     if (el.tagName === 'A' && el.href && el.getAttribute('href') && el.getAttribute('href').charAt(0) !== '#') {
       syncEpisodeQueueForLink(el);
+      if (window.__rcTizenOpenUrl) {
+        window.__rcTizenOpenUrl(el.href, (el.textContent || '').trim(), '', '');
+        return JSON.stringify({ action: 'navigated', url: el.href });
+      }
       window.location.href = el.href;
       return JSON.stringify({ action: 'navigated', url: el.href });
     }
@@ -4289,6 +4297,11 @@
           window.AndroidCompat.beginMediaTransition('Canais TV');
         }
       } catch (eTv) {}
+      if (window.__rcTizenOpenUrl) {
+        stTvNavPending = false;
+        window.__rcTizenOpenUrl(tvUrl, 'Canais TV', '', 'tv');
+        return true;
+      }
       stTeardownHomeForNavigation();
       window.location.href = tvUrl;
       return true;
@@ -4415,10 +4428,45 @@
   }
 })();
 
-/* ===== Tizen In-App Episode Picker & Auto-Fullscreen Player (OTA v2) ===== */
+/* ===== Tizen In-App Episode Picker & Auto-Fullscreen Player (OTA v3) ===== */
 (function() {
   if (window.__rcTzAppInstalled) return;
   window.__rcTzAppInstalled = true;
+
+  // Enable real JS vertical scrolling even on older v1.1.0 index.html shells
+  try {
+    if (window.AndroidCompat) {
+      delete window.AndroidCompat.smoothScrollTo;
+      delete window.AndroidCompat.cancelSmoothScroll;
+    }
+    if (document.documentElement) {
+      document.documentElement.style.overflowX = 'hidden';
+      document.documentElement.style.overflowY = 'auto';
+      document.documentElement.style.height = 'auto';
+    }
+    if (document.body) {
+      document.body.style.overflowX = 'hidden';
+      document.body.style.overflowY = 'auto';
+      document.body.style.height = 'auto';
+    }
+    // Free localStorage quota filled by old catalog caches so OTA keeps working
+    var toDel = [];
+    for (var kIdx = 0; kIdx < localStorage.length; kIdx++) {
+      var kName = localStorage.key(kIdx);
+      if (kName && kName.indexOf('rc_tz_cat_') === 0) toDel.push(kName);
+    }
+    for (var dIdx = 0; dIdx < toDel.length; dIdx++) localStorage.removeItem(toDel[dIdx]);
+  } catch (eInit) {}
+
+  try {
+    var toastEl = document.getElementById('rc-tizen-toast');
+    if (toastEl) {
+      toastEl.textContent = 'RedeCanais TV \u2022 OTA v3 ativa';
+      toastEl.style.display = 'block';
+      clearTimeout(toastEl.__t);
+      toastEl.__t = setTimeout(function() { toastEl.style.display = 'none'; }, 2500);
+    }
+  } catch (eT) {}
 
   var tzEpisodes = [];
   var tzEpIdx = 0;
@@ -4734,11 +4782,13 @@
     }
     var overlay = document.getElementById('rc-tz-player-overlay');
     if (overlay) {
+      overlay.style.position = 'fixed';
+      overlay.style.top = '0';
+      overlay.style.left = '0';
+      overlay.style.width = '100vw';
+      overlay.style.height = '100vh';
+      overlay.style.zIndex = '2147483647';
       overlay.style.display = 'block';
-      try {
-        if (overlay.requestFullscreen) overlay.requestFullscreen();
-        else if (overlay.webkitRequestFullscreen) overlay.webkitRequestFullscreen();
-      } catch (eFS) {}
     }
     tzPlayerVisible = true;
     tzShowHud();

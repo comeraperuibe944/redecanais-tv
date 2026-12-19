@@ -10,10 +10,11 @@
       margin: 0;
       padding: 0;
       width: 100%;
-      height: 100%;
+      min-height: 100%;
       background: #0e0c21;
       color: #ffffff;
-      overflow: hidden;
+      overflow-x: hidden;
+      overflow-y: auto;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
     }
     #rc-tizen-boot {
@@ -139,13 +140,27 @@
         window.__rcTvNav.onCatalogData(rowId, out);
       }
 
-      var currentOtaLabel = 'Tizen v1.1.0';
+      var currentOtaLabel = 'Tizen v1.2.0';
       try {
         var meta = readJson(OTA_META_KEY, null);
         if (meta && meta.tizenWebVersion) {
-          currentOtaLabel = 'Tizen v1.1.0 (OTA v' + meta.tizenWebVersion + ')';
+          currentOtaLabel = 'Tizen v1.2.0 (OTA v' + meta.tizenWebVersion + ')';
         }
       } catch (eM) {}
+
+      // Keep localStorage clean for OTA updates (avoid 5MB QuotaExceededError)
+      var memCatalogCache = {};
+      function purgeCatalogLocalCache() {
+        try {
+          var toDel = [];
+          for (var i = 0; i < localStorage.length; i++) {
+            var k = localStorage.key(i);
+            if (k && k.indexOf(CACHE_PREFIX) === 0) toDel.push(k);
+          }
+          for (var j = 0; j < toDel.length; j++) localStorage.removeItem(toDel[j]);
+        } catch (e) {}
+      }
+      purgeCatalogLocalCache();
 
       window.AndroidCompat = {
         getOtaVersionLabel: function() { return currentOtaLabel; },
@@ -185,30 +200,24 @@
           });
         },
         clearCatalogCache: function() {
-          try {
-            var toDel = [];
-            for (var i = 0; i < localStorage.length; i++) {
-              var k = localStorage.key(i);
-              if (k && k.indexOf(CACHE_PREFIX) === 0) toDel.push(k);
-            }
-            for (var j = 0; j < toDel.length; j++) localStorage.removeItem(toDel[j]);
-          } catch (e) {}
+          memCatalogCache = {};
+          purgeCatalogLocalCache();
         },
         fetchStremioCatalog: function(rowId, primary, fallback) {
-          var cached = readJson(CACHE_PREFIX + rowId, null);
-          if (cached && cached.json && (Date.now() - (cached.ts || 0)) < 1800000) {
-            setTimeout(function() { deliverCatalog(rowId, cached.json); }, 0);
+          if (memCatalogCache[rowId]) {
+            var hit = memCatalogCache[rowId];
+            setTimeout(function() { deliverCatalog(rowId, hit); }, 0);
             return;
           }
           xhrGet(primary, function(res) {
             if (res && res.indexOf('"metas"') !== -1) {
-              writeJson(CACHE_PREFIX + rowId, { ts: Date.now(), json: res });
+              memCatalogCache[rowId] = res;
               deliverCatalog(rowId, res);
               return;
             }
             xhrGet(fallback, function(res2) {
               if (res2 && res2.indexOf('"metas"') !== -1) {
-                writeJson(CACHE_PREFIX + rowId, { ts: Date.now(), json: res2 });
+                memCatalogCache[rowId] = res2;
                 deliverCatalog(rowId, res2);
               } else {
                 deliverCatalog(rowId, '[]');
@@ -225,8 +234,6 @@
             }
           }, 120);
         },
-        smoothScrollTo: function() {},
-        cancelSmoothScroll: function() {},
         releaseHomeResources: function() {},
         beginMediaTransition: function(title) {
           showToast('Abrindo ' + (title || 'vídeo') + '...', 4000);
