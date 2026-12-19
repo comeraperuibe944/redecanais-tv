@@ -2832,7 +2832,7 @@
     return stSettings.defaultHome === 'classic';
   }
 
-  function rcOrigin() { return (location.protocol === 'file:' && window.__rcTizenOrigin) ? window.__rcTizenOrigin : (rcOrigin() || ''); }
+  function rcOrigin() { return (location.protocol === 'file:' && window.__rcTizenOrigin) ? window.__rcTizenOrigin : (location.origin || ''); }
   function stIsHomePage() {
     try {
       if (document.getElementById('rcPlayer') || document.querySelector('iframe[name="Player"]')) return false;
