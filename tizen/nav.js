@@ -3657,6 +3657,10 @@
             window.AndroidCompat.beginMediaTransition(top.title || title || '');
           }
         } catch (eM) {}
+        if (window.__rcTizenOpenUrl) {
+          window.__rcTizenOpenUrl(top.url, top.title || title, posterHint || top.poster || '', type || '');
+          return;
+        }
         stTeardownHomeForNavigation();
         window.location.href = top.url;
         return;
@@ -4200,6 +4204,10 @@
             window.AndroidCompat.beginMediaTransition(el.getAttribute('data-st-title') || '');
           }
         } catch (eM) {}
+        if (window.__rcTizenOpenUrl) {
+          window.__rcTizenOpenUrl(url, el.getAttribute('data-st-title') || '', el.getAttribute('data-st-poster') || '', '');
+          return true;
+        }
         stTeardownHomeForNavigation();
         window.location.href = url;
       }
@@ -4223,6 +4231,10 @@
             window.AndroidCompat.beginMediaTransition(pickTitle);
           }
         } catch (eM2) {}
+        if (window.__rcTizenOpenUrl) {
+          window.__rcTizenOpenUrl(pickUrl, pickTitle, pickPoster, pickType);
+          return true;
+        }
         stTeardownHomeForNavigation();
         window.location.href = pickUrl;
       }
@@ -4400,5 +4412,491 @@
   } else {
     stSyncWatchPageMeta();
     stAttachWebVideoProgressLoop();
+  }
+})();
+
+/* ===== Tizen In-App Episode Picker & Auto-Fullscreen Player (OTA v2) ===== */
+(function() {
+  if (window.__rcTzAppInstalled) return;
+  window.__rcTzAppInstalled = true;
+
+  var tzEpisodes = [];
+  var tzEpIdx = 0;
+  var tzEpVisible = false;
+  var tzPlayerVisible = false;
+  var tzSeriesTitle = '';
+  var tzSeriesPoster = '';
+  var tzCurUrl = '';
+  var tzCurTitle = '';
+  var tzHudTimer = 0;
+  var tzSaveTimer = 0;
+
+  function tzEnsureOverlays() {
+    if (!document.getElementById('rc-tz-loading-overlay')) {
+      var ld = document.createElement('div');
+      ld.id = 'rc-tz-loading-overlay';
+      ld.innerHTML = '<div style="font-size:26px;font-weight:700;">RedeCanais TV</div>' +
+        '<div id="rc-tz-loading-text" style="font-size:18px;color:#9c98c2;margin-top:10px;">Carregando...</div>';
+      document.body.appendChild(ld);
+    }
+    if (!document.getElementById('rc-tz-ep-overlay')) {
+      var ep = document.createElement('div');
+      ep.id = 'rc-tz-ep-overlay';
+      ep.innerHTML =
+        '<div class="rc-tz-ep-header">' +
+          '<div class="rc-tz-ep-title" id="rc-tz-ep-title">Epis\u00f3dios</div>' +
+          '<div class="rc-tz-ep-hint">\u25b2\u25bc Selecionar \u2022 OK Assistir \u2022 Voltar Sair</div>' +
+        '</div>' +
+        '<div class="rc-tz-ep-list" id="rc-tz-ep-list"></div>';
+      document.body.appendChild(ep);
+    }
+    if (!document.getElementById('rc-tz-player-overlay')) {
+      var pl = document.createElement('div');
+      pl.id = 'rc-tz-player-overlay';
+      pl.innerHTML =
+        '<div id="rc-tz-player-media"></div>' +
+        '<div id="rc-tz-player-hud">' +
+          '<div class="rc-tz-hud-title" id="rc-tz-hud-title"></div>' +
+          '<div class="rc-tz-hud-hint" id="rc-tz-hud-hint">Voltar para sair</div>' +
+        '</div>';
+      document.body.appendChild(pl);
+    }
+  }
+
+  function tzShowLoading(msg) {
+    tzEnsureOverlays();
+    var el = document.getElementById('rc-tz-loading-overlay');
+    var tx = document.getElementById('rc-tz-loading-text');
+    if (tx) tx.textContent = msg || 'Carregando...';
+    if (el) el.style.display = 'flex';
+  }
+
+  function tzHideLoading() {
+    var el = document.getElementById('rc-tz-loading-overlay');
+    if (el) el.style.display = 'none';
+  }
+
+  function tzGetOrigin(url) {
+    try {
+      var m = String(url || '').match(/^(https?:\/\/[^\/]+)/i);
+      if (m) return m[1];
+    } catch (e) {}
+    return window.__rcTizenOrigin || 'https://www.redecanais.ge';
+  }
+
+  function tzAbsUrl(raw, baseUrl) {
+    var s = String(raw || '').trim();
+    if (!s) return '';
+    if (/^https?:\/\//i.test(s)) return s;
+    if (s.indexOf('//') === 0) return 'https:' + s;
+    var orig = tzGetOrigin(baseUrl);
+    if (s.charAt(0) === '/') return orig + s;
+    return orig + '/' + s;
+  }
+
+  function tzXhr(url, cb, timeoutMs) {
+    var xhr = new XMLHttpRequest();
+    xhr.open('GET', url, true);
+    xhr.timeout = timeoutMs || 12000;
+    xhr.onreadystatechange = function() {
+      if (xhr.readyState === 4) {
+        if (xhr.status >= 200 && xhr.status < 300 && xhr.responseText) {
+          cb(xhr.responseText);
+        } else {
+          cb(null);
+        }
+      }
+    };
+    xhr.onerror = function() { cb(null); };
+    xhr.ontimeout = function() { cb(null); };
+    try { xhr.send(); } catch (e) { cb(null); }
+  }
+
+  function tzExtractLabel(a) {
+    var parts = [];
+    var node = a.previousSibling;
+    var steps = 0;
+    while (node && steps < 18) {
+      steps++;
+      if (node.nodeType === 3) {
+        var t = (node.nodeValue || '').replace(/\s+/g, ' ');
+        if (t) parts.unshift(t);
+      } else if (node.nodeType === 1) {
+        var tag = (node.tagName || '').toUpperCase();
+        if (tag === 'BR' || tag === 'P' || tag === 'DIV' || tag === 'HR' || tag === 'LI' || /^H[1-6]$/.test(tag)) break;
+        if (tag !== 'A') {
+          var t2 = (node.textContent || '').replace(/\s+/g, ' ');
+          if (t2) parts.unshift(t2);
+        }
+      }
+      node = node.previousSibling;
+    }
+    var joined = parts.join('').replace(/\s+/g, ' ').replace(/^[\s\-\u2013\u2014\/|:]+|[\s\-\u2013\u2014\/|:]+$/g, '');
+    if (!joined) {
+      joined = (a.textContent || '').replace(/\s+/g, ' ').trim();
+    }
+    if (joined.length > 90) joined = joined.slice(0, 87) + '...';
+    return joined;
+  }
+
+  function tzParseEpisodes(doc, baseUrl) {
+    var anchors = doc.querySelectorAll('a[href]');
+    var out = [];
+    var seen = {};
+    for (var i = 0; i < anchors.length; i++) {
+      var a = anchors[i];
+      var rawHref = a.getAttribute('href') || '';
+      if (!rawHref || rawHref.charAt(0) === '#' || rawHref.indexOf('javascript:') === 0) continue;
+      var txt = (a.textContent || '').replace(/\s+/g, ' ').trim();
+      var lowTxt = txt.toLowerCase();
+      var abs = tzAbsUrl(rawHref, baseUrl);
+      var lowUrl = abs.toLowerCase();
+      if (lowUrl.indexOf('/browse-') >= 0 || lowUrl.indexOf('/mapafilmes') >= 0 || lowUrl.indexOf('/mapaseries') >= 0) continue;
+      var isEpText = (lowTxt === 'assistir' || lowTxt.indexOf('dublad') >= 0 || lowTxt.indexOf('legendad') >= 0);
+      var isEpUrl = /episodio|epis%c3%b3dio|temporada|ep-?\d|s\d+e\d+/i.test(lowUrl);
+      if (!isEpText && !isEpUrl) continue;
+      if (seen[abs]) continue;
+      seen[abs] = true;
+      var badge = lowTxt.indexOf('legendad') >= 0 ? 'LEG' : (lowTxt.indexOf('dublad') >= 0 ? 'DUB' : 'PLAY');
+      var lbl = tzExtractLabel(a);
+      if (!lbl || /^(assistir|dublado|legendado)$/i.test(lbl)) {
+        lbl = 'Epis\u00f3dio ' + (out.length + 1);
+      }
+      out.push({ url: abs, title: lbl, badge: badge });
+    }
+    return out;
+  }
+
+  function tzExtractDirectMedia(html) {
+    if (!html) return '';
+    var m = html.match(/https?:\/\/[^"'\\\s<>]+\.(?:m3u8|mp4)(?:\?[^"'\\\s<>]*)?/i);
+    if (m && m[0]) {
+      var u = m[0].replace(/\\u0026/g, '&').replace(/\\\//g, '/');
+      if (u.toLowerCase().indexOf('preview') === -1 && u.toLowerCase().indexOf('ads') === -1) {
+        return u;
+      }
+    }
+    return '';
+  }
+
+  function tzFocusEp(idx) {
+    var list = document.getElementById('rc-tz-ep-list');
+    if (!list || tzEpisodes.length === 0) return;
+    tzEpIdx = Math.max(0, Math.min(tzEpisodes.length - 1, idx));
+    var items = list.children;
+    for (var i = 0; i < items.length; i++) {
+      if (i === tzEpIdx) {
+        items[i].className = 'rc-tz-ep-item is-focused';
+        try { items[i].scrollIntoView({ block: 'nearest' }); } catch (e) {
+          try { items[i].scrollIntoView(false); } catch (e2) {}
+        }
+      } else {
+        items[i].className = 'rc-tz-ep-item';
+      }
+    }
+  }
+
+  function tzShowEpisodePicker(title, episodes) {
+    tzEnsureOverlays();
+    tzHideLoading();
+    tzEpisodes = episodes;
+    tzSeriesTitle = title || 'S\u00e9rie';
+    var titleEl = document.getElementById('rc-tz-ep-title');
+    if (titleEl) titleEl.textContent = tzSeriesTitle;
+    var list = document.getElementById('rc-tz-ep-list');
+    if (list) {
+      list.innerHTML = '';
+      for (var i = 0; i < episodes.length; i++) {
+        (function(epIdx, ep) {
+          var row = document.createElement('div');
+          row.className = 'rc-tz-ep-item';
+          var spanT = document.createElement('span');
+          spanT.textContent = ep.title;
+          var spanB = document.createElement('span');
+          spanB.className = 'rc-tz-ep-badge';
+          spanB.textContent = ep.badge;
+          row.appendChild(spanT);
+          row.appendChild(spanB);
+          row.onclick = function() {
+            tzFocusEp(epIdx);
+            tzOpenWatchPage(ep.url, tzSeriesTitle + ' \u2022 ' + ep.title, tzSeriesPoster);
+          };
+          list.appendChild(row);
+        })(i, episodes[i]);
+      }
+    }
+    var overlay = document.getElementById('rc-tz-ep-overlay');
+    if (overlay) overlay.style.display = 'flex';
+    tzEpVisible = true;
+    tzFocusEp(0);
+  }
+
+  function tzCloseEpisodePicker() {
+    var overlay = document.getElementById('rc-tz-ep-overlay');
+    if (overlay) overlay.style.display = 'none';
+    tzEpVisible = false;
+    tzEpisodes = [];
+  }
+
+  function tzShowHud() {
+    var hud = document.getElementById('rc-tz-player-hud');
+    if (!hud) return;
+    hud.className = '';
+    clearTimeout(tzHudTimer);
+    tzHudTimer = setTimeout(function() {
+      hud.className = 'hidden';
+    }, 4000);
+  }
+
+  function tzClosePlayer() {
+    clearTimeout(tzHudTimer);
+    clearInterval(tzSaveTimer);
+    tzSaveTimer = 0;
+    var media = document.getElementById('rc-tz-player-media');
+    if (media) {
+      var v = media.querySelector('video');
+      if (v) {
+        try {
+          if (window.AndroidCompat && window.AndroidCompat.reportWebVideoProgress && v.duration > 0) {
+            window.AndroidCompat.reportWebVideoProgress(tzCurUrl, tzCurTitle, tzSeriesPoster, Math.round(v.currentTime * 1000), Math.round(v.duration * 1000));
+          }
+          v.pause();
+          v.removeAttribute('src');
+          v.load();
+        } catch (e) {}
+      }
+      media.innerHTML = '';
+    }
+    var overlay = document.getElementById('rc-tz-player-overlay');
+    if (overlay) overlay.style.display = 'none';
+    tzPlayerVisible = false;
+    if (document.exitFullscreen) {
+      try { document.exitFullscreen(); } catch (eF) {}
+    } else if (document.webkitExitFullscreen) {
+      try { document.webkitExitFullscreen(); } catch (eF2) {}
+    }
+  }
+
+  function tzOpenFullscreenPlayer(srcUrl, isDirectVideo, title) {
+    tzEnsureOverlays();
+    tzHideLoading();
+    tzCurTitle = title || 'Reproduzindo...';
+    var media = document.getElementById('rc-tz-player-media');
+    var hudTitle = document.getElementById('rc-tz-hud-title');
+    var hudHint = document.getElementById('rc-tz-hud-hint');
+    if (hudTitle) hudTitle.textContent = tzCurTitle;
+    if (hudHint) {
+      hudHint.textContent = (isDirectVideo ? 'OK Play/Pause \u2022 \u25c0\u25b6 -/+10s \u2022 ' : '') + 'Voltar para sair';
+    }
+    if (media) {
+      media.innerHTML = '';
+      if (isDirectVideo) {
+        var v = document.createElement('video');
+        v.id = 'rc-tz-player-video';
+        v.src = srcUrl;
+        v.autoplay = true;
+        v.controls = true;
+        v.setAttribute('playsinline', '');
+        v.onended = function() {
+          if (tzEpVisible && tzEpIdx + 1 < tzEpisodes.length) {
+            tzFocusEp(tzEpIdx + 1);
+            var nxt = tzEpisodes[tzEpIdx];
+            tzOpenWatchPage(nxt.url, tzSeriesTitle + ' \u2022 ' + nxt.title, tzSeriesPoster);
+          }
+        };
+        media.appendChild(v);
+        try {
+          var resumeMs = window.AndroidCompat && window.AndroidCompat.getResumePositionMs ? window.AndroidCompat.getResumePositionMs(tzCurUrl) : 0;
+          if (resumeMs > 5000) {
+            v.addEventListener('loadedmetadata', function() {
+              try { if (v.duration > 10 && (resumeMs / 1000) < v.duration - 5) v.currentTime = resumeMs / 1000; } catch (eS) {}
+            });
+          }
+        } catch (eR) {}
+        try { v.play(); } catch (eP) {}
+        clearInterval(tzSaveTimer);
+        tzSaveTimer = setInterval(function() {
+          if (!tzPlayerVisible || v.paused || !v.duration) return;
+          try {
+            if (window.AndroidCompat && window.AndroidCompat.reportWebVideoProgress) {
+              window.AndroidCompat.reportWebVideoProgress(tzCurUrl, tzCurTitle, tzSeriesPoster, Math.round(v.currentTime * 1000), Math.round(v.duration * 1000));
+            }
+          } catch (ePr) {}
+        }, 15000);
+      } else {
+        var ifr = document.createElement('iframe');
+        ifr.id = 'rc-tz-player-frame';
+        ifr.src = srcUrl;
+        ifr.setAttribute('allowfullscreen', 'true');
+        ifr.setAttribute('allow', 'autoplay; fullscreen; encrypted-media');
+        media.appendChild(ifr);
+      }
+    }
+    var overlay = document.getElementById('rc-tz-player-overlay');
+    if (overlay) {
+      overlay.style.display = 'block';
+      try {
+        if (overlay.requestFullscreen) overlay.requestFullscreen();
+        else if (overlay.webkitRequestFullscreen) overlay.webkitRequestFullscreen();
+      } catch (eFS) {}
+    }
+    tzPlayerVisible = true;
+    tzShowHud();
+  }
+
+  function tzOpenWatchPage(url, titleHint, posterHint) {
+    tzCurUrl = url;
+    tzShowLoading('Abrindo ' + (titleHint || 'v\u00eddeo') + '...');
+    tzXhr(url, function(html) {
+      if (!html) {
+        tzOpenFullscreenPlayer(url, false, titleHint);
+        return;
+      }
+      var directMain = tzExtractDirectMedia(html);
+      if (directMain) {
+        tzOpenFullscreenPlayer(directMain, true, titleHint);
+        return;
+      }
+      var doc = null;
+      try {
+        doc = new DOMParser().parseFromString(html, 'text/html');
+      } catch (eD) {}
+      if (!doc) {
+        tzOpenFullscreenPlayer(url, false, titleHint);
+        return;
+      }
+      var playerEl = doc.getElementById('rcPlayer') || doc.querySelector('iframe[name="Player"]');
+      if (playerEl) {
+        var antigo = playerEl.getAttribute('data-antigo') || '';
+        var pSrc = playerEl.getAttribute('src') || '';
+        if (pSrc === 'about:blank') pSrc = '';
+        var target = tzAbsUrl(antigo || pSrc, url);
+        if (target) {
+          tzXhr(target, function(pHtml) {
+            var directSub = tzExtractDirectMedia(pHtml || '');
+            if (directSub) {
+              tzOpenFullscreenPlayer(directSub, true, titleHint);
+            } else {
+              tzOpenFullscreenPlayer(target, false, titleHint);
+            }
+          }, 8000);
+          return;
+        }
+      }
+      // If page itself is actually a series episode list
+      var eps = tzParseEpisodes(doc, url);
+      if (eps.length >= 2) {
+        tzSeriesPoster = posterHint || tzSeriesPoster;
+        tzShowEpisodePicker(titleHint, eps);
+        return;
+      }
+      tzOpenFullscreenPlayer(url, false, titleHint);
+    }, 12000);
+  }
+
+  window.__rcTizenOpenUrl = function(url, titleHint, posterHint, mediaTypeHint) {
+    if (!url) return;
+    // Close home picker/search modals cleanly
+    try {
+      var pModal = document.getElementById('rc-st-picker-modal');
+      if (pModal) pModal.style.display = 'none';
+      var sModal = document.getElementById('rc-st-search-modal');
+      if (sModal) sModal.style.display = 'none';
+    } catch (eM) {}
+    tzSeriesPoster = posterHint || '';
+    tzCurUrl = url;
+    tzShowLoading('Carregando ' + (titleHint || '') + '...');
+    tzXhr(url, function(html) {
+      if (!html) {
+        tzOpenFullscreenPlayer(url, false, titleHint);
+        return;
+      }
+      var doc = null;
+      try { doc = new DOMParser().parseFromString(html, 'text/html'); } catch (eD) {}
+      if (doc) {
+        var playerEl = doc.getElementById('rcPlayer') || doc.querySelector('iframe[name="Player"]');
+        if (playerEl) {
+          tzOpenWatchPage(url, titleHint, posterHint);
+          return;
+        }
+        var eps = tzParseEpisodes(doc, url);
+        if (eps.length >= 2) {
+          tzShowEpisodePicker(titleHint || (doc.title || 'S\u00e9rie').replace(/\s*[-|]\s*RedeCanais.*$/i, ''), eps);
+          return;
+        }
+      }
+      tzOpenWatchPage(url, titleHint, posterHint);
+    }, 12000);
+  };
+
+  // Wrap __rcStremioCloseModal so Return/Back closes player -> episode list -> Home
+  var origCloseModal = window.__rcStremioCloseModal;
+  window.__rcStremioCloseModal = function() {
+    if (tzPlayerVisible) {
+      tzClosePlayer();
+      return true;
+    }
+    var ld = document.getElementById('rc-tz-loading-overlay');
+    if (ld && ld.style.display === 'flex') {
+      tzHideLoading();
+      return true;
+    }
+    if (tzEpVisible) {
+      tzCloseEpisodePicker();
+      return true;
+    }
+    return origCloseModal ? origCloseModal() : false;
+  };
+
+  // Wrap __rcTvNav.move / activate / togglePlayPause while overlays are active
+  if (window.__rcTvNav) {
+    var origMove = window.__rcTvNav.move;
+    window.__rcTvNav.move = function(dir) {
+      if (tzPlayerVisible) {
+        tzShowHud();
+        var v = document.getElementById('rc-tz-player-video');
+        if (v && (dir === 'left' || dir === 'right')) {
+          try { v.currentTime = Math.max(0, Math.min(v.duration || 999999, v.currentTime + (dir === 'right' ? 10 : -10))); } catch (e) {}
+        }
+        return 'player';
+      }
+      if (tzEpVisible) {
+        if (dir === 'down') tzFocusEp(tzEpIdx + 1);
+        else if (dir === 'up') tzFocusEp(tzEpIdx - 1);
+        else if (dir === 'right') tzFocusEp(tzEpIdx + 5);
+        else if (dir === 'left') tzFocusEp(tzEpIdx - 5);
+        return 'ep';
+      }
+      return origMove(dir);
+    };
+    var origActivate = window.__rcTvNav.activate;
+    window.__rcTvNav.activate = function() {
+      if (tzPlayerVisible) {
+        tzShowHud();
+        var v = document.getElementById('rc-tz-player-video');
+        if (v) {
+          try { if (v.paused) v.play(); else v.pause(); } catch (e) {}
+        }
+        return JSON.stringify({ action: 'player' });
+      }
+      if (tzEpVisible && tzEpisodes[tzEpIdx]) {
+        var ep = tzEpisodes[tzEpIdx];
+        tzOpenWatchPage(ep.url, tzSeriesTitle + ' \u2022 ' + ep.title, tzSeriesPoster);
+        return JSON.stringify({ action: 'ep-play' });
+      }
+      return origActivate();
+    };
+    var origToggle = window.__rcTvNav.togglePlayPause;
+    window.__rcTvNav.togglePlayPause = function() {
+      if (tzPlayerVisible) {
+        var v = document.getElementById('rc-tz-player-video');
+        if (v) {
+          try { if (v.paused) v.play(); else v.pause(); } catch (e) {}
+        }
+        tzShowHud();
+        return;
+      }
+      if (origToggle) origToggle();
+    };
   }
 })();
