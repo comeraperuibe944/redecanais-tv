@@ -2,7 +2,7 @@
 <widget xmlns="http://www.w3.org/ns/widgets"
         xmlns:tizen="http://tizen.org/ns/widgets"
         id="http://redecanais.tv/app"
-        version="1.0.0"
+        version="1.0.1"
         viewmodes="maximized">
   <tizen:application id="RCtvApp001.RedeCanaisTV" package="RCtvApp001" required_version="2.3"/>
   <content src="index.html"/>
@@ -12,6 +12,7 @@
   <description>RedeCanais TV para Samsung Tizen</description>
   <access origin="*" subdomains="true"/>
   <tizen:allow-navigation>*</tizen:allow-navigation>
+  <tizen:content-security-policy>default-src * 'unsafe-inline' 'unsafe-eval' data: blob: file:; img-src * data: blob: file:; media-src * data: blob: file:; connect-src *; style-src * 'unsafe-inline'; script-src * 'unsafe-inline' 'unsafe-eval';</tizen:content-security-policy>
   <tizen:privilege name="http://tizen.org/privilege/internet"/>
   <tizen:privilege name="http://tizen.org/privilege/tv.inputdevice"/>
   <tizen:privilege name="http://tizen.org/privilege/application.launch"/>

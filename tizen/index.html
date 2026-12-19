@@ -2,6 +2,7 @@
 <html lang="pt-BR">
 <head>
   <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src * 'unsafe-inline' 'unsafe-eval' data: blob: file:; img-src * data: blob: file:; media-src * data: blob: file:; connect-src *; style-src * 'unsafe-inline'; script-src * 'unsafe-inline' 'unsafe-eval';">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
   <title>RedeCanais TV</title>
   <style>
@@ -28,21 +29,42 @@
     #rc-tizen-boot.hidden { display: none; }
     .rc-boot-title { font-size: 28px; font-weight: 700; letter-spacing: 0.5px; }
     .rc-boot-sub { font-size: 15px; color: #9c98c2; margin-top: 8px; }
+    #rc-tizen-toast {
+      position: fixed;
+      bottom: 24px;
+      right: 24px;
+      background: rgba(14, 12, 33, 0.92);
+      border: 1px solid #7b5bf5;
+      color: #fff;
+      padding: 10px 16px;
+      border-radius: 8px;
+      font-size: 14px;
+      z-index: 1000000;
+      display: none;
+    }
   </style>
-  <link rel="stylesheet" href="style.css">
+  <link id="rc-base-style" rel="stylesheet" href="style.css">
 </head>
 <body>
   <div id="rc-tizen-boot">
     <div class="rc-boot-title">RedeCanais TV</div>
-    <div class="rc-boot-sub">Carregando catálogo...</div>
+    <div class="rc-boot-sub" id="rc-boot-sub">Carregando catálogo...</div>
   </div>
+  <div id="rc-tizen-toast"></div>
   <script>
     (function() {
       var CACHE_PREFIX = 'rc_tz_cat_';
       var HISTORY_KEY = 'rc_tz_watch_history';
       var THRESHOLDS_KEY = 'rc_tz_thresholds';
+      var OTA_META_KEY = 'rc_tz_ota_meta';
+      var OTA_JS_KEY = 'rc_tz_ota_nav_js';
+      var OTA_CSS_KEY = 'rc_tz_ota_style_css';
+      var OTA_BASE = 'https://raw.githubusercontent.com/comeraperuibe944/redecanais-tv/main/tizen/';
+      var OTA_MANIFEST = 'https://raw.githubusercontent.com/comeraperuibe944/redecanais-tv/main/ota/manifest.json';
       var DEFAULT_THRESHOLDS = { minMinutes: 3, completePct: 80 };
       var RC_ORIGIN = 'https://www.redecanais.ge';
+
+      window.__rcTizenOrigin = RC_ORIGIN;
 
       function readJson(key, fallback) {
         try {
@@ -55,6 +77,15 @@
 
       function writeJson(key, val) {
         try { localStorage.setItem(key, JSON.stringify(val)); } catch (e) {}
+      }
+
+      function showToast(msg, ms) {
+        var el = document.getElementById('rc-tizen-toast');
+        if (!el) return;
+        el.textContent = msg;
+        el.style.display = 'block';
+        clearTimeout(el.__t);
+        el.__t = setTimeout(function() { el.style.display = 'none'; }, ms || 3500);
       }
 
       function registerTizenKeys() {
@@ -72,11 +103,11 @@
         } catch (e) {}
       }
 
-      function xhrGet(url, cb) {
+      function xhrGet(url, cb, timeoutMs) {
         if (!url) { cb(null); return; }
         var xhr = new XMLHttpRequest();
         xhr.open('GET', url, true);
-        xhr.timeout = 10000;
+        xhr.timeout = timeoutMs || 12000;
         xhr.onreadystatechange = function() {
           if (xhr.readyState === 4) {
             if (xhr.status >= 200 && xhr.status < 300 && xhr.responseText) {
@@ -97,8 +128,16 @@
         }
       }
 
+      var currentOtaLabel = 'Tizen v1.0.1';
+      try {
+        var meta = readJson(OTA_META_KEY, null);
+        if (meta && meta.webVersion) {
+          currentOtaLabel = 'Tizen v1.0.1 (OTA web v' + meta.webVersion + ')';
+        }
+      } catch (eM) {}
+
       window.AndroidCompat = {
-        getOtaVersionLabel: function() { return 'Tizen v1.0 (web v23)'; },
+        getOtaVersionLabel: function() { return currentOtaLabel; },
         getWatchHistoryJson: function() {
           return JSON.stringify(readJson(HISTORY_KEY, []));
         },
@@ -151,13 +190,13 @@
             return;
           }
           xhrGet(primary, function(res) {
-            if (res) {
+            if (res && res.indexOf('"metas"') !== -1) {
               writeJson(CACHE_PREFIX + rowId, { ts: Date.now(), json: res });
               deliverCatalog(rowId, res);
               return;
             }
             xhrGet(fallback, function(res2) {
-              if (res2) {
+              if (res2 && res2.indexOf('"metas"') !== -1) {
                 writeJson(CACHE_PREFIX + rowId, { ts: Date.now(), json: res2 });
                 deliverCatalog(rowId, res2);
               } else {
@@ -169,11 +208,18 @@
         onStremioHomeReady: function() {
           var boot = document.getElementById('rc-tizen-boot');
           if (boot) boot.className = 'hidden';
+          setTimeout(function() {
+            if (window.__rcTvNav && window.__rcTvNav.focusIfNone) {
+              window.__rcTvNav.focusIfNone();
+            }
+          }, 120);
         },
         smoothScrollTo: function() {},
         cancelSmoothScroll: function() {},
         releaseHomeResources: function() {},
-        beginMediaTransition: function() {},
+        beginMediaTransition: function(title) {
+          showToast('Abrindo ' + (title || 'vídeo') + '...', 4000);
+        },
         setCurrentPageMeta: function() {},
         setPendingWatchMeta: function() {},
         setPendingWatchMetaEx: function() {},
@@ -189,10 +235,13 @@
         }
       };
 
-      // Resolve relative RedeCanais URLs to live mirror when running from file://
-      window.__rcTizenOrigin = RC_ORIGIN;
-
       registerTizenKeys();
+
+      // Safety: hide boot curtain even if remote API is slow
+      setTimeout(function() {
+        var boot = document.getElementById('rc-tizen-boot');
+        if (boot) boot.className = 'hidden';
+      }, 6000);
 
       document.addEventListener('keydown', function(ev) {
         if (!window.__rcTvNav) return;
@@ -212,8 +261,57 @@
           if (window.__rcTvNav.togglePlayPause) window.__rcTvNav.togglePlayPause();
         }
       }, true);
+
+      // Apply cached OTA CSS/JS if newer than bundled version, else load bundled nav.js
+      function loadBundledNav() {
+        var s = document.createElement('script');
+        s.src = 'nav.js';
+        document.body.appendChild(s);
+      }
+
+      function applyCachedOtaAndBoot() {
+        try {
+          var cachedCss = localStorage.getItem(OTA_CSS_KEY);
+          if (cachedCss) {
+            var st = document.createElement('style');
+            st.textContent = cachedCss;
+            document.head.appendChild(st);
+          }
+          var cachedJs = localStorage.getItem(OTA_JS_KEY);
+          if (cachedJs && cachedJs.indexOf('__rcTvNavInstalled') !== -1) {
+            (new Function(cachedJs))();
+            return;
+          }
+        } catch (eOta) {}
+        loadBundledNav();
+      }
+
+      // Check GitHub for newer Tizen JS/CSS OTA in background (applied on next open)
+      function checkTizenOta() {
+        xhrGet(OTA_MANIFEST + '?t=' + Date.now(), function(raw) {
+          if (!raw) return;
+          var mf;
+          try { mf = JSON.parse(raw); } catch (e) { return; }
+          if (!mf || !mf.webVersion) return;
+          var localMeta = readJson(OTA_META_KEY, { webVersion: 23 });
+          if (mf.webVersion <= (localMeta.webVersion || 0)) return;
+          xhrGet(OTA_BASE + 'nav.js?t=' + mf.webVersion, function(jsText) {
+            if (!jsText || jsText.indexOf('__rcTvNavInstalled') === -1) return;
+            xhrGet(OTA_BASE + 'style.css?t=' + mf.webVersion, function(cssText) {
+              try {
+                localStorage.setItem(OTA_JS_KEY, jsText);
+                if (cssText) localStorage.setItem(OTA_CSS_KEY, cssText);
+                writeJson(OTA_META_KEY, { webVersion: mf.webVersion, updatedAt: Date.now() });
+                showToast('Atualização OTA v' + mf.webVersion + ' pronta! Reabra o app.', 5000);
+              } catch (eS) {}
+            }, 12000);
+          }, 15000);
+        }, 8000);
+      }
+
+      applyCachedOtaAndBoot();
+      setTimeout(checkTizenOta, 3500);
     })();
   </script>
-  <script src="nav.js"></script>
 </body>
 </html>
