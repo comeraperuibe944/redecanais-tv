@@ -4591,12 +4591,12 @@
   }
 })();
 
-/* ===== Tizen In-App Episode Picker, TV Channels & Fullscreen Player (OTA v8) ===== */
+/* ===== Tizen In-App Episode Picker, TV Channels & Fullscreen Player (OTA v9) ===== */
 (function() {
   if (window.__rcTzAppInstalled) return;
   window.__rcTzAppInstalled = true;
 
-  var TZ_OTA_VER = 8;
+  var TZ_OTA_VER = 9;
   var TZ_DEFAULT_ORIGIN = 'https://www.redecanais.ng';
   var TZ_DEAD_HOSTS = [
     'redecanais.ge', 'redecanais.bi', 'redecanais.to', 'redecanais.la',
@@ -5218,7 +5218,7 @@
     return out;
   }
 
-  function tzCollectIframeUrls(doc, baseUrl) {
+  function tzCollectIframeUrls(doc, baseUrl, rawHtml) {
     var out = [];
     var seen = {};
     function pushUrl(raw) {
@@ -5227,30 +5227,37 @@
       seen[abs] = true;
       out.push(abs);
     }
-    if (!doc) return out;
-    var rcP = doc.getElementById('rcPlayer');
-    if (rcP) {
-      var antigo = rcP.getAttribute('data-antigo') || '';
-      var src = rcP.getAttribute('src') || '';
-      if (antigo) pushUrl(antigo);
-      if (src && src !== 'about:blank') pushUrl(src);
+    if (doc) {
+      var rcP = doc.getElementById('rcPlayer');
+      if (rcP) {
+        var src = rcP.getAttribute('src') || '';
+        var antigo = rcP.getAttribute('data-antigo') || '';
+        var ds0 = rcP.getAttribute('data-src') || '';
+        if (src && src !== 'about:blank') pushUrl(src);
+        if (antigo) pushUrl(antigo);
+        if (ds0 && ds0 !== 'about:blank') pushUrl(ds0);
+      }
+      var iframes = doc.querySelectorAll('iframe');
+      for (var i = 0; i < iframes.length; i++) {
+        var f = iframes[i];
+        var s = f.getAttribute('src') || '';
+        var da = f.getAttribute('data-antigo') || '';
+        var ds = f.getAttribute('data-src') || '';
+        if (s && s !== 'about:blank') pushUrl(s);
+        if (da) pushUrl(da);
+        if (ds && ds !== 'about:blank') pushUrl(ds);
+      }
     }
-    var iframes = doc.querySelectorAll('iframe');
-    for (var i = 0; i < iframes.length; i++) {
-      var f = iframes[i];
-      var da = f.getAttribute('data-antigo') || '';
-      var ds = f.getAttribute('data-src') || '';
-      var s = f.getAttribute('src') || '';
-      if (da) pushUrl(da);
-      if (s && s !== 'about:blank') pushUrl(s);
-      if (ds && ds !== 'about:blank') pushUrl(ds);
+    if (rawHtml) {
+      var p3 = rawHtml.match(/(?:https?:\/\/[^\s"'<>\\]+)?\/player3\/[^\s"'<>\\]+/ig) || [];
+      for (var p = 0; p < p3.length; p++) pushUrl(p3[p]);
     }
     return out;
   }
 
   function tzResolvePlayerCandidates(url, html, doc, seq, cb) {
     var direct = tzExtractDirectMediaAll(html, url);
-    var frameUrls = tzCollectIframeUrls(doc, url);
+    var frameUrls = tzCollectIframeUrls(doc, url, html);
     var embeddableFrames = [];
     var visited = {};
     visited[url] = true;
@@ -5280,7 +5287,7 @@
     function step() {
       if (seq !== tzReqSeq) return;
       if (direct.length > 0 || queue.length === 0) {
-        cb({ direct: direct, frames: embeddableFrames, cfBlocked: false });
+        cb({ direct: direct, frames: embeddableFrames, rawFrames: frameUrls, cfBlocked: false });
         return;
       }
       var next = queue.shift();
@@ -5301,7 +5308,7 @@
           if (direct.length === 0 && next.depth > 0) {
             var subDoc = null;
             try { subDoc = new DOMParser().parseFromString(res.html, 'text/html'); } catch (eD) {}
-            var subs = tzCollectIframeUrls(subDoc, res.finalUrl);
+            var subs = tzCollectIframeUrls(subDoc, res.finalUrl, res.html);
             for (var si = 0; si < subs.length; si++) {
               if (!visited[subs[si]]) queue.push({ url: subs[si], depth: next.depth - 1 });
             }
@@ -5309,7 +5316,7 @@
           step();
         } else {
           if (res.cf && queue.length === 0 && embeddableFrames.length === 0) {
-            cb({ direct: [], frames: [], cfBlocked: true });
+            cb({ direct: [], frames: [], rawFrames: frameUrls, cfBlocked: true });
             return;
           }
           step();
@@ -5691,19 +5698,26 @@
     tzStartVideoSrc(tzVideoCandidates[0]);
   }
 
-  function tzOpenThirdPartyIframe(embedUrl, title) {
-    tzEnsureOverlays();
-    tzHideLoading();
-    tzHideError();
-    tzCurTitle = title || 'Reproduzindo...';
-    tzPlayerMode = 'iframe';
+  var tzIframeCandidates = [];
+  var tzIframeCandIdx = 0;
+
+  function tzLoadIframeAt(idx) {
+    if (!tzIframeCandidates || tzIframeCandidates.length === 0) return;
+    tzIframeCandIdx = (idx + tzIframeCandidates.length) % tzIframeCandidates.length;
+    var embedUrl = tzIframeCandidates[tzIframeCandIdx];
     var media = document.getElementById('rc-tz-player-media');
-    var hudTitle = document.getElementById('rc-tz-hud-title');
     var hudBadge = document.getElementById('rc-tz-hud-badge');
     var hudHint = document.getElementById('rc-tz-hud-hint');
-    if (hudTitle) hudTitle.textContent = tzCurTitle;
-    if (hudBadge) hudBadge.textContent = 'Player Web';
-    if (hudHint) hudHint.textContent = 'Voltar Sair \u2022 Bot\u00e3o Azul Abrir no Navegador';
+    if (hudBadge) {
+      hudBadge.textContent = tzIframeCandidates.length > 1
+        ? ('Player ' + (tzIframeCandIdx + 1) + '/' + tzIframeCandidates.length)
+        : 'Tela Cheia';
+    }
+    if (hudHint) {
+      hudHint.textContent = tzIframeCandidates.length > 1
+        ? '\u25b2/Vermelho Trocar Servidor \u2022 Azul P\u00e1gina do Filme \u2022 Voltar Sair'
+        : 'Voltar Sair \u2022 Bot\u00e3o Azul Abrir P\u00e1gina do Filme';
+    }
     if (media) {
       media.innerHTML = '';
       var ifr = document.createElement('iframe');
@@ -5713,10 +5727,23 @@
       ifr.setAttribute('allow', 'autoplay; fullscreen; encrypted-media');
       media.appendChild(ifr);
     }
+    tzShowHud();
+  }
+
+  function tzOpenThirdPartyIframe(embedUrls, title) {
+    tzEnsureOverlays();
+    tzHideLoading();
+    tzHideError();
+    tzCurTitle = title || 'Reproduzindo...';
+    tzPlayerMode = 'iframe';
+    tzIframeCandidates = Array.isArray(embedUrls) ? embedUrls.slice() : (embedUrls ? [embedUrls] : []);
+    tzIframeCandIdx = 0;
+    var hudTitle = document.getElementById('rc-tz-hud-title');
+    if (hudTitle) hudTitle.textContent = tzCurTitle;
     var overlay = document.getElementById('rc-tz-player-overlay');
     tzSetVisible(overlay, 'block');
     tzPlayerVisible = true;
-    tzShowHud();
+    tzLoadIframeAt(0);
   }
 
   function tzHandleFetchedPage(url, html, res, titleHint, posterHint, mediaTypeHint, seq) {
@@ -5765,7 +5792,7 @@
       }
     }
 
-    // Resolve direct MP4/M3U8 candidates (up to depth 2)
+    // Resolve direct MP4/M3U8 candidates (up to depth 2), falling back directly to #rcPlayer fullscreen iframe
     tzResolvePlayerCandidates(res.finalUrl || url, html, doc, seq, function(resolved) {
       if (seq !== tzReqSeq) return;
       if (resolved.direct && resolved.direct.length > 0) {
@@ -5773,7 +5800,11 @@
         return;
       }
       if (resolved.frames && resolved.frames.length > 0) {
-        tzOpenThirdPartyIframe(resolved.frames[0], pageTitle);
+        tzOpenThirdPartyIframe(resolved.frames, pageTitle);
+        return;
+      }
+      if (resolved.rawFrames && resolved.rawFrames.length > 0) {
+        tzOpenThirdPartyIframe(resolved.rawFrames, pageTitle);
         return;
       }
       if (resolved.cfBlocked) {
@@ -5786,7 +5817,7 @@
       } else {
         tzShowError(
           'Player protegido pelo site',
-          'O RedeCanais bloqueia incorpora\u00e7\u00e3o direta (X-Frame-Options) e n\u00e3o retornou link MP4/M3U8 direto para este t\u00edtulo. Pressione OK em "Abrir p\u00e1gina na tela".',
+          'N\u00e3o foi encontrado player incorporado nesta p\u00e1gina. Pressione OK em "Abrir p\u00e1gina na tela".',
           res.finalUrl || url,
           true
         );
@@ -5864,12 +5895,21 @@
     return origCloseModal ? origCloseModal() : false;
   };
 
-  // Support Color Blue (406) to launch TV browser from third-party iframe mode
+  // Support Red (403) switch server, Yellow (405) TV browser, Blue (406) open movie page directly
   document.addEventListener('keydown', function(ev) {
     var code = ev.keyCode || ev.which;
-    if (tzPlayerVisible && tzPlayerMode === 'iframe' && code === 406) {
-      ev.preventDefault();
-      tzOpenInBrowser(tzCurUrl);
+    if (tzPlayerVisible && tzPlayerMode === 'iframe') {
+      if (code === 403 && tzIframeCandidates.length > 1) {
+        ev.preventDefault();
+        tzLoadIframeAt(tzIframeCandIdx + 1);
+        tzCenterToast('Servidor ' + (tzIframeCandIdx + 1) + '/' + tzIframeCandidates.length, false);
+      } else if (code === 406 && tzCurUrl) {
+        ev.preventDefault();
+        window.location.href = tzRebaseIfDead(tzCurUrl);
+      } else if (code === 405) {
+        ev.preventDefault();
+        tzOpenInBrowser(tzCurUrl);
+      }
     }
   }, true);
 
@@ -5909,6 +5949,9 @@
             if (badge) badge.textContent = tzAspectLabels[tzAspectIdx];
             tzCenterToast('Tela: ' + tzAspectLabels[tzAspectIdx], false);
           }
+        } else if (tzPlayerMode === 'iframe' && dir === 'up' && tzIframeCandidates.length > 1) {
+          tzLoadIframeAt(tzIframeCandIdx + 1);
+          tzCenterToast('Servidor ' + (tzIframeCandIdx + 1) + '/' + tzIframeCandidates.length, false);
         }
         return 'player';
       }
