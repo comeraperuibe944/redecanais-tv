@@ -37,6 +37,7 @@
   var smoothCoalesceTimer = 0;
   var smoothCoalesceTarget = null;
   var lastSmoothFireTs = 0;
+  var tzHomeCamY = 0;
   var currentTvChannelIdx = -1;
   var candCache = null;
   var candCacheTs = 0;
@@ -531,7 +532,60 @@
     return (window.visualViewport && window.visualViewport.height) || window.innerHeight || document.documentElement.clientHeight || 720;
   }
 
+  function tzIsGpuHomeActive() {
+    var de = document.documentElement;
+    return !!(de && de.classList && de.classList.contains('rc-tz-gpu-home') && de.classList.contains('rc-stremio-active'));
+  }
+
+  function tzGetHomeMain() {
+    return document.getElementById('rc-st-main');
+  }
+
+  function tzGetHomeMaxY() {
+    var main = tzGetHomeMain();
+    if (!main) return 0;
+    return Math.max(0, (main.scrollHeight || main.offsetHeight || 0) - getViewportHeight());
+  }
+
+  function tzGetOffsetTopInMain(el, main) {
+    var sum = 0;
+    var node = el;
+    var guard = 0;
+    while (node && node !== main && node !== document.body && guard < 16) {
+      sum += node.offsetTop || 0;
+      node = node.offsetParent;
+      guard++;
+    }
+    return sum;
+  }
+
+  function tzSetHomeCamY(targetY, instant) {
+    var main = tzGetHomeMain();
+    if (!main) return;
+    var maxY = tzGetHomeMaxY();
+    var y = Math.max(0, Math.min(maxY, Math.round(targetY)));
+    tzHomeCamY = y;
+    window.__rcTzCamY = y;
+    nativeTargetY = y;
+    nativeTargetTs = Date.now();
+    scrollInFlight = false;
+    scrollActiveTarget = null;
+    pendingScrollContainer = null;
+    pendingScrollY = null;
+    queuedVertDir = null;
+    if (instant) {
+      var prevTrans = main.style.transition;
+      main.style.transition = 'none';
+      main.style.transform = 'translate3d(0, ' + (-y) + 'px, 0)';
+      try { void main.offsetHeight; } catch (eF) {}
+      main.style.transition = prevTrans || '';
+    } else {
+      main.style.transform = 'translate3d(0, ' + (-y) + 'px, 0)';
+    }
+  }
+
   function getDocScrollTop() {
+    if (tzIsGpuHomeActive()) return tzHomeCamY;
     var se = document.scrollingElement || document.documentElement || document.body;
     return Math.max(
       window.scrollY || 0,
@@ -863,8 +917,10 @@
     pendingScrollContainer = null;
     nativeTargetY = null;
     try {
-      var curTop = getDocScrollTop();
-      window.scrollTo({ top: curTop, left: 0, behavior: 'auto' });
+      if (!tzIsGpuHomeActive()) {
+        var curTop = getDocScrollTop();
+        window.scrollTo({ top: curTop, left: 0, behavior: 'auto' });
+      }
     } catch (eSc) {}
     nativeTargetTs = 0;
     try {
@@ -875,6 +931,7 @@
   }
 
   function getDocMaxScroll() {
+    if (tzIsGpuHomeActive()) return tzGetHomeMaxY();
     var se = document.scrollingElement || document.documentElement || document.body;
     var sh = Math.max(
       se ? (se.scrollHeight || 0) : 0,
@@ -912,6 +969,10 @@
   }
 
   function fireSmoothScroll(container, y) {
+    if (!container && tzIsGpuHomeActive()) {
+      tzSetHomeCamY(y, false);
+      return;
+    }
     var maxS = container ? Math.max(0, container.scrollHeight - container.clientHeight) : getDocMaxScroll();
     var clamped = Math.max(0, Math.min(maxS, Math.round(y)));
     var curPos = container ? container.scrollTop : getDocScrollTop();
@@ -947,6 +1008,10 @@
 
   function animateCameraTo(container, targetY) {
     if (!container && isStremioModalOpen()) {
+      return;
+    }
+    if (!container && tzIsGpuHomeActive()) {
+      tzSetHomeCamY(targetY, false);
       return;
     }
     if (!container && window.AndroidCompat && window.AndroidCompat.smoothScrollTo) {
@@ -1028,29 +1093,45 @@
         && (el.classList.contains('rc-st-card') || el.classList.contains('rc-st-search-pill'));
       if (isStHomeFast) {
         var vhF = getViewportHeight();
-        var curYF = getDocScrollTop();
-        var rF = el.getBoundingClientRect();
-        var elDocTopF = curYF + rF.top;
+        var useGpuCam = tzIsGpuHomeActive();
+        var mainEl = useGpuCam ? tzGetHomeMain() : null;
+        var curYF = useGpuCam ? tzHomeCamY : getDocScrollTop();
+        var elDocTopF;
+        var elH;
+        if (useGpuCam && mainEl) {
+          elDocTopF = tzGetOffsetTopInMain(el, mainEl);
+          elH = el.offsetHeight || 420;
+        } else {
+          var rF = el.getBoundingClientRect();
+          elDocTopF = curYF + rF.top;
+          elH = rF.height;
+        }
+        var centerTarget = elDocTopF - (vhF - elH) / 2;
         if (moveDir === 'up' || moveDir === 'down') {
-          animateCameraTo(null, elDocTopF - (vhF - rF.height) / 2);
+          animateCameraTo(null, centerTarget);
         } else if (moveDir === 'init') {
           if (elDocTopF < vhF) {
             animateCameraTo(null, 0);
-          } else if (rF.top < 0 || rF.bottom > vhF) {
-            animateCameraTo(null, elDocTopF - (vhF - rF.height) / 2);
+          } else if (elDocTopF - curYF < 0 || (elDocTopF + elH) - curYF > vhF) {
+            animateCameraTo(null, centerTarget);
           }
         } else if (moveDir === 'restore') {
-          if (rF.top < 24 || rF.bottom > vhF - 24) {
-            var restY = Math.max(0, Math.round(elDocTopF - (vhF - rF.height) / 2));
-            try { window.scrollTo({ top: restY, left: 0, behavior: 'auto' }); }
-            catch (eRf) { try { window.scrollTo(0, restY); } catch (eRf2) {} }
+          var visTopR = elDocTopF - curYF;
+          if (visTopR < 24 || (visTopR + elH) > vhF - 24) {
+            if (useGpuCam) {
+              tzSetHomeCamY(centerTarget, true);
+            } else {
+              var restY = Math.max(0, Math.round(centerTarget));
+              try { window.scrollTo({ top: restY, left: 0, behavior: 'auto' }); }
+              catch (eRf) { try { window.scrollTo(0, restY); } catch (eRf2) {} }
+            }
           }
         } else {
-          var refYF = (nativeTargetY !== null && (Date.now() - nativeTargetTs) < 600) ? nativeTargetY : curYF;
+          var refYF = useGpuCam ? tzHomeCamY : ((nativeTargetY !== null && (Date.now() - nativeTargetTs) < 600) ? nativeTargetY : curYF);
           var projTopF = elDocTopF - refYF;
           var marginF = Math.min(140, vhF * 0.22);
-          if (projTopF < marginF || (projTopF + rF.height) > vhF - marginF) {
-            animateCameraTo(null, elDocTopF - (vhF - rF.height) / 2);
+          if (projTopF < marginF || (projTopF + elH) > vhF - marginF) {
+            animateCameraTo(null, centerTarget);
           }
         }
         return;
@@ -2736,15 +2817,15 @@
         var idx = sec.__rcCatIdx;
         if (typeof idx !== 'number' || idx < 0) continue;
         var dist = Math.abs(idx - cIdx);
-        if (idx >= cIdx - 2 && idx <= cIdx + 4) {
+        if (idx >= cIdx - 5 && idx <= cIdx + 8) {
           if (sec.__rcParked) stHydrateSection(sec);
-        } else if (dist > 16) {
+        } else if (dist > 18) {
           stVirtualizeSection(sec, idx);
-        } else if (idx < cIdx - 4 || idx > cIdx + 5) {
+        } else if (idx < cIdx - 6 || idx > cIdx + 9) {
           if (!sec.__rcParked) stDehydrateSection(sec);
         }
       }
-    }, 240);
+    }, 180);
   }
 
   window.__rcStremioTrimMemory = function() {
@@ -3065,7 +3146,7 @@
     if (posterUrl) {
       var img = document.createElement('img');
       img.className = 'rc-st-poster';
-      img.decoding = 'async';
+      img.decoding = 'auto';
       // eager on Tizen
       img.setAttribute('data-rc-src', posterUrl);
       if (eagerImg !== false) {
@@ -4380,6 +4461,15 @@
     if (sec && sec.__rcParked && typeof stHydrateSection === 'function') {
       stHydrateSection(sec);
     }
+    if (sec && typeof stHydrateSection === 'function') {
+      var hPrev = sec.previousElementSibling;
+      if (hPrev && hPrev.__rcParked) stHydrateSection(hPrev);
+      var hNext = sec.nextElementSibling;
+      for (var hn = 0; hn < 3 && hNext; hn++) {
+        if (hNext.__rcParked) stHydrateSection(hNext);
+        hNext = hNext.nextElementSibling;
+      }
+    }
     var track = card.closest('.rc-st-row-track');
     if (track) {
       track.__rcLastFocusCard = card;
@@ -4653,8 +4743,8 @@
     if (stRenderQueue.length === 0) return;
     var head = stRenderQueue[0];
     var now = Date.now();
-    if ((now - stLastMoveTs) < 75 && (now - head.enqAt) < 250) {
-      stRenderDrainTimer = setTimeout(stDrainRenderQueue, 75);
+    if ((now - stLastMoveTs) < 40 && (now - head.enqAt) < 120) {
+      stRenderDrainTimer = setTimeout(stDrainRenderQueue, 40);
       return;
     }
     var item = stRenderQueue.shift();
@@ -4736,12 +4826,12 @@
   }
 })();
 
-/* ===== Tizen In-App Episode Picker, TV Channels, Subtitles & Fullscreen Player (OTA v17) ===== */
+/* ===== Tizen In-App Episode Picker, TV Channels, Subtitles & Fullscreen Player (OTA v18) ===== */
 (function() {
   if (window.__rcTzAppInstalled) return;
   window.__rcTzAppInstalled = true;
 
-  var TZ_OTA_VER = 17;
+  var TZ_OTA_VER = 18;
   window.__rcTizenOtaVersion = TZ_OTA_VER;
   var TZ_PRIMARY_ORIGIN = 'https://radar-do-litoral.pages.dev';
   var TZ_FALLBACK_ORIGIN = 'https://www.redecanais.ng';
@@ -4827,15 +4917,17 @@
       };
     }
     if (document.documentElement) {
+      document.documentElement.classList.add('rc-tz-gpu-home');
       document.documentElement.style.overflowX = 'hidden';
-      document.documentElement.style.overflowY = 'auto';
-      document.documentElement.style.height = 'auto';
+      document.documentElement.style.overflowY = 'hidden';
+      document.documentElement.style.height = '100vh';
     }
     if (document.body) {
       document.body.style.overflowX = 'hidden';
-      document.body.style.overflowY = 'auto';
-      document.body.style.height = 'auto';
+      document.body.style.overflowY = 'hidden';
+      document.body.style.height = '100vh';
     }
+    try { window.scrollTo(0, 0); } catch (eZ) {}
     var toDel = [];
     for (var kIdx = 0; kIdx < localStorage.length; kIdx++) {
       var kName = localStorage.key(kIdx);
@@ -4860,6 +4952,12 @@
   function tzInjectStyle() {
     if (document.getElementById('rc-tz-runtime-style')) return;
     var css = '' +
+      'html.rc-tz-gpu-home.rc-stremio-active,html.rc-tz-gpu-home.rc-stremio-active body{overflow:hidden !important;height:100vh !important;background:#0e0c21 !important;}' +
+      'html.rc-tz-gpu-home.rc-stremio-active #rc-stremio-home{position:relative !important;height:100vh !important;min-height:100vh !important;overflow:hidden !important;background:#0e0c21 !important;padding-bottom:0 !important;}' +
+      'html.rc-tz-gpu-home.rc-stremio-active #rc-st-main{position:relative !important;will-change:transform;transform:translate3d(0,0,0);transition:transform 0.22s cubic-bezier(0.22,1,0.36,1);padding-bottom:140px !important;backface-visibility:hidden;-webkit-backface-visibility:hidden;}' +
+      'html.rc-tz-gpu-home.rc-stremio-active .rc-st-section{contain:layout style;}' +
+      'html.rc-tz-gpu-home.rc-stremio-active .rc-st-row-track{contain:layout style;}' +
+      'html.rc-tz-gpu-home.rc-stremio-active .rc-st-poster-wrap,html.rc-tz-gpu-home.rc-stremio-active .rc-st-poster{backface-visibility:hidden;-webkit-backface-visibility:hidden;}' +
       'html.rc-stremio-active body > #rc-tz-loading-overlay,' +
       'html.rc-stremio-active body > #rc-tz-ep-overlay,' +
       'html.rc-stremio-active body > #rc-tz-error-overlay,' +

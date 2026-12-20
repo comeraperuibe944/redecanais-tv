@@ -269,7 +269,7 @@ html.rc-stremio-active body > :not(#rc-stremio-home):not(#rc-st-search-modal):no
 #rc-stremio-home {
   width: 100%;
   min-height: 100vh;
-  background: radial-gradient(ellipse at 50% 0%, #171433 0%, #0e0c21 62%, #0a0918 100%);
+  background: #0e0c21;
   padding-bottom: 48px;
   font-family: "Roboto", "Segoe UI", Arial, sans-serif;
   box-sizing: border-box;
