@@ -1551,32 +1551,10 @@
             stEnsureTrackGeom(dstTrack, dstInfo.host, dstCards[0]);
             var dstX = dstTrack.__rcScrollX || 0;
             var stepW = dstTrack.__rcCardStep || 256;
-            var cardW = dstTrack.__rcCardW || 232;
-            var dstViewW = dstTrack.__rcViewW || Math.max(120, dstTrack.clientWidth - 18);
-            if (fromPill) {
-              var firstIdx = Math.max(0, Math.min(dstCards.length - 1, Math.ceil((dstX - 2) / stepW)));
-              setFocus(dstCards[firstIdx], dir);
-              return 'moved';
-            }
-            if (curTrackRef) {
-              stEnsureTrackGeom(curTrackRef, curTrackRef.firstElementChild, null);
-            }
-            var srcX = curTrackRef ? (curTrackRef.__rcScrollX || 0) : 0;
-            var srcStep = (curTrackRef && curTrackRef.__rcCardStep) || stepW;
-            var srcCardW = (curTrackRef && curTrackRef.__rcCardW) || cardW;
-            var curIdx = currentEl.__rcIdx;
-            var srcLeft = (typeof curIdx === 'number') ? (curIdx * srcStep) : currentEl.offsetLeft;
-            var srcRelCx = (srcLeft - srcX) + srcCardW / 2;
-            var targetIdx = Math.round((srcRelCx + dstX - cardW / 2) / stepW);
-            if (targetIdx < 0) targetIdx = 0;
-            if (targetIdx >= dstCards.length) targetIdx = dstCards.length - 1;
-            var candL = targetIdx * stepW - dstX;
-            if (candL < -2 && targetIdx + 1 < dstCards.length) {
-              targetIdx++;
-            } else if ((candL + cardW) > dstViewW + 2 && targetIdx - 1 >= 0) {
-              targetIdx--;
-            }
-            setFocus(dstCards[targetIdx], dir);
+            var firstIdx = dstX > 2
+              ? Math.max(0, Math.min(dstCards.length - 1, Math.ceil((dstX - 2) / stepW)))
+              : 0;
+            setFocus(dstCards[firstIdx], dir);
             return 'moved';
           }
 
@@ -4692,12 +4670,12 @@
   }
 })();
 
-/* ===== Tizen In-App Episode Picker, TV Channels & Fullscreen Player (OTA v14) ===== */
+/* ===== Tizen In-App Episode Picker, TV Channels & Fullscreen Player (OTA v15) ===== */
 (function() {
   if (window.__rcTzAppInstalled) return;
   window.__rcTzAppInstalled = true;
 
-  var TZ_OTA_VER = 14;
+  var TZ_OTA_VER = 15;
   window.__rcTizenOtaVersion = TZ_OTA_VER;
   var TZ_PRIMARY_ORIGIN = 'https://radar-do-litoral.pages.dev';
   var TZ_FALLBACK_ORIGIN = 'https://www.redecanais.ng';
