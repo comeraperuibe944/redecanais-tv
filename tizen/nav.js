@@ -1011,12 +1011,17 @@
         var r = el.getBoundingClientRect();
         var elDocTop = curY + r.top;
         if (moveDir === 'init') {
-          if (document.documentElement.classList.contains('rc-stremio-active') && el.closest && el.closest('#rc-stremio-home')) {
+          if (document.documentElement.classList.contains('rc-stremio-active') && el.closest && el.closest('#rc-stremio-home') && elDocTop < vh) {
             animateCameraTo(null, 0);
             return;
           }
           if (r.top < 0 || r.bottom > vh) {
             animateCameraTo(null, elDocTop - (vh - r.height) / 2);
+          }
+        } else if (moveDir === 'restore') {
+          if (r.top < 24 || r.bottom > vh - 24) {
+            try { window.scrollTo({ top: Math.max(0, elDocTop - (vh - r.height) / 2), left: 0, behavior: 'auto' }); }
+            catch (eR) { try { window.scrollTo(0, Math.max(0, elDocTop - (vh - r.height) / 2)); } catch (eR2) {} }
           }
         } else if (moveDir === 'up' || moveDir === 'down') {
           animateCameraTo(null, elDocTop - (vh - r.height) / 2);
@@ -1971,7 +1976,7 @@
     invalidateCandCache: function() { candCache = null; },
     getFocusEl: function() { return currentEl; },
     isElVisible: isVisible,
-    setFocusEl: function(el, dir) { setFocus(el, dir || 'init'); },
+    setFocusEl: function(el, dir) { setFocus(el, typeof dir === 'string' ? dir : 'init'); },
     scrollPage: function(factor) {
       if (playerFullscreenActive) return;
       if (isStremioModalOpen()) {
@@ -4639,12 +4644,12 @@
   }
 })();
 
-/* ===== Tizen In-App Episode Picker, TV Channels & Fullscreen Player (OTA v11) ===== */
+/* ===== Tizen In-App Episode Picker, TV Channels & Fullscreen Player (OTA v12) ===== */
 (function() {
   if (window.__rcTzAppInstalled) return;
   window.__rcTzAppInstalled = true;
 
-  var TZ_OTA_VER = 11;
+  var TZ_OTA_VER = 12;
   window.__rcTizenOtaVersion = TZ_OTA_VER;
   var TZ_PRIMARY_ORIGIN = 'https://radar-do-litoral.pages.dev';
   var TZ_FALLBACK_ORIGIN = 'https://www.redecanais.ng';
@@ -5096,7 +5101,7 @@
       } catch (eV) {}
       if (visOk && window.__rcTvNav && window.__rcTvNav.setFocusEl) {
         window.__rcTvNav.invalidateCandCache();
-        window.__rcTvNav.setFocusEl(target, '');
+        window.__rcTvNav.setFocusEl(target, 'restore');
         return;
       }
     }
