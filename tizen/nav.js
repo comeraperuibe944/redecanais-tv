@@ -4167,6 +4167,12 @@
         desc: 'Aumenta os t\u00edtulos dos filmes, fileiras e menus',
         val: stLabelForFont(stSettings.fontScale)
       },
+      (location.protocol === 'file:' ? {
+        key: 'subtitleSize',
+        label: 'Tamanho das Legendas',
+        desc: 'Ajusta o tamanho das legendas exibidas nos filmes e s\u00e9ries',
+        val: (window.__rcTzGetSubSizeLabel ? window.__rcTzGetSubSizeLabel() : 'Grande (34px)')
+      } : null),
       {
         key: 'showImdb',
         label: 'Nota IMDb nos P\u00f4steres',
@@ -4219,6 +4225,7 @@
     var rowsHtml = '<div class="rc-st-set-list">';
     for (var i = 0; i < rows.length; i++) {
       var r = rows[i];
+      if (!r) continue;
       rowsHtml +=
         '<div class="rc-st-set-row" data-rc-st-action="setting-row" data-st-setting="' + r.key + '">' +
           '<div class="rc-st-set-info">' +
@@ -4276,6 +4283,8 @@
       stSettings.fontScale = nextInArray(['sm', 'md', 'lg', 'xl'], stSettings.fontScale);
       stSaveSettings();
       stApplySettings();
+    } else if (key === 'subtitleSize') {
+      if (window.__rcTzCycleSubSize) window.__rcTzCycleSubSize(step);
     } else if (key === 'showImdb') {
       stSettings.showImdb = !stSettings.showImdb;
       stSaveSettings();
@@ -4826,12 +4835,12 @@
   }
 })();
 
-/* ===== Tizen In-App Episode Picker, TV Channels, Subtitles & Fullscreen Player (OTA v21) ===== */
+/* ===== Tizen In-App Episode Picker, TV Channels, Subtitles & Fullscreen Player (OTA v22) ===== */
 (function() {
   if (window.__rcTzAppInstalled) return;
   window.__rcTzAppInstalled = true;
 
-  var TZ_OTA_VER = 21;
+  var TZ_OTA_VER = 22;
   window.__rcTizenOtaVersion = TZ_OTA_VER;
   var TZ_PRIMARY_ORIGIN = 'https://radar-do-litoral.pages.dev';
   var TZ_FALLBACK_ORIGIN = 'https://www.redecanais.ng';
@@ -5946,10 +5955,49 @@
   var tzSubPickerIdx = 0;
   var tzSubImdbCache = {};
   var tzSubImdbKeys = [];
+  var tzSubSizes = [
+    { key: 'xs', label: 'Pequena (24px)', px: 24, padV: 6, padH: 14 },
+    { key: 'sm', label: 'M\u00e9dia (28px)', px: 28, padV: 7, padH: 16 },
+    { key: 'md', label: 'Grande (34px)', px: 34, padV: 8, padH: 18 },
+    { key: 'lg', label: 'Muito Grande (40px)', px: 40, padV: 9, padH: 20 },
+    { key: 'xl', label: 'Extra Grande (46px)', px: 46, padV: 10, padH: 22 }
+  ];
+  var tzSubSizeIdx = 2; // Default: Grande (34px)
   try {
     var savedSubPref = localStorage.getItem('rc_tz_sub_enabled');
     if (savedSubPref === '0') tzSubEnabled = false;
+    var savedSubSize = localStorage.getItem('rc_tz_sub_size');
+    if (savedSubSize) {
+      for (var si = 0; si < tzSubSizes.length; si++) {
+        if (tzSubSizes[si].key === savedSubSize) { tzSubSizeIdx = si; break; }
+      }
+    }
   } catch (eSubP) {}
+
+  function tzApplySubSize() {
+    var cfg = tzSubSizes[tzSubSizeIdx] || tzSubSizes[2];
+    var el = document.getElementById('rc-tz-sub-text');
+    if (el) {
+      el.style.fontSize = cfg.px + 'px';
+      el.style.padding = cfg.padV + 'px ' + cfg.padH + 'px';
+      el.style.lineHeight = '1.38';
+      el.style.borderRadius = '0';
+    }
+  }
+
+  window.__rcTzGetSubSizeLabel = function() {
+    var cfg = tzSubSizes[tzSubSizeIdx] || tzSubSizes[2];
+    return cfg.label;
+  };
+
+  window.__rcTzCycleSubSize = function(step) {
+    var d = step || 1;
+    tzSubSizeIdx = (tzSubSizeIdx + d + tzSubSizes.length) % tzSubSizes.length;
+    var cfg = tzSubSizes[tzSubSizeIdx];
+    try { localStorage.setItem('rc_tz_sub_size', cfg.key); } catch (eSz) {}
+    tzApplySubSize();
+    return cfg;
+  };
 
   function tzSubUpdateBadge() {
     var b = document.getElementById('rc-tz-hud-sub-badge');
@@ -6707,6 +6755,16 @@
       }
     });
     items.push({
+      kind: 'size',
+      label: 'Tamanho: ' + (tzSubSizes[tzSubSizeIdx] || tzSubSizes[2]).label,
+      active: false,
+      onClick: function() {
+        var cfg = window.__rcTzCycleSubSize(1);
+        tzCenterToast('Legenda: ' + cfg.label, false);
+        tzRenderSubPicker();
+      }
+    });
+    items.push({
       label: 'Buscar legendas novamente',
       active: false,
       onClick: function() {
@@ -6751,7 +6809,7 @@
         spL.textContent = it.label;
         var spM = document.createElement('span');
         spM.className = 'rc-tz-sub-p-mark';
-        spM.textContent = it.active ? '\u2713' : '';
+        spM.textContent = it.active ? '\u2713' : (it.kind === 'size' ? '\u25c0\u25b6' : '');
         row.appendChild(spL);
         row.appendChild(spM);
         row.onclick = it.onClick;
@@ -6769,6 +6827,7 @@
     if (!tzPlayerVisible || tzCurType === 'tv' || tzPlayerMode !== 'video') return;
     var el = document.getElementById('rc-tz-sub-picker');
     if (!el) return;
+    tzApplySubSize();
     tzSubPickerIdx = 0;
     tzSubPickerVisible = false;
     tzRenderSubPicker();
@@ -7117,6 +7176,7 @@
     tzShowHud();
     tzStartVideoSrc(tzVideoCandidates[0]);
     if (tzCurType !== 'tv') {
+      tzApplySubSize();
       tzSubStartSearch(false);
     }
   }
@@ -7424,10 +7484,23 @@
       }
       if (tzPlayerVisible && tzSubPickerVisible) {
         tzShowHud();
+        var curSubIt = tzSubPickerItems[tzSubPickerIdx];
         if (dir === 'down') tzFocusSubPicker(tzSubPickerIdx + 1);
         else if (dir === 'up') tzFocusSubPicker(tzSubPickerIdx - 1);
-        else if (dir === 'left') { tzSubOffsetMs -= 500; tzSubCueHint = -1; tzSubUpdateBadge(); tzSubTick(); tzRenderSubPicker(); }
-        else if (dir === 'right') { tzSubOffsetMs += 500; tzSubCueHint = -1; tzSubUpdateBadge(); tzSubTick(); tzRenderSubPicker(); }
+        else if (dir === 'left' || dir === 'right') {
+          var stepDir = dir === 'right' ? 1 : -1;
+          if (curSubIt && curSubIt.kind === 'size') {
+            var cfgSz = window.__rcTzCycleSubSize(stepDir);
+            tzCenterToast('Legenda: ' + cfgSz.label, false);
+            tzRenderSubPicker();
+          } else {
+            tzSubOffsetMs += stepDir * 500;
+            tzSubCueHint = -1;
+            tzSubUpdateBadge();
+            tzSubTick();
+            tzRenderSubPicker();
+          }
+        }
         return 'sub-picker';
       }
       if (tzPlayerVisible) {
