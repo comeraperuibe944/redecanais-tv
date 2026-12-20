@@ -41,12 +41,6 @@
   var lastCleanupTs = 0;
   var stGeomEpoch = 1;
   var stLastMoveTs = 0;
-  var tzCamRaf = 0;
-  var tzCamStartY = 0;
-  var tzCamTargetY = 0;
-  var tzCamStartTs = 0;
-  var tzCamDur = 140;
-  var tzHydrateTimer = 0;
 
   try {
     window.addEventListener('touchstart', function() { cancelCamera(); }, { passive: true });
@@ -849,58 +843,7 @@
     return JSON.stringify({ ok: true, index: nextIdx + 1, total: channels.length, name: ch.name || '' });
   }
 
-  function tzStopCamRaf() {
-    if (tzCamRaf) {
-      try { cancelAnimationFrame(tzCamRaf); } catch (eR) {}
-      tzCamRaf = 0;
-    }
-  }
-
-  function tzCamStep(now) {
-    if (!tzCamRaf) return;
-    var ts = (typeof now === 'number' && now > 0) ? now : Date.now();
-    if (!tzCamStartTs) tzCamStartTs = ts - 16;
-    var elapsed = ts - tzCamStartTs;
-    var t = tzCamDur > 0 ? Math.min(1, Math.max(0, elapsed / tzCamDur)) : 1;
-    var inv = 1 - t;
-    var ease = 1 - (inv * inv * inv);
-    var nextY = Math.round(tzCamStartY + (tzCamTargetY - tzCamStartY) * ease);
-    try { window.scrollTo(0, nextY); } catch (eS) {}
-    if (t < 1) {
-      tzCamRaf = requestAnimationFrame(tzCamStep);
-    } else {
-      tzCamRaf = 0;
-      scrollActiveTarget = null;
-    }
-  }
-
-  function tzStartWindowCamera(targetY) {
-    var maxS = getDocMaxScroll();
-    var clamped = Math.max(0, Math.min(maxS, Math.round(targetY)));
-    var curY = getDocScrollTop();
-    var dist = Math.abs(clamped - curY);
-    nativeTargetY = clamped;
-    nativeTargetTs = Date.now();
-    if (dist <= 3) {
-      tzStopCamRaf();
-      scrollActiveTarget = null;
-      return;
-    }
-    tzCamStartY = curY;
-    tzCamTargetY = clamped;
-    tzCamStartTs = 0;
-    tzCamDur = Math.min(175, Math.max(105, Math.round(dist * 0.14 + 90)));
-    scrollActiveTarget = clamped;
-    if (!tzCamRaf && typeof requestAnimationFrame === 'function') {
-      tzCamRaf = requestAnimationFrame(tzCamStep);
-    } else if (typeof requestAnimationFrame !== 'function') {
-      try { window.scrollTo(0, clamped); } catch (eW) {}
-      scrollActiveTarget = null;
-    }
-  }
-
   function cancelCamera() {
-    tzStopCamRaf();
     if (scrollFlightTimer) {
       clearTimeout(scrollFlightTimer);
       scrollFlightTimer = 0;
@@ -961,13 +904,9 @@
   }
 
   function fireSmoothScroll(container, y) {
-    if (!container) {
-      tzStartWindowCamera(y);
-      return;
-    }
-    var maxS = Math.max(0, container.scrollHeight - container.clientHeight);
+    var maxS = container ? Math.max(0, container.scrollHeight - container.clientHeight) : getDocMaxScroll();
     var clamped = Math.max(0, Math.min(maxS, Math.round(y)));
-    var curPos = container.scrollTop;
+    var curPos = container ? container.scrollTop : getDocScrollTop();
     var dist = Math.abs(clamped - curPos);
     if (dist <= 4) {
       scrollInFlight = false;
@@ -977,11 +916,16 @@
     scrollInFlight = true;
     scrollActiveTarget = clamped;
     if (scrollFlightTimer) { clearTimeout(scrollFlightTimer); }
-    var safeMs = Math.min(450, Math.max(180, Math.round(dist * 0.35 + 150)));
+    var safeMs = Math.min(600, Math.max(260, Math.round(dist * 0.5 + 220)));
     scrollFlightTimer = setTimeout(onScrollFlightDone, safeMs);
-    try { container.addEventListener('scrollend', onScrollFlightDone, { once: true, passive: true }); } catch (eEv) {}
-    try { container.scrollTo({ top: clamped, behavior: 'smooth' }); }
-    catch (eC) { container.scrollTop = clamped; onScrollFlightDone(); }
+    if (container) {
+      try { container.addEventListener('scrollend', onScrollFlightDone, { once: true, passive: true }); } catch (eEv) {}
+      try { container.scrollTo({ top: clamped, behavior: 'smooth' }); }
+      catch (eC) { container.scrollTop = clamped; onScrollFlightDone(); }
+      return;
+    }
+    try { window.scrollTo({ top: clamped, left: 0, behavior: 'smooth' }); }
+    catch (eW) { try { window.scrollTo(0, clamped); } catch (eW2) {} onScrollFlightDone(); }
   }
 
   function isStremioModalOpen() {
@@ -1013,10 +957,18 @@
       return;
     }
     if (!container) {
+      var maxW = getDocMaxScroll();
+      var clampedW = Math.max(0, Math.min(maxW, Math.round(targetY)));
       scrollInFlight = false;
+      scrollActiveTarget = null;
       pendingScrollContainer = null;
       pendingScrollY = null;
-      tzStartWindowCamera(targetY);
+      queuedVertDir = null;
+      nativeTargetY = clampedW;
+      nativeTargetTs = Date.now();
+      if (Math.abs(clampedW - getDocScrollTop()) <= 4) return;
+      try { window.scrollTo({ top: clampedW, left: 0, behavior: 'smooth' }); }
+      catch (eW) { try { window.scrollTo(0, clampedW); } catch (eW2) {} }
       return;
     }
     if (scrollInFlight) {
@@ -1033,7 +985,6 @@
     if (!el || !el.isConnected) return;
     if (el.closest && el.closest('#rc-st-rail')) return;
     try {
-      // Fast-path for Stremio Home cards & search pill: skip 7x getComputedStyle ancestor walk in findScrollParent()
       var isStHomeFast = document.documentElement.classList.contains('rc-stremio-active')
         && el.classList
         && (el.classList.contains('rc-st-card') || el.classList.contains('rc-st-search-pill'));
@@ -1052,7 +1003,6 @@
           }
         } else if (moveDir === 'restore') {
           if (rF.top < 24 || rF.bottom > vhF - 24) {
-            tzStopCamRaf();
             var restY = Math.max(0, Math.round(elDocTopF - (vhF - rF.height) / 2));
             try { window.scrollTo({ top: restY, left: 0, behavior: 'auto' }); }
             catch (eRf) { try { window.scrollTo(0, restY); } catch (eRf2) {} }
@@ -1118,7 +1068,6 @@
           }
         } else if (moveDir === 'restore') {
           if (r.top < 24 || r.bottom > vh - 24) {
-            tzStopCamRaf();
             try { window.scrollTo({ top: Math.max(0, elDocTop - (vh - r.height) / 2), left: 0, behavior: 'auto' }); }
             catch (eR) { try { window.scrollTo(0, Math.max(0, elDocTop - (vh - r.height) / 2)); } catch (eR2) {} }
           }
@@ -1146,7 +1095,7 @@
     }
     window.__rcScrollGuardTimer = setTimeout(function() {
       window.__rcScrollGuardTimer = null;
-      if (tzCamRaf || scrollInFlight || pendingScrollY !== null || (nativeTargetY !== null && (Date.now() - nativeTargetTs) < 650) || !currentEl || !currentEl.isConnected || playerFullscreenActive || isStremioModalOpen() || (currentEl.closest && currentEl.closest('.rc-st-modal-backdrop, #rc-st-rail, #myNavmenu'))) return;
+      if (scrollInFlight || pendingScrollY !== null || (nativeTargetY !== null && (Date.now() - nativeTargetTs) < 650) || !currentEl || !currentEl.isConnected || playerFullscreenActive || isStremioModalOpen() || (currentEl.closest && currentEl.closest('.rc-st-modal-backdrop, #rc-st-rail, #myNavmenu'))) return;
       try {
         var vh2 = getViewportHeight();
         var r2 = currentEl.getBoundingClientRect();
@@ -2779,7 +2728,7 @@
           if (!sec.__rcParked) stDehydrateSection(sec);
         }
       }
-    }, 340);
+    }, 240);
   }
 
   window.__rcStremioTrimMemory = function() {
@@ -2854,14 +2803,6 @@
 
   function stScheduleEnsureRows(nearCatIdx) {
     stPendingEnsureIdx = Math.max(0, nearCatIdx || 0);
-    if (stPendingEnsureIdx + 4 >= stMountedCount) {
-      stMountRowsUpTo(stPendingEnsureIdx + 10);
-    }
-    for (var pre = stPendingEnsureIdx; pre < stPendingEnsureIdx + 6 && pre < ST_CATALOGS.length; pre++) {
-      if (!stCatalogFetched[ST_CATALOGS[pre].id]) {
-        stRequestCatalogIndex(pre);
-      }
-    }
     if (stEnsureTimer) {
       clearTimeout(stEnsureTimer);
     }
@@ -2870,7 +2811,7 @@
       if (window.__rcStremioEnsureRows) {
         window.__rcStremioEnsureRows(stPendingEnsureIdx);
       }
-    }, 180);
+    }, 55);
   }
 
   window.__rcStremioEnsureRows = function(nearCatIdx) {
@@ -4427,17 +4368,7 @@
       var cardRight = cardLeft + cardWidth;
 
       if (typeof idx === 'number' && typeof stHydrateRowRange === 'function') {
-        if (moveDir === 'up' || moveDir === 'down') {
-          if (tzHydrateTimer) clearTimeout(tzHydrateTimer);
-          var hTrack = track;
-          var hIdx = idx;
-          tzHydrateTimer = setTimeout(function() {
-            tzHydrateTimer = 0;
-            stHydrateRowRange(hTrack, hIdx - 1, hIdx + 6, true);
-          }, 90);
-        } else {
-          stHydrateRowRange(track, idx - 1, idx + 6, true);
-        }
+        stHydrateRowRange(track, idx - 1, idx + 6, true);
       }
 
       var relLeft = cardLeft - curX;
@@ -4678,8 +4609,8 @@
     if (stRenderQueue.length === 0) return;
     var head = stRenderQueue[0];
     var now = Date.now();
-    if ((tzCamRaf || (now - stLastMoveTs) < 180) && (now - head.enqAt) < 420) {
-      stRenderDrainTimer = setTimeout(stDrainRenderQueue, 90);
+    if ((now - stLastMoveTs) < 75 && (now - head.enqAt) < 250) {
+      stRenderDrainTimer = setTimeout(stDrainRenderQueue, 75);
       return;
     }
     var item = stRenderQueue.shift();
@@ -4761,12 +4692,12 @@
   }
 })();
 
-/* ===== Tizen In-App Episode Picker, TV Channels & Fullscreen Player (OTA v13) ===== */
+/* ===== Tizen In-App Episode Picker, TV Channels & Fullscreen Player (OTA v14) ===== */
 (function() {
   if (window.__rcTzAppInstalled) return;
   window.__rcTzAppInstalled = true;
 
-  var TZ_OTA_VER = 13;
+  var TZ_OTA_VER = 14;
   window.__rcTizenOtaVersion = TZ_OTA_VER;
   var TZ_PRIMARY_ORIGIN = 'https://radar-do-litoral.pages.dev';
   var TZ_FALLBACK_ORIGIN = 'https://www.redecanais.ng';
@@ -4885,7 +4816,6 @@
   function tzInjectStyle() {
     if (document.getElementById('rc-tz-runtime-style')) return;
     var css = '' +
-      '#rc-stremio-home .rc-st-section,#rc-stremio-home .rc-st-row-track,#rc-stremio-home .rc-st-card{contain:layout style;}' +
       'html.rc-stremio-active body > #rc-tz-loading-overlay,' +
       'html.rc-stremio-active body > #rc-tz-ep-overlay,' +
       'html.rc-stremio-active body > #rc-tz-error-overlay,' +
