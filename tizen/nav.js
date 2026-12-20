@@ -3511,22 +3511,54 @@
     } catch (e) {}
   }
 
-  function stIsCfBlock(status, body) {
-    if (status === 403 || status === 503 || status === 0) return true;
-    var low = String(body || '').toLowerCase();
-    if (low.indexOf('cf-mitigated') !== -1 || low.indexOf('just a moment') !== -1 ||
-        low.indexOf('attention required') !== -1 || low.indexOf('challenges.cloudflare.com') !== -1) {
+  function stHasCfTitleOrMarker(html) {
+    var low = String(html || '').toLowerCase();
+    if (low.indexOf('cf-mitigated') !== -1 ||
+        low.indexOf('challenges.cloudflare.com') !== -1 ||
+        low.indexOf('/cdn-cgi/challenge-platform') !== -1 ||
+        low.indexOf('_cf_chl_opt') !== -1) {
       return true;
+    }
+    var tm = low.match(/<title[^>]*>([\s\S]{0,160}?)<\/title>/i);
+    if (tm && tm[1]) {
+      var t = tm[1];
+      if (t.indexOf('just a moment') !== -1 ||
+          t.indexOf('um momento') !== -1 ||
+          t.indexOf('attention required') !== -1 ||
+          t.indexOf('checking your browser') !== -1 ||
+          t.indexOf('verificando se voc\u00ea \u00e9 humano') !== -1) {
+        return true;
+      }
     }
     return false;
   }
 
+  function stIsCfBlock(status, body) {
+    if (stHasCfTitleOrMarker(body)) return true;
+    if ((status === 403 || status === 503) && String(body || '').length < 12000) return true;
+    return false;
+  }
+
+  function stRecordXhrFail(status, body, kind) {
+    window.__rcLastSearchBlocked = true;
+    window.__rcLastSearchStatus = status || 0;
+    if (kind === 'timeout') {
+      window.__rcLastSearchKind = 'timeout';
+    } else if (stIsCfBlock(status, body)) {
+      window.__rcLastSearchKind = 'cf';
+    } else if (!status) {
+      window.__rcLastSearchKind = 'cors';
+    } else {
+      window.__rcLastSearchKind = 'http';
+    }
+  }
+
   function stXhrGet(url, cb) {
     var settled = false;
-    function done(body) {
+    function done(body, meta) {
       if (settled) return;
       settled = true;
-      cb(body);
+      cb(body, meta || { ok: false, status: 0 });
     }
     try {
       var xhr = new XMLHttpRequest();
@@ -3534,35 +3566,35 @@
       xhr.timeout = 10000;
       xhr.onreadystatechange = function() {
         if (xhr.readyState === 4) {
+          var body = xhr.responseText || '';
           if (xhr.status >= 200 && xhr.status < 300) {
-            var body = xhr.responseText || '';
             if (stIsCfBlock(xhr.status, body)) {
-              window.__rcLastSearchBlocked = true;
-              done('');
+              stRecordXhrFail(xhr.status, body, 'cf');
+              done('', { ok: false, status: xhr.status, cf: true });
               return;
             }
             stNoteXhrMirror(xhr);
-            done(body);
+            done(body, { ok: true, status: xhr.status, cf: false });
           } else {
             if (xhr.status === 403 || xhr.status === 503 || xhr.status === 0) {
-              window.__rcLastSearchBlocked = true;
+              stRecordXhrFail(xhr.status, body, '');
             }
-            done('');
+            done('', { ok: false, status: xhr.status || 0, cf: stIsCfBlock(xhr.status, body) });
           }
         }
       };
-      xhr.onerror = function() { window.__rcLastSearchBlocked = true; done(''); };
-      xhr.ontimeout = function() { window.__rcLastSearchBlocked = true; done(''); };
+      xhr.onerror = function() { stRecordXhrFail(0, '', 'cors'); done('', { ok: false, status: 0, cf: false }); };
+      xhr.ontimeout = function() { stRecordXhrFail(0, '', 'timeout'); done('', { ok: false, status: 0, cf: false, timeout: true }); };
       xhr.send();
-    } catch (e) { window.__rcLastSearchBlocked = true; done(''); }
+    } catch (e) { stRecordXhrFail(0, '', 'cors'); done('', { ok: false, status: 0, cf: false }); }
   }
 
   function stXhrPostForm(url, formBody, cb) {
     var settled = false;
-    function done(body) {
+    function done(body, meta) {
       if (settled) return;
       settled = true;
-      cb(body);
+      cb(body, meta || { ok: false, status: 0 });
     }
     try {
       var xhr = new XMLHttpRequest();
@@ -3571,27 +3603,27 @@
       xhr.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded; charset=UTF-8');
       xhr.onreadystatechange = function() {
         if (xhr.readyState === 4) {
+          var body = xhr.responseText || '';
           if (xhr.status >= 200 && xhr.status < 300) {
-            var body = xhr.responseText || '';
             if (stIsCfBlock(xhr.status, body)) {
-              window.__rcLastSearchBlocked = true;
-              done('');
+              stRecordXhrFail(xhr.status, body, 'cf');
+              done('', { ok: false, status: xhr.status, cf: true });
               return;
             }
             stNoteXhrMirror(xhr);
-            done(body);
+            done(body, { ok: true, status: xhr.status, cf: false });
           } else {
             if (xhr.status === 403 || xhr.status === 503 || xhr.status === 0) {
-              window.__rcLastSearchBlocked = true;
+              stRecordXhrFail(xhr.status, body, '');
             }
-            done('');
+            done('', { ok: false, status: xhr.status || 0, cf: stIsCfBlock(xhr.status, body) });
           }
         }
       };
-      xhr.onerror = function() { window.__rcLastSearchBlocked = true; done(''); };
-      xhr.ontimeout = function() { window.__rcLastSearchBlocked = true; done(''); };
+      xhr.onerror = function() { stRecordXhrFail(0, '', 'cors'); done('', { ok: false, status: 0, cf: false }); };
+      xhr.ontimeout = function() { stRecordXhrFail(0, '', 'timeout'); done('', { ok: false, status: 0, cf: false, timeout: true }); };
       xhr.send(formBody);
-    } catch (e) { window.__rcLastSearchBlocked = true; done(''); }
+    } catch (e) { stRecordXhrFail(0, '', 'cors'); done('', { ok: false, status: 0, cf: false }); }
   }
 
   function stScoreCandidate(resTitle, resUrl, targetNorm, yearHint, preferType) {
@@ -3665,8 +3697,8 @@
       listHtml += '</div>';
     }
     var extraBtn = browserUrl
-      ? '<button type="button" class="rc-st-btn" style="margin-right:10px;" data-rc-st-action="open-url-browser" data-st-url="' + stEscapeHtml(browserUrl) + '">Abrir no Navegador da TV</button>' +
-        '<button type="button" class="rc-st-btn" style="margin-right:10px;" data-rc-st-action="open-url-direct" data-st-url="' + stEscapeHtml(browserUrl) + '">Abrir p\u00e1gina na tela</button>'
+      ? '<button type="button" class="rc-st-btn rc-st-btn-primary" style="margin-right:10px;" data-rc-st-action="open-url-direct" data-st-url="' + stEscapeHtml(browserUrl) + '">Abrir p\u00e1gina na tela</button>' +
+        '<button type="button" class="rc-st-btn" style="margin-right:10px;" data-rc-st-action="open-url-browser" data-st-url="' + stEscapeHtml(browserUrl) + '">Abrir no Navegador da TV</button>'
       : '';
     modal.innerHTML =
       '<div class="rc-st-modal-box">' +
@@ -3675,7 +3707,7 @@
         listHtml +
         '<div class="rc-st-modal-actions" style="margin-top:12px;">' +
           extraBtn +
-          '<button type="button" class="rc-st-btn rc-st-btn-primary" data-rc-st-action="close-picker">Fechar</button>' +
+          '<button type="button" class="rc-st-btn' + (browserUrl ? '' : ' rc-st-btn-primary') + '" data-rc-st-action="close-picker">Fechar</button>' +
         '</div>' +
       '</div>';
     modal.style.display = 'flex';
@@ -3687,6 +3719,8 @@
   function stResolveAndPlay(title, type, posterHint, yearHint, autoJumpSingle, mediaIdHint) {
     var seq = ++stResolveSeq;
     window.__rcLastSearchBlocked = false;
+    window.__rcLastSearchStatus = 0;
+    window.__rcLastSearchKind = '';
     try {
       if (window.AndroidCompat && window.AndroidCompat.setPendingWatchMetaEx) {
         window.AndroidCompat.setPendingWatchMetaEx(title || '', posterHint || '', mediaIdHint || '', type || '', yearHint || '');
@@ -3709,7 +3743,17 @@
         var searchFallbackUrl = rcOrigin() + '/search.php?keywords=' + encodeURIComponent(queries[0] || title || '');
         var notFoundMsg;
         if (window.__rcLastSearchBlocked) {
-          notFoundMsg = 'O RedeCanais bloqueou a busca direta (verifica\u00e7\u00e3o Cloudflare ou sem conex\u00e3o). Voc\u00ea pode abrir a busca direto no Navegador da TV.';
+          var kind = window.__rcLastSearchKind || '';
+          var stCode = window.__rcLastSearchStatus || 0;
+          if (kind === 'cf') {
+            notFoundMsg = 'O RedeCanais pediu verifica\u00e7\u00e3o do servidor (HTTP ' + (stCode || 403) + ') para a busca direta. Pressione OK para abrir a p\u00e1gina na tela.';
+          } else if (kind === 'timeout') {
+            notFoundMsg = 'A busca direta demorou demais para responder. Pressione OK para abrir a p\u00e1gina na tela.';
+          } else if (kind === 'cors' || stCode === 0) {
+            notFoundMsg = 'A busca em segundo plano foi bloqueada pelo navegador da TV (CORS / status 0), mas o site funciona normalmente na tela. Pressione OK para abrir.';
+          } else {
+            notFoundMsg = 'A busca direta falhou (HTTP ' + stCode + '). Pressione OK para abrir a p\u00e1gina diretamente na tela.';
+          }
         } else {
           notFoundMsg = (type === 'series')
             ? 'Esta s\u00e9rie ainda n\u00e3o foi lan\u00e7ada nos streamings, n\u00e3o \u00e9 poss\u00edvel assistir no momento.'
@@ -3777,14 +3821,25 @@
         });
         return;
       }
-      var q = String(queries[idx] || '').trim().toLowerCase();
-      stXhrPostForm(rcOrigin() + '/ajax_search.php', 'queryString=' + encodeURIComponent(q), function(html) {
+      var q = String(queries[idx] || '').trim().toLowerCase().replace(/\s+/g, ' ');
+      stXhrGet(rcOrigin() + '/ajax_search.php?queryString=' + encodeURIComponent(q), function(html, meta) {
         var parsed = stParseRedeCanaisSearchHtml(html, false);
         if (parsed.length > 0) {
           finalizeResults(parsed);
-        } else {
-          tryQueryAt(idx + 1);
+          return;
         }
+        if (meta && meta.ok) {
+          stXhrPostForm(rcOrigin() + '/ajax_search.php', 'queryString=' + encodeURIComponent(q), function(htmlPost) {
+            var parsedPost = stParseRedeCanaisSearchHtml(htmlPost, false);
+            if (parsedPost.length > 0) {
+              finalizeResults(parsedPost);
+            } else {
+              tryQueryAt(idx + 1);
+            }
+          });
+          return;
+        }
+        tryQueryAt(idx + 1);
       });
     }
 
@@ -4528,12 +4583,12 @@
   }
 })();
 
-/* ===== Tizen In-App Episode Picker, TV Channels & Fullscreen Player (OTA v5) ===== */
+/* ===== Tizen In-App Episode Picker, TV Channels & Fullscreen Player (OTA v6) ===== */
 (function() {
   if (window.__rcTzAppInstalled) return;
   window.__rcTzAppInstalled = true;
 
-  var TZ_OTA_VER = 5;
+  var TZ_OTA_VER = 6;
   var TZ_DEFAULT_ORIGIN = 'https://www.redecanais.ng';
   var TZ_DEAD_HOSTS = [
     'redecanais.ge', 'redecanais.bi', 'redecanais.to', 'redecanais.la',
@@ -4897,14 +4952,14 @@
       row.innerHTML = '';
       if (targetUrl) {
         tzErrBtns.push({
-          label: 'Abrir no Navegador da TV',
-          onClick: function() { tzOpenInBrowser(targetUrl); }
-        });
-        tzErrBtns.push({
           label: 'Abrir p\u00e1gina na tela',
           onClick: function() {
             window.location.href = tzRebaseIfDead(targetUrl);
           }
+        });
+        tzErrBtns.push({
+          label: 'Abrir no Navegador da TV',
+          onClick: function() { tzOpenInBrowser(targetUrl); }
         });
       }
       if (allowRetry && tzLastOpenUrl) {
@@ -5007,19 +5062,30 @@
   }
 
   function tzIsCfHtml(status, html, finalUrl) {
-    if (status === 403 || status === 503) return true;
     var lowUrl = String(finalUrl || '').toLowerCase();
     if (lowUrl.indexOf('/cdn-cgi/challenge') !== -1 || lowUrl.indexOf('__cf_chl_') !== -1 ||
         lowUrl.indexOf('challenges.cloudflare.com') !== -1 || lowUrl.indexOf('regbu.com') !== -1) {
       return true;
     }
     var low = String(html || '').toLowerCase();
-    if (low.indexOf('cf-mitigated') !== -1 || low.indexOf('just a moment') !== -1 ||
-        low.indexOf('um momento') !== -1 || low.indexOf('attention required') !== -1 ||
-        low.indexOf('checking your browser') !== -1 || low.indexOf('challenges.cloudflare.com') !== -1 ||
-        low.indexOf('verificando se voc\u00ea \u00e9 humano') !== -1) {
+    if (low.indexOf('cf-mitigated') !== -1 ||
+        low.indexOf('challenges.cloudflare.com') !== -1 ||
+        low.indexOf('/cdn-cgi/challenge-platform') !== -1 ||
+        low.indexOf('_cf_chl_opt') !== -1) {
       return true;
     }
+    var tm = low.match(/<title[^>]*>([\s\S]{0,160}?)<\/title>/i);
+    if (tm && tm[1]) {
+      var t = tm[1];
+      if (t.indexOf('just a moment') !== -1 ||
+          t.indexOf('um momento') !== -1 ||
+          t.indexOf('attention required') !== -1 ||
+          t.indexOf('checking your browser') !== -1 ||
+          t.indexOf('verificando se voc\u00ea \u00e9 humano') !== -1) {
+        return true;
+      }
+    }
+    if ((status === 403 || status === 503) && low.length < 12000) return true;
     return false;
   }
 
@@ -5590,15 +5656,15 @@
     if (!res.ok || !html) {
       if (res.cf) {
         tzShowError(
-          'Verifica\u00e7\u00e3o Cloudflare',
-          'O RedeCanais pediu verifica\u00e7\u00e3o anti-bot antes de liberar este v\u00eddeo. Abra no Navegador da TV para assistir normalmente.',
+          'Acesso direto recusado (HTTP ' + (res.status || 403) + ')',
+          'O servidor recusou a leitura em segundo plano deste v\u00eddeo. Pressione OK em "Abrir p\u00e1gina na tela" para assistir diretamente.',
           res.finalUrl || url,
           true
         );
       } else {
         tzShowError(
-          'Erro de conex\u00e3o',
-          'N\u00e3o foi poss\u00edvel carregar a p\u00e1gina (' + (res.err || 'sem resposta') + '). Verifique sua internet ou abra no Navegador da TV.',
+          'N\u00e3o carregou em segundo plano',
+          'N\u00e3o foi poss\u00edvel ler a p\u00e1gina dentro do player interno (' + (res.err || 'status 0 / CORS') + '). Pressione OK em "Abrir p\u00e1gina na tela".',
           res.finalUrl || url,
           true
         );
@@ -5644,15 +5710,15 @@
       }
       if (resolved.cfBlocked) {
         tzShowError(
-          'Verifica\u00e7\u00e3o Cloudflare',
-          'O servidor do v\u00eddeo pediu verifica\u00e7\u00e3o anti-bot. Abra no Navegador da TV para assistir.',
+          'Player interno indispon\u00edvel',
+          'O servidor do v\u00eddeo recusou a leitura em segundo plano. Pressione OK em "Abrir p\u00e1gina na tela" para assistir.',
           res.finalUrl || url,
           true
         );
       } else {
         tzShowError(
           'Player protegido pelo site',
-          'O RedeCanais bloqueia incorpora\u00e7\u00e3o direta (X-Frame-Options) e n\u00e3o retornou link MP4/M3U8 direto para este t\u00edtulo. Clique em Abrir no Navegador da TV para assistir em tela cheia.',
+          'O RedeCanais bloqueia incorpora\u00e7\u00e3o direta (X-Frame-Options) e n\u00e3o retornou link MP4/M3U8 direto para este t\u00edtulo. Pressione OK em "Abrir p\u00e1gina na tela".',
           res.finalUrl || url,
           true
         );
