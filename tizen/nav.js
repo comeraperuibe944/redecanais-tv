@@ -34,6 +34,9 @@
   var queuedVertDir = null;
   var nativeTargetY = null;
   var nativeTargetTs = 0;
+  var smoothCoalesceTimer = 0;
+  var smoothCoalesceTarget = null;
+  var lastSmoothFireTs = 0;
   var currentTvChannelIdx = -1;
   var candCache = null;
   var candCacheTs = 0;
@@ -844,6 +847,11 @@
   }
 
   function cancelCamera() {
+    if (smoothCoalesceTimer) {
+      clearTimeout(smoothCoalesceTimer);
+      smoothCoalesceTimer = 0;
+    }
+    smoothCoalesceTarget = null;
     if (scrollFlightTimer) {
       clearTimeout(scrollFlightTimer);
       scrollFlightTimer = 0;
@@ -966,9 +974,39 @@
       queuedVertDir = null;
       nativeTargetY = clampedW;
       nativeTargetTs = Date.now();
-      if (Math.abs(clampedW - getDocScrollTop()) <= 4) return;
-      try { window.scrollTo({ top: clampedW, left: 0, behavior: 'smooth' }); }
-      catch (eW) { try { window.scrollTo(0, clampedW); } catch (eW2) {} }
+      if (Math.abs(clampedW - getDocScrollTop()) <= 4) {
+        if (smoothCoalesceTimer) { clearTimeout(smoothCoalesceTimer); smoothCoalesceTimer = 0; }
+        smoothCoalesceTarget = null;
+        return;
+      }
+      var nowTs = Date.now();
+      smoothCoalesceTarget = clampedW;
+      if (smoothCoalesceTimer) {
+        clearTimeout(smoothCoalesceTimer);
+        smoothCoalesceTimer = 0;
+      }
+      if ((nowTs - lastSmoothFireTs) >= 260) {
+        lastSmoothFireTs = nowTs;
+        smoothCoalesceTarget = null;
+        try { window.scrollTo({ top: clampedW, left: 0, behavior: 'smooth' }); }
+        catch (eW) { try { window.scrollTo(0, clampedW); } catch (eW2) {} }
+      } else {
+        smoothCoalesceTimer = setTimeout(function() {
+          smoothCoalesceTimer = 0;
+          if (smoothCoalesceTarget === null || isStremioModalOpen() || playerFullscreenActive) {
+            smoothCoalesceTarget = null;
+            return;
+          }
+          var destY = Math.max(0, Math.min(getDocMaxScroll(), smoothCoalesceTarget));
+          smoothCoalesceTarget = null;
+          lastSmoothFireTs = Date.now();
+          nativeTargetY = destY;
+          nativeTargetTs = lastSmoothFireTs;
+          if (Math.abs(destY - getDocScrollTop()) <= 4) return;
+          try { window.scrollTo({ top: destY, left: 0, behavior: 'smooth' }); }
+          catch (eW3) { try { window.scrollTo(0, destY); } catch (eW4) {} }
+        }, 140);
+      }
       return;
     }
     if (scrollInFlight) {
@@ -4670,12 +4708,12 @@
   }
 })();
 
-/* ===== Tizen In-App Episode Picker, TV Channels & Fullscreen Player (OTA v15) ===== */
+/* ===== Tizen In-App Episode Picker, TV Channels & Fullscreen Player (OTA v16) ===== */
 (function() {
   if (window.__rcTzAppInstalled) return;
   window.__rcTzAppInstalled = true;
 
-  var TZ_OTA_VER = 15;
+  var TZ_OTA_VER = 16;
   window.__rcTizenOtaVersion = TZ_OTA_VER;
   var TZ_PRIMARY_ORIGIN = 'https://radar-do-litoral.pages.dev';
   var TZ_FALLBACK_ORIGIN = 'https://www.redecanais.ng';
