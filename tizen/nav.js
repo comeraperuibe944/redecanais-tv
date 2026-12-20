@@ -3567,19 +3567,22 @@
       xhr.onreadystatechange = function() {
         if (xhr.readyState === 4) {
           var body = xhr.responseText || '';
-          if (xhr.status >= 200 && xhr.status < 300) {
-            if (stIsCfBlock(xhr.status, body)) {
-              stRecordXhrFail(xhr.status, body, 'cf');
-              done('', { ok: false, status: xhr.status, cf: true });
-              return;
-            }
+          var cf = stIsCfBlock(xhr.status, body);
+          var hasRcHtml = !cf && body.length > 40 && (
+            body.indexOf('thumbnail') !== -1 ||
+            body.indexOf('pm-video') !== -1 ||
+            body.indexOf('<li') !== -1 ||
+            body.indexOf('.html"') !== -1 ||
+            body.indexOf(".html'") !== -1
+          );
+          if (!cf && ((xhr.status >= 200 && xhr.status < 300) || (xhr.status >= 500 && xhr.status < 600 && hasRcHtml))) {
             stNoteXhrMirror(xhr);
             done(body, { ok: true, status: xhr.status, cf: false });
           } else {
-            if (xhr.status === 403 || xhr.status === 503 || xhr.status === 0) {
-              stRecordXhrFail(xhr.status, body, '');
+            if (cf || xhr.status === 403 || xhr.status === 503 || xhr.status === 0 || xhr.status >= 500) {
+              stRecordXhrFail(xhr.status, body, cf ? 'cf' : '');
             }
-            done('', { ok: false, status: xhr.status || 0, cf: stIsCfBlock(xhr.status, body) });
+            done('', { ok: false, status: xhr.status || 0, cf: cf });
           }
         }
       };
@@ -4588,7 +4591,7 @@
   if (window.__rcTzAppInstalled) return;
   window.__rcTzAppInstalled = true;
 
-  var TZ_OTA_VER = 6;
+  var TZ_OTA_VER = 7;
   var TZ_DEFAULT_ORIGIN = 'https://www.redecanais.ng';
   var TZ_DEAD_HOSTS = [
     'redecanais.ge', 'redecanais.bi', 'redecanais.to', 'redecanais.la',
@@ -5089,7 +5092,36 @@
     return false;
   }
 
-  function tzXhr(url, seq, cb, timeoutMs) {
+  function tzHasUsablePageHtml(html) {
+    if (!html || html.length < 40) return false;
+    return html.indexOf('rcPlayer') !== -1 ||
+           html.indexOf('<iframe') !== -1 ||
+           html.indexOf('<IFRAME') !== -1 ||
+           html.indexOf('<video') !== -1 ||
+           html.indexOf('.mp4') !== -1 ||
+           html.indexOf('.m3u8') !== -1 ||
+           html.indexOf('Assistir') !== -1 ||
+           html.indexOf('thumbnail') !== -1 ||
+           html.indexOf('pm-video') !== -1 ||
+           html.indexOf('player3') !== -1 ||
+           html.indexOf('redecanaistv') !== -1;
+  }
+
+  function tzReadFrameBlocked(xhr, url) {
+    try {
+      var xfo = String(xhr.getResponseHeader('x-frame-options') || '').toLowerCase();
+      if (xfo.indexOf('deny') !== -1 || xfo.indexOf('sameorigin') !== -1) return true;
+      var csp = String(xhr.getResponseHeader('content-security-policy') || '').toLowerCase();
+      if (csp.indexOf('frame-ancestors') !== -1 && csp.indexOf('frame-ancestors *') === -1) return true;
+      var allH = String(xhr.getAllResponseHeaders() || '').toLowerCase();
+      if (allH.indexOf('content-type') !== -1 || xfo || csp) {
+        if (allH.indexOf('x-frame-options:') === -1 || xfo === 'allowall') return false;
+      }
+    } catch (e) {}
+    return tzIsFrameBlockedUrl(url);
+  }
+
+  function tzXhr(url, seq, cb, timeoutMs, withCreds) {
     if (seq !== tzReqSeq) return;
     var safeUrl = tzRebaseIfDead(url);
     var done = false;
@@ -5106,8 +5138,10 @@
     try {
       xhr.open('GET', safeUrl, true);
       xhr.timeout = timeoutMs || 10000;
+      if (withCreds) xhr.withCredentials = true;
+      try { xhr.setRequestHeader('Accept', 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'); } catch (eH) {}
     } catch (eOpen) {
-      finish({ ok: false, status: 0, html: '', finalUrl: safeUrl, cf: false, err: 'invalid_url' });
+      finish({ ok: false, status: 0, html: '', finalUrl: safeUrl, cf: false, frameBlocked: true, err: 'invalid_url' });
       return;
     }
     xhr.onreadystatechange = function() {
@@ -5116,22 +5150,32 @@
         var html = xhr.responseText || '';
         var status = xhr.status || 0;
         var cf = tzIsCfHtml(status, html, finalUrl);
-        if (status >= 200 && status < 300 && html && !cf) {
+        var frameBlocked = tzReadFrameBlocked(xhr, finalUrl);
+        var usable = !cf && html && (
+          (status >= 200 && status < 300) ||
+          (status >= 400 && status < 600 && tzHasUsablePageHtml(html))
+        );
+        if (usable) {
           tzSaveLiveMirror(finalUrl);
-          finish({ ok: true, status: status, html: html, finalUrl: finalUrl, cf: false, err: '' });
+          finish({ ok: true, status: status, html: html, finalUrl: finalUrl, cf: false, frameBlocked: frameBlocked, err: '' });
+        } else if (!withCreds && (status === 500 || status === 502 || status === 503 || status === 403 || status === 401)) {
+          done = true;
+          var idx = tzActiveXhrs.indexOf(xhr);
+          if (idx >= 0) tzActiveXhrs.splice(idx, 1);
+          tzXhr(safeUrl, seq, cb, timeoutMs, true);
         } else {
-          finish({ ok: false, status: status, html: html, finalUrl: finalUrl, cf: cf, err: status === 0 ? 'network' : ('http_' + status) });
+          finish({ ok: false, status: status, html: html, finalUrl: finalUrl, cf: cf, frameBlocked: frameBlocked, err: status === 0 ? 'network' : ('http_' + status) });
         }
       }
     };
     xhr.onerror = function() {
-      finish({ ok: false, status: 0, html: '', finalUrl: safeUrl, cf: false, err: 'network' });
+      finish({ ok: false, status: 0, html: '', finalUrl: safeUrl, cf: false, frameBlocked: true, err: 'network' });
     };
     xhr.ontimeout = function() {
-      finish({ ok: false, status: 0, html: '', finalUrl: safeUrl, cf: false, err: 'timeout' });
+      finish({ ok: false, status: 0, html: '', finalUrl: safeUrl, cf: false, frameBlocked: true, err: 'timeout' });
     };
     try { xhr.send(); } catch (eS) {
-      finish({ ok: false, status: 0, html: '', finalUrl: safeUrl, cf: false, err: 'send' });
+      finish({ ok: false, status: 0, html: '', finalUrl: safeUrl, cf: false, frameBlocked: true, err: 'send' });
     }
   }
 
@@ -5153,6 +5197,16 @@
     for (var j = 0; j < m2.length; j++) pushCand(m2[j]);
     var m3 = html.match(/["'](\/\/[^\s"'<>]+\.(?:m3u8|mp4)(?:[^\s"'<>]*))["']/ig) || [];
     for (var k = 0; k < m3.length; k++) pushCand(m3[k].replace(/^["']|["']$/g, ''));
+    // Decode base64-encoded http(s) media URLs (common in RedeCanais player3 scripts)
+    if (typeof atob === 'function') {
+      var b64s = html.match(/aHR0c[A-Za-z0-9+\/_=-]{16,320}/g) || [];
+      for (var b = 0; b < b64s.length && b < 20; b++) {
+        try {
+          var dec = atob(b64s[b].replace(/-/g, '+').replace(/_/g, '/'));
+          if (/\.(?:m3u8|mp4)(?:\?|$|&|#)/i.test(dec)) pushCand(dec);
+        } catch (eB) {}
+      }
+    }
     return out;
   }
 
@@ -5189,7 +5243,7 @@
   function tzResolvePlayerCandidates(url, html, doc, seq, cb) {
     var direct = tzExtractDirectMediaAll(html, url);
     var frameUrls = tzCollectIframeUrls(doc, url);
-    var thirdPartyFrames = [];
+    var embeddableFrames = [];
     var visited = {};
     visited[url] = true;
 
@@ -5197,6 +5251,9 @@
       for (var i = 0; i < list.length; i++) {
         if (direct.indexOf(list[i]) === -1) direct.push(list[i]);
       }
+    }
+    function addFrame(u) {
+      if (u && embeddableFrames.indexOf(u) === -1) embeddableFrames.push(u);
     }
 
     if (doc) {
@@ -5215,20 +5272,23 @@
     function step() {
       if (seq !== tzReqSeq) return;
       if (direct.length > 0 || queue.length === 0) {
-        cb({ direct: direct, frames: thirdPartyFrames, cfBlocked: false });
+        cb({ direct: direct, frames: embeddableFrames, cfBlocked: false });
         return;
       }
       var next = queue.shift();
       if (!next || !next.url || visited[next.url]) { step(); return; }
       visited[next.url] = true;
-      if (!tzIsFrameBlockedUrl(next.url) && thirdPartyFrames.indexOf(next.url) === -1) {
-        thirdPartyFrames.push(next.url);
+      if (!tzIsFrameBlockedUrl(next.url)) {
+        addFrame(next.url);
       }
       var tx = document.getElementById('rc-tz-loading-text');
       if (tx) tx.textContent = 'Buscando stream de v\u00eddeo...';
       tzXhr(next.url, seq, function(res) {
         if (seq !== tzReqSeq) return;
         if (res.ok && res.html) {
+          if (res.frameBlocked === false) {
+            addFrame(res.finalUrl || next.url);
+          }
           addDirects(tzExtractDirectMediaAll(res.html, res.finalUrl));
           if (direct.length === 0 && next.depth > 0) {
             var subDoc = null;
@@ -5240,7 +5300,7 @@
           }
           step();
         } else {
-          if (res.cf && queue.length === 0 && thirdPartyFrames.length === 0) {
+          if (res.cf && queue.length === 0 && embeddableFrames.length === 0) {
             cb({ direct: [], frames: [], cfBlocked: true });
             return;
           }
