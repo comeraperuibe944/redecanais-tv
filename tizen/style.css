@@ -262,7 +262,7 @@ html.rc-stremio-active body::-webkit-scrollbar {
   height: 0 !important;
 }
 
-html.rc-stremio-active body > :not(#rc-stremio-home):not(#rc-st-search-modal):not(#rc-st-picker-modal):not(#rc-st-settings-modal):not(script):not(style) {
+html.rc-stremio-active body > :not(#rc-stremio-home):not(#rc-st-search-modal):not(#rc-st-picker-modal):not(#rc-st-settings-modal):not(#rc-tz-loading-overlay):not(#rc-tz-ep-overlay):not(#rc-tz-error-overlay):not(#rc-tz-player-overlay):not(#rc-tizen-toast):not(script):not(style) {
   display: none !important;
 }
 

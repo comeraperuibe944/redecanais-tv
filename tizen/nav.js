@@ -854,6 +854,10 @@
     pendingScrollY = null;
     pendingScrollContainer = null;
     nativeTargetY = null;
+    try {
+      var curTop = getDocScrollTop();
+      window.scrollTo({ top: curTop, left: 0, behavior: 'auto' });
+    } catch (eSc) {}
     nativeTargetTs = 0;
     try {
       if (window.AndroidCompat && window.AndroidCompat.cancelSmoothScroll) {
@@ -1965,6 +1969,8 @@
       if (window.__rcStremioTrimMemory) window.__rcStremioTrimMemory();
     },
     invalidateCandCache: function() { candCache = null; },
+    getFocusEl: function() { return currentEl; },
+    isElVisible: isVisible,
     setFocusEl: function(el, dir) { setFocus(el, dir || 'init'); },
     scrollPage: function(factor) {
       if (playerFullscreenActive) return;
@@ -3516,6 +3522,12 @@
   }
 
   function stXhrGet(url, cb) {
+    var settled = false;
+    function done(body) {
+      if (settled) return;
+      settled = true;
+      cb(body);
+    }
     try {
       var xhr = new XMLHttpRequest();
       xhr.open('GET', url, true);
@@ -3526,26 +3538,32 @@
             var body = xhr.responseText || '';
             if (stIsCfBlock(xhr.status, body)) {
               window.__rcLastSearchBlocked = true;
-              cb('');
+              done('');
               return;
             }
             stNoteXhrMirror(xhr);
-            cb(body);
+            done(body);
           } else {
             if (xhr.status === 403 || xhr.status === 503 || xhr.status === 0) {
               window.__rcLastSearchBlocked = true;
             }
-            cb('');
+            done('');
           }
         }
       };
-      xhr.onerror = function() { window.__rcLastSearchBlocked = true; cb(''); };
-      xhr.ontimeout = function() { window.__rcLastSearchBlocked = true; cb(''); };
+      xhr.onerror = function() { window.__rcLastSearchBlocked = true; done(''); };
+      xhr.ontimeout = function() { window.__rcLastSearchBlocked = true; done(''); };
       xhr.send();
-    } catch (e) { window.__rcLastSearchBlocked = true; cb(''); }
+    } catch (e) { window.__rcLastSearchBlocked = true; done(''); }
   }
 
   function stXhrPostForm(url, formBody, cb) {
+    var settled = false;
+    function done(body) {
+      if (settled) return;
+      settled = true;
+      cb(body);
+    }
     try {
       var xhr = new XMLHttpRequest();
       xhr.open('POST', url, true);
@@ -3557,23 +3575,23 @@
             var body = xhr.responseText || '';
             if (stIsCfBlock(xhr.status, body)) {
               window.__rcLastSearchBlocked = true;
-              cb('');
+              done('');
               return;
             }
             stNoteXhrMirror(xhr);
-            cb(body);
+            done(body);
           } else {
             if (xhr.status === 403 || xhr.status === 503 || xhr.status === 0) {
               window.__rcLastSearchBlocked = true;
             }
-            cb('');
+            done('');
           }
         }
       };
-      xhr.onerror = function() { window.__rcLastSearchBlocked = true; cb(''); };
-      xhr.ontimeout = function() { window.__rcLastSearchBlocked = true; cb(''); };
+      xhr.onerror = function() { window.__rcLastSearchBlocked = true; done(''); };
+      xhr.ontimeout = function() { window.__rcLastSearchBlocked = true; done(''); };
       xhr.send(formBody);
-    } catch (e) { window.__rcLastSearchBlocked = true; cb(''); }
+    } catch (e) { window.__rcLastSearchBlocked = true; done(''); }
   }
 
   function stScoreCandidate(resTitle, resUrl, targetNorm, yearHint, preferType) {
@@ -3628,6 +3646,7 @@
     if (currentEl && currentEl.classList && (currentEl.classList.contains('rc-st-card') || currentEl.classList.contains('rc-st-search-pill') || currentEl.classList.contains('rc-st-rail-btn'))) {
       stPrevFocusEl = currentEl;
     }
+    window.__rcStPrevFocusEl = stPrevFocusEl;
     var listHtml = '';
     if (items && items.length > 0) {
       listHtml += '<div class="rc-st-picker-list">';
@@ -3646,7 +3665,8 @@
       listHtml += '</div>';
     }
     var extraBtn = browserUrl
-      ? '<button type="button" class="rc-st-btn" style="margin-right:10px;" data-rc-st-action="open-url-browser" data-st-url="' + stEscapeHtml(browserUrl) + '">Abrir no Navegador da TV</button>'
+      ? '<button type="button" class="rc-st-btn" style="margin-right:10px;" data-rc-st-action="open-url-browser" data-st-url="' + stEscapeHtml(browserUrl) + '">Abrir no Navegador da TV</button>' +
+        '<button type="button" class="rc-st-btn" style="margin-right:10px;" data-rc-st-action="open-url-direct" data-st-url="' + stEscapeHtml(browserUrl) + '">Abrir p\u00e1gina na tela</button>'
       : '';
     modal.innerHTML =
       '<div class="rc-st-modal-box">' +
@@ -3954,7 +3974,8 @@
         otaLabel = window.AndroidCompat.getOtaVersionLabel() || '';
       }
     } catch (eOta) {}
-    var footerText = 'Dom\u00ednio ativo: ' + (location.host || 'redecanais') + (otaLabel ? ('   |   Vers\u00e3o: ' + otaLabel) : '');
+    var activeHost = location.host || String(rcOrigin() || '').replace(/^https?:\/\//i, '').replace(/\/.*$/, '') || 'redecanais';
+    var footerText = 'Dom\u00ednio ativo: ' + activeHost + (otaLabel ? ('   |   Vers\u00e3o: ' + otaLabel) : '');
 
     modal.innerHTML =
       '<div class="rc-st-modal-box">' +
@@ -4327,6 +4348,14 @@
       }
       return true;
     }
+    if (action === 'open-url-direct') {
+      var dUrl = el.getAttribute('data-st-url') || '';
+      if (dUrl) {
+        stTeardownHomeForNavigation();
+        window.location.href = dUrl;
+      }
+      return true;
+    }
     if (action === 'close-picker') {
       stResolveSeq++;
       stClosePickerModal();
@@ -4499,12 +4528,12 @@
   }
 })();
 
-/* ===== Tizen In-App Episode Picker, TV Channels & Fullscreen Player (OTA v4) ===== */
+/* ===== Tizen In-App Episode Picker, TV Channels & Fullscreen Player (OTA v5) ===== */
 (function() {
   if (window.__rcTzAppInstalled) return;
   window.__rcTzAppInstalled = true;
 
-  var TZ_OTA_VER = 4;
+  var TZ_OTA_VER = 5;
   var TZ_DEFAULT_ORIGIN = 'https://www.redecanais.ng';
   var TZ_DEAD_HOSTS = [
     'redecanais.ge', 'redecanais.bi', 'redecanais.to', 'redecanais.la',
@@ -4578,9 +4607,31 @@
     }
   } catch (eInit) {}
 
+  function tzSetVisible(el, displayMode) {
+    if (!el) return;
+    if (displayMode && displayMode !== 'none') {
+      el.classList.add('rc-tz-open');
+      try { el.style.setProperty('display', displayMode, 'important'); } catch (e) { el.style.display = displayMode; }
+    } else {
+      el.classList.remove('rc-tz-open');
+      try { el.style.setProperty('display', 'none', 'important'); } catch (e) { el.style.display = 'none'; }
+    }
+  }
+
   function tzInjectStyle() {
     if (document.getElementById('rc-tz-runtime-style')) return;
     var css = '' +
+      'html.rc-stremio-active body > #rc-tz-loading-overlay,' +
+      'html.rc-stremio-active body > #rc-tz-ep-overlay,' +
+      'html.rc-stremio-active body > #rc-tz-error-overlay,' +
+      'html.rc-stremio-active body > #rc-tz-player-overlay,' +
+      'html.rc-stremio-active body > #rc-tizen-toast{display:none !important;}' +
+      'html.rc-stremio-active body > #rc-tz-loading-overlay.rc-tz-open,' +
+      'html.rc-stremio-active body > #rc-tz-ep-overlay.rc-tz-open,' +
+      'html.rc-stremio-active body > #rc-tz-error-overlay.rc-tz-open{display:flex !important;}' +
+      'html.rc-stremio-active body > #rc-tz-player-overlay.rc-tz-open,' +
+      'html.rc-stremio-active body > #rc-tizen-toast.rc-tz-open{display:block !important;}' +
+      '#rc-tizen-toast{z-index:2147483645 !important;}' +
       '#rc-tz-loading-overlay,#rc-tz-ep-overlay,#rc-tz-error-overlay,#rc-tz-player-overlay{' +
         'position:fixed;top:0;left:0;right:0;bottom:0;width:100%;height:100%;' +
         'box-sizing:border-box;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;' +
@@ -4650,9 +4701,9 @@
       var el = document.getElementById('rc-tizen-toast');
       if (!el) return;
       el.textContent = msg;
-      el.style.display = 'block';
+      tzSetVisible(el, 'block');
       clearTimeout(el.__t);
-      el.__t = setTimeout(function() { el.style.display = 'none'; }, ms || 3000);
+      el.__t = setTimeout(function() { tzSetVisible(el, 'none'); }, ms || 3000);
     } catch (e) {}
   }
 
@@ -4772,17 +4823,28 @@
         window.tizen.application.launchAppControl(
           ctrl,
           'org.tizen.browser',
-          function() {},
+          function() {
+            tzToast('Abrindo no Navegador da TV...', 3500);
+          },
           function() {
             try {
-              window.tizen.application.launchAppControl(ctrl, null, function() {}, function() {});
-            } catch (e2) {}
+              window.tizen.application.launchAppControl(
+                ctrl,
+                null,
+                function() { tzToast('Abrindo no Navegador da TV...', 3500); },
+                function(err2) {
+                  tzToast('N\u00e3o foi poss\u00edvel abrir o Navegador da TV (' + ((err2 && (err2.name || err2.message)) || 'erro') + '). Use "Abrir p\u00e1gina na tela".', 6000);
+                }
+              );
+            } catch (e2) {
+              tzToast('N\u00e3o foi poss\u00edvel abrir o Navegador da TV. Use "Abrir p\u00e1gina na tela".', 6000);
+            }
           }
         );
         return true;
       }
     } catch (e) {}
-    tzToast('Abra no navegador da TV: ' + safeUrl, 5000);
+    tzToast('Navegador externo indispon\u00edvel. Use "Abrir p\u00e1gina na tela".', 5000);
     return false;
   }
   window.__rcTizenOpenInBrowser = tzOpenInBrowser;
@@ -4795,13 +4857,13 @@
     var tx = document.getElementById('rc-tz-loading-text');
     if (ti) ti.textContent = title || 'RedeCanais TV';
     if (tx) tx.textContent = msg || 'Carregando...';
-    if (el) el.style.display = 'flex';
+    tzSetVisible(el, 'flex');
     tzLoadVisible = true;
   }
 
   function tzHideLoading() {
     var el = document.getElementById('rc-tz-loading-overlay');
-    if (el) el.style.display = 'none';
+    tzSetVisible(el, 'none');
     tzLoadVisible = false;
   }
 
@@ -4816,7 +4878,7 @@
 
   function tzHideError() {
     var el = document.getElementById('rc-tz-error-overlay');
-    if (el) el.style.display = 'none';
+    tzSetVisible(el, 'none');
     tzErrVisible = false;
     tzErrBtns = [];
   }
@@ -4837,6 +4899,12 @@
         tzErrBtns.push({
           label: 'Abrir no Navegador da TV',
           onClick: function() { tzOpenInBrowser(targetUrl); }
+        });
+        tzErrBtns.push({
+          label: 'Abrir p\u00e1gina na tela',
+          onClick: function() {
+            window.location.href = tzRebaseIfDead(targetUrl);
+          }
         });
       }
       if (allowRetry && tzLastOpenUrl) {
@@ -4867,17 +4935,36 @@
       }
     }
     var el = document.getElementById('rc-tz-error-overlay');
-    if (el) el.style.display = 'flex';
+    tzSetVisible(el, 'flex');
     tzErrVisible = true;
     tzUpdateErrorFocus();
   }
 
   function tzRestoreHomeFocus() {
-    if (tzPrevFocusEl && tzPrevFocusEl.isConnected) {
-      try { tzPrevFocusEl.scrollIntoView({ block: 'nearest' }); } catch (e) {}
-      if (window.__rcTvNav && window.__rcTvNav.focusIfNone) {
-        window.__rcTvNav.focusIfNone();
+    var target = tzPrevFocusEl;
+    if ((!target || !target.isConnected || (target.closest && target.closest('.rc-st-modal-backdrop'))) && window.__rcStPrevFocusEl) {
+      target = window.__rcStPrevFocusEl;
+    }
+    if (target && target.isConnected && target !== document.body && target !== document.documentElement) {
+      var visOk = true;
+      try {
+        if (window.__rcTvNav && window.__rcTvNav.isElVisible) {
+          visOk = window.__rcTvNav.isElVisible(target);
+        }
+      } catch (eV) {}
+      if (visOk && window.__rcTvNav && window.__rcTvNav.setFocusEl) {
+        window.__rcTvNav.invalidateCandCache();
+        window.__rcTvNav.setFocusEl(target, '');
+        return;
       }
+    }
+    if (window.__rcTvNav && window.__rcTvNav.invalidateCandCache) {
+      window.__rcTvNav.invalidateCandCache();
+    }
+    if (window.__rcTvNav && window.__rcTvNav.focusFirst) {
+      window.__rcTvNav.focusFirst();
+    } else if (window.__rcTvNav && window.__rcTvNav.focusIfNone) {
+      window.__rcTvNav.focusIfNone();
     }
   }
 
@@ -5234,14 +5321,14 @@
       }
     }
     var overlay = document.getElementById('rc-tz-ep-overlay');
-    if (overlay) overlay.style.display = 'flex';
+    tzSetVisible(overlay, 'flex');
     tzEpVisible = true;
     tzFocusEp(0);
   }
 
   function tzCloseEpisodePicker() {
     var overlay = document.getElementById('rc-tz-ep-overlay');
-    if (overlay) overlay.style.display = 'none';
+    tzSetVisible(overlay, 'none');
     tzEpVisible = false;
     tzEpisodes = [];
     tzRestoreHomeFocus();
@@ -5338,7 +5425,7 @@
     var tst = document.getElementById('rc-tz-hud-toast');
     if (tst) tst.style.display = 'none';
     var overlay = document.getElementById('rc-tz-player-overlay');
-    if (overlay) overlay.style.display = 'none';
+    tzSetVisible(overlay, 'none');
     tzPlayerVisible = false;
     tzPlayerMode = '';
     tzUserPaused = false;
@@ -5464,7 +5551,7 @@
     if (hudBadge) hudBadge.textContent = tzAspectLabels[tzAspectIdx];
     if (hudHint) hudHint.textContent = 'OK Play/Pause \u2022 \u25c0\u25b6 -/+10s \u2022 \u25b2 Tela \u2022 Voltar Sair';
     var overlay = document.getElementById('rc-tz-player-overlay');
-    if (overlay) overlay.style.display = 'block';
+    tzSetVisible(overlay, 'block');
     tzPlayerVisible = true;
     tzShowHud();
     tzStartVideoSrc(tzVideoCandidates[0]);
@@ -5493,7 +5580,7 @@
       media.appendChild(ifr);
     }
     var overlay = document.getElementById('rc-tz-player-overlay');
-    if (overlay) overlay.style.display = 'block';
+    tzSetVisible(overlay, 'block');
     tzPlayerVisible = true;
     tzShowHud();
   }
@@ -5579,17 +5666,27 @@
     var seq = tzReqSeq;
     var targetUrl = tzRebaseIfDead(url);
 
-    // Save focus to restore cleanly on exit
+    // Save real D-pad Home focus (never document.body or a hidden modal button)
     if (!tzEpVisible && !tzPlayerVisible && !tzLoadVisible && !tzErrVisible) {
-      tzPrevFocusEl = document.activeElement;
+      var curF = (window.__rcTvNav && window.__rcTvNav.getFocusEl) ? window.__rcTvNav.getFocusEl() : null;
+      if (curF && curF.closest && curF.closest('.rc-st-modal-backdrop')) {
+        tzPrevFocusEl = window.__rcStPrevFocusEl || null;
+      } else if (curF && curF !== document.body && curF !== document.documentElement) {
+        tzPrevFocusEl = curF;
+      } else {
+        tzPrevFocusEl = window.__rcStPrevFocusEl || null;
+      }
     }
 
-    // Close Home modals
+    // Close Home modals cleanly
     try {
       var pModal = document.getElementById('rc-st-picker-modal');
       if (pModal) pModal.style.display = 'none';
       var sModal = document.getElementById('rc-st-search-modal');
       if (sModal) sModal.style.display = 'none';
+      if (window.__rcTvNav && window.__rcTvNav.invalidateCandCache) {
+        window.__rcTvNav.invalidateCandCache();
+      }
     } catch (eM) {}
 
     tzLastOpenUrl = targetUrl;

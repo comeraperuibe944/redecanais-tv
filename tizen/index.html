@@ -107,21 +107,27 @@
 
       function xhrGet(url, cb, timeoutMs) {
         if (!url) { cb(null); return; }
+        var settled = false;
+        function done(val) {
+          if (settled) return;
+          settled = true;
+          cb(val);
+        }
         var xhr = new XMLHttpRequest();
         xhr.open('GET', url, true);
         xhr.timeout = timeoutMs || 12000;
         xhr.onreadystatechange = function() {
           if (xhr.readyState === 4) {
             if (xhr.status >= 200 && xhr.status < 300 && xhr.responseText) {
-              cb(xhr.responseText);
+              done(xhr.responseText);
             } else {
-              cb(null);
+              done(null);
             }
           }
         };
-        xhr.onerror = function() { cb(null); };
-        xhr.ontimeout = function() { cb(null); };
-        try { xhr.send(); } catch (e) { cb(null); }
+        xhr.onerror = function() { done(null); };
+        xhr.ontimeout = function() { done(null); };
+        try { xhr.send(); } catch (e) { done(null); }
       }
 
       function deliverCatalog(rowId, jsonStr) {
@@ -311,7 +317,7 @@
           var mf;
           try { mf = JSON.parse(raw); } catch (e) { return; }
           if (!mf || !mf.tizenWebVersion) return;
-          var localMeta = readJson(OTA_META_KEY, { tizenWebVersion: 1 });
+          var localMeta = readJson(OTA_META_KEY, { tizenWebVersion: 5 });
           if (mf.tizenWebVersion <= (localMeta.tizenWebVersion || 0)) return;
           var v = mf.tizenWebVersion;
           xhrGet(OTA_BASE + 'nav.js?t=' + v, function(jsText) {
