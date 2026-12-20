@@ -4826,12 +4826,12 @@
   }
 })();
 
-/* ===== Tizen In-App Episode Picker, TV Channels, Subtitles & Fullscreen Player (OTA v18) ===== */
+/* ===== Tizen In-App Episode Picker, TV Channels, Subtitles & Fullscreen Player (OTA v19) ===== */
 (function() {
   if (window.__rcTzAppInstalled) return;
   window.__rcTzAppInstalled = true;
 
-  var TZ_OTA_VER = 18;
+  var TZ_OTA_VER = 19;
   window.__rcTizenOtaVersion = TZ_OTA_VER;
   var TZ_PRIMARY_ORIGIN = 'https://radar-do-litoral.pages.dev';
   var TZ_FALLBACK_ORIGIN = 'https://www.redecanais.ng';
@@ -5029,13 +5029,13 @@
         'padding:14px 28px;border-radius:10px;font-size:22px;font-weight:700;display:none;z-index:2147483638;pointer-events:none;}' +
       '.rc-tz-hud-badges{display:flex;align-items:center;flex-shrink:0;}' +
       '.rc-tz-hud-badges .rc-tz-hud-badge{margin-left:10px;}' +
-      '#rc-tz-sub-layer{position:absolute;left:7%;right:7%;bottom:44px;text-align:center;' +
+      '#rc-tz-sub-layer{position:absolute;left:4%;right:4%;bottom:40px;text-align:center;' +
         'z-index:2147483634;pointer-events:none;transition:bottom 0.2s ease;}' +
-      '#rc-tz-player-overlay.rc-tz-hud-open #rc-tz-sub-layer{bottom:108px;}' +
-      '#rc-tz-sub-text{display:none;background:rgba(0,0,0,0.82);color:#fff;' +
-        'font-size:28px;font-weight:600;line-height:1.3;padding:5px 14px;' +
+      '#rc-tz-player-overlay.rc-tz-hud-open #rc-tz-sub-layer{bottom:112px;}' +
+      '#rc-tz-sub-text{display:none;background:rgba(0,0,0,0.84);color:#fff;' +
+        'font-size:44px;font-weight:700;line-height:1.28;padding:6px 18px;' +
         'border-radius:0 !important;box-decoration-break:clone;-webkit-box-decoration-break:clone;' +
-        'text-shadow:0 2px 3px rgba(0,0,0,0.95);white-space:pre-line;max-width:100%;}' +
+        'text-shadow:0 2px 4px rgba(0,0,0,0.95);white-space:pre-line;max-width:100%;}' +
       '#rc-tz-sub-picker{position:absolute;right:28px;bottom:108px;width:360px;max-height:460px;' +
         'background:rgba(14,12,33,0.96);border:1px solid #7b5bf5;border-radius:10px;' +
         'padding:16px 16px 12px 16px;box-sizing:border-box;display:none;flex-direction:column;z-index:2147483639;}' +
