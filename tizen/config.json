@@ -1,8 +1,9 @@
 {
   "webVersion": 23,
-  "startUrl": "https://www.redecanais.ge",
+  "startUrl": "https://www.redecanais.ng",
   "googleFallbackUrl": "https://www.google.com/search?q=redecanais",
   "knownMirrors": [
+    "https://www.redecanais.ng",
     "https://www.redecanais.ge",
     "https://www.redecanais.bi",
     "https://www.redecanais.to",
