@@ -4591,12 +4591,12 @@
   }
 })();
 
-/* ===== Tizen In-App Episode Picker, TV Channels & Fullscreen Player (OTA v9) ===== */
+/* ===== Tizen In-App Episode Picker, TV Channels & Fullscreen Player (OTA v10) ===== */
 (function() {
   if (window.__rcTzAppInstalled) return;
   window.__rcTzAppInstalled = true;
 
-  var TZ_OTA_VER = 9;
+  var TZ_OTA_VER = 10;
   var TZ_DEFAULT_ORIGIN = 'https://www.redecanais.ng';
   var TZ_DEAD_HOSTS = [
     'redecanais.ge', 'redecanais.bi', 'redecanais.to', 'redecanais.la',
@@ -5222,7 +5222,7 @@
     var out = [];
     var seen = {};
     function pushUrl(raw) {
-      var abs = tzAbsUrl(raw, baseUrl);
+      var abs = tzRebaseIfDead(tzAbsUrl(raw, baseUrl));
       if (!abs || seen[abs]) return;
       seen[abs] = true;
       out.push(abs);
@@ -5792,7 +5792,7 @@
       }
     }
 
-    // Resolve direct MP4/M3U8 candidates (up to depth 2), falling back directly to #rcPlayer fullscreen iframe
+    // Resolve direct MP4/M3U8 or embeddable iframe; for X-Frame-Options:SAMEORIGIN #rcPlayer, navigate top-level to player URL for 100% fullscreen
     tzResolvePlayerCandidates(res.finalUrl || url, html, doc, seq, function(resolved) {
       if (seq !== tzReqSeq) return;
       if (resolved.direct && resolved.direct.length > 0) {
@@ -5803,22 +5803,44 @@
         tzOpenThirdPartyIframe(resolved.frames, pageTitle);
         return;
       }
+      var pageUrl = tzRebaseIfDead(res.finalUrl || url);
       if (resolved.rawFrames && resolved.rawFrames.length > 0) {
-        tzOpenThirdPartyIframe(resolved.rawFrames, pageTitle);
+        var playerUrl = tzRebaseIfDead(resolved.rawFrames[0]);
+        var recentlyTried = false;
+        try {
+          var prevNav = JSON.parse(sessionStorage.getItem('rc_tz_last_player_nav') || 'null');
+          if (prevNav && prevNav.url === playerUrl && (Date.now() - prevNav.ts) < 20000) {
+            recentlyTried = true;
+          }
+        } catch (eN) {}
+        if (!recentlyTried) {
+          try {
+            sessionStorage.setItem('rc_tz_last_player_nav', JSON.stringify({ url: playerUrl, ts: Date.now() }));
+          } catch (eN2) {}
+          tzHideLoading();
+          window.location.href = playerUrl;
+          return;
+        }
+        tzShowError(
+          'Escolha como abrir o player',
+          'O player direto exige a p\u00e1gina do filme como origem. Pressione OK em "Abrir p\u00e1gina na tela" para assistir normalmente.',
+          pageUrl,
+          true
+        );
         return;
       }
       if (resolved.cfBlocked) {
         tzShowError(
           'Player interno indispon\u00edvel',
           'O servidor do v\u00eddeo recusou a leitura em segundo plano. Pressione OK em "Abrir p\u00e1gina na tela" para assistir.',
-          res.finalUrl || url,
+          pageUrl,
           true
         );
       } else {
         tzShowError(
           'Player protegido pelo site',
           'N\u00e3o foi encontrado player incorporado nesta p\u00e1gina. Pressione OK em "Abrir p\u00e1gina na tela".',
-          res.finalUrl || url,
+          pageUrl,
           true
         );
       }
