@@ -4123,12 +4123,11 @@
   }
 
   function stGetNativeThresholds() {
-    var obj = { minMinutes: 3, completePct: 80 };
+    var obj = { minMinutes: 3, completePct: 0 };
     try {
       if (window.AndroidCompat && window.AndroidCompat.getWatchThresholdsJson) {
         var parsed = JSON.parse(window.AndroidCompat.getWatchThresholdsJson() || '{}');
         if (parsed && parsed.minMinutes) obj.minMinutes = parsed.minMinutes;
-        if (parsed && parsed.completePct) obj.completePct = parsed.completePct;
       }
     } catch (e) {}
     return obj;
@@ -4195,12 +4194,6 @@
         label: 'Toler\u00e2ncia "Continuar Assistindo"',
         desc: 'Tempo m\u00ednimo assistido antes de salvar na fila',
         val: th.minMinutes + ' min'
-      },
-      {
-        key: 'completePct',
-        label: 'Concluir V\u00eddeo Automaticamente',
-        desc: 'Remove de Continuar Assistindo ao atingir esta porcentagem',
-        val: th.completePct + '%'
       },
       {
         key: 'autoPlaySingle',
@@ -4301,17 +4294,9 @@
       var nextMin = nextInArray([1, 3, 5], th.minMinutes);
       try {
         if (window.AndroidCompat && window.AndroidCompat.setWatchThresholds) {
-          window.AndroidCompat.setWatchThresholds(nextMin, th.completePct);
+          window.AndroidCompat.setWatchThresholds(nextMin, 0);
         }
       } catch (e1) {}
-    } else if (key === 'completePct') {
-      var th2 = stGetNativeThresholds();
-      var nextPct = nextInArray([75, 80, 90], th2.completePct);
-      try {
-        if (window.AndroidCompat && window.AndroidCompat.setWatchThresholds) {
-          window.AndroidCompat.setWatchThresholds(th2.minMinutes, nextPct);
-        }
-      } catch (e2) {}
     } else if (key === 'autoPlaySingle') {
       stSettings.autoPlaySingle = !(stSettings.autoPlaySingle !== false);
       stSaveSettings();
@@ -4835,12 +4820,12 @@
   }
 })();
 
-/* ===== Tizen In-App Episode Picker, TV Channels, Subtitles & Fullscreen Player (OTA v22) ===== */
+/* ===== Tizen In-App Episode Picker, TV Channels, Subtitles & Fullscreen Player (OTA v23) ===== */
 (function() {
   if (window.__rcTzAppInstalled) return;
   window.__rcTzAppInstalled = true;
 
-  var TZ_OTA_VER = 22;
+  var TZ_OTA_VER = 23;
   window.__rcTizenOtaVersion = TZ_OTA_VER;
   var TZ_PRIMARY_ORIGIN = 'https://radar-do-litoral.pages.dev';
   var TZ_FALLBACK_ORIGIN = 'https://www.redecanais.ng';
@@ -4907,7 +4892,8 @@
   }
 
   // Upgrade origin to radar-do-litoral.pages.dev (unless user explicitly selected redecanais.ng),
-  // register TV remote keys via OTA, enable JS vertical scrolling, and free old catalog caches
+  // register TV remote keys via OTA, enable JS vertical scrolling, disable end-of-video CW removal,
+  // and free old catalog caches
   try {
     var mirrorPref = '';
     try { mirrorPref = localStorage.getItem('rc_tz_mirror_pref') || ''; } catch (eMp) {}
@@ -4923,6 +4909,96 @@
       delete window.AndroidCompat.cancelSmoothScroll;
       window.AndroidCompat.getOtaVersionLabel = function() {
         return 'Tizen (OTA v' + TZ_OTA_VER + ')';
+      };
+      var TZ_HIST_KEY = 'rc_tz_watch_history';
+      var TZ_TH_KEY = 'rc_tz_thresholds';
+      var tzReadJsonLocal = function(k, fb) {
+        try {
+          var r = localStorage.getItem(k);
+          return r ? JSON.parse(r) : fb;
+        } catch (e) { return fb; }
+      };
+      var tzWriteJsonLocal = function(k, v) {
+        try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {}
+      };
+      var tzNormHistKey = function(u) {
+        var s = String(u || '').replace(/^\s+|\s+$/g, '');
+        if (!s) return '';
+        var m = s.match(/^https?:\/\/[^\/]+(\/[^?#]*)?(\?[^#]*)?/i);
+        if (m) {
+          var p = (m[1] || '/').replace(/\/+$/, '') || '/';
+          var q = m[2] || '';
+          return p + q;
+        }
+        return s;
+      };
+      // Override bundled index.html shim so legacy .wgt installs never auto-remove items at end
+      window.AndroidCompat.reportWebVideoProgress = function(url, title, poster, posMs, durMs) {
+        var key = tzNormHistKey(url);
+        if (!key || typeof posMs !== 'number' || !isFinite(posMs) || posMs < 0) return;
+        var th = tzReadJsonLocal(TZ_TH_KEY, { minMinutes: 3, completePct: 0 }) || {};
+        var minMin = Math.max(1, Math.min(10, th.minMinutes || 3));
+        var minSaveMs = Math.min(minMin * 60000, 90000);
+        if (posMs < minSaveMs) return;
+        var list = tzReadJsonLocal(TZ_HIST_KEY, []);
+        if (!Array.isArray(list)) list = [];
+        var prev = null;
+        var nextList = [];
+        for (var hi = 0; hi < list.length; hi++) {
+          var it = list[hi];
+          if (!it) continue;
+          if (it.url === url || (it.key && (it.key === key || tzNormHistKey(it.key) === key)) || tzNormHistKey(it.url) === key) {
+            if (!prev) prev = it;
+          } else {
+            nextList.push(it);
+          }
+        }
+        var safeDur = (typeof durMs === 'number' && isFinite(durMs) && durMs > 0) ? durMs : 0;
+        var ratio = safeDur > 0 ? (posMs / safeDur) : 0;
+        var cleanTitle = String(title || '').replace(/^\s+|\s+$/g, '');
+        var cleanPoster = String(poster || '').replace(/^\s+|\s+$/g, '');
+        nextList.unshift({
+          key: key,
+          url: url,
+          title: cleanTitle || (prev && prev.title) || 'Continuar',
+          poster: cleanPoster || (prev && prev.poster) || '',
+          positionMs: posMs,
+          durationMs: safeDur,
+          progressPct: safeDur > 0 ? Math.min(99, Math.round(ratio * 100)) : 0,
+          updatedAt: Date.now()
+        });
+        if (nextList.length > 30) nextList.length = 30;
+        tzWriteJsonLocal(TZ_HIST_KEY, nextList);
+      };
+      window.AndroidCompat.getResumePositionMs = function(url) {
+        var key = tzNormHistKey(url);
+        if (!key) return 0;
+        var list = tzReadJsonLocal(TZ_HIST_KEY, []);
+        if (!Array.isArray(list)) return 0;
+        for (var hi = 0; hi < list.length; hi++) {
+          var it = list[hi];
+          if (!it) continue;
+          if (it.url === url || (it.key && (it.key === key || tzNormHistKey(it.key) === key)) || tzNormHistKey(it.url) === key) {
+            var pos = it.positionMs || 0;
+            var dur = it.durationMs || 0;
+            if (dur > 0 && pos >= dur - 5000) return 0;
+            return pos > 5000 ? Math.max(0, pos - 5000) : 0;
+          }
+        }
+        return 0;
+      };
+      window.AndroidCompat.getWatchThresholdsJson = function() {
+        var th = tzReadJsonLocal(TZ_TH_KEY, { minMinutes: 3, completePct: 0 }) || {};
+        return JSON.stringify({
+          minMinutes: Math.max(1, Math.min(10, th.minMinutes || 3)),
+          completePct: 0
+        });
+      };
+      window.AndroidCompat.setWatchThresholds = function(minMinutes) {
+        tzWriteJsonLocal(TZ_TH_KEY, {
+          minMinutes: Math.max(1, Math.min(10, minMinutes || 3)),
+          completePct: 0
+        });
       };
     }
     if (document.documentElement) {

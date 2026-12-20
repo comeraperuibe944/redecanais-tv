@@ -3767,12 +3767,11 @@
   }
 
   function stGetNativeThresholds() {
-    var obj = { minMinutes: 3, completePct: 80 };
+    var obj = { minMinutes: 3, completePct: 0 };
     try {
       if (window.AndroidCompat && window.AndroidCompat.getWatchThresholdsJson) {
         var parsed = JSON.parse(window.AndroidCompat.getWatchThresholdsJson() || '{}');
         if (parsed && parsed.minMinutes) obj.minMinutes = parsed.minMinutes;
-        if (parsed && parsed.completePct) obj.completePct = parsed.completePct;
       }
     } catch (e) {}
     return obj;
@@ -3828,12 +3827,6 @@
         label: 'Toler\u00e2ncia "Continuar Assistindo"',
         desc: 'Tempo m\u00ednimo assistido antes de salvar na fila',
         val: th.minMinutes + ' min'
-      },
-      {
-        key: 'completePct',
-        label: 'Concluir V\u00eddeo Automaticamente',
-        desc: 'Remove de Continuar Assistindo ao atingir esta porcentagem',
-        val: th.completePct + '%'
       },
       {
         key: 'autoPlaySingle',
@@ -3926,17 +3919,9 @@
       var nextMin = nextInArray([1, 3, 5], th.minMinutes);
       try {
         if (window.AndroidCompat && window.AndroidCompat.setWatchThresholds) {
-          window.AndroidCompat.setWatchThresholds(nextMin, th.completePct);
+          window.AndroidCompat.setWatchThresholds(nextMin, 0);
         }
       } catch (e1) {}
-    } else if (key === 'completePct') {
-      var th2 = stGetNativeThresholds();
-      var nextPct = nextInArray([75, 80, 90], th2.completePct);
-      try {
-        if (window.AndroidCompat && window.AndroidCompat.setWatchThresholds) {
-          window.AndroidCompat.setWatchThresholds(th2.minMinutes, nextPct);
-        }
-      } catch (e2) {}
     } else if (key === 'autoPlaySingle') {
       stSettings.autoPlaySingle = !(stSettings.autoPlaySingle !== false);
       stSaveSettings();

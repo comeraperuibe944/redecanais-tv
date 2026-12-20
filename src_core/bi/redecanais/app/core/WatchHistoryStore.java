@@ -24,8 +24,9 @@ import java.util.concurrent.ThreadFactory;
 
 /**
  * Thread-safe persistent store for "Continuar Assistindo" (Continue Watching).
- * Applies minimum watch tolerance (~3 min, scaled down to 90s for short episodes)
- * and advances completed series episodes to the next episode automatically.
+ * Applies minimum watch tolerance (~3 min, scaled down to 90s for short episodes),
+ * never auto-removes movies at the end of playback, and advances completed series
+ * episodes to the next episode automatically.
  */
 public final class WatchHistoryStore {
     private static final String TAG = "RcWatchHistory";
@@ -66,13 +67,13 @@ public final class WatchHistoryStore {
         }
     });
     private volatile int minWatchMinutes = 3;
-    private volatile int completePct = 80;
+    private volatile int completePct = 0;
 
     public WatchHistoryStore(Context context) {
         this.storageFile = new File(context.getFilesDir(), FILE_NAME);
         this.prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         this.minWatchMinutes = Math.max(1, Math.min(10, prefs.getInt(KEY_MIN_WATCH_MIN, 3)));
-        this.completePct = Math.max(60, Math.min(95, prefs.getInt(KEY_COMPLETE_PCT, 80)));
+        this.completePct = 0;
         loadFromDisk();
         loadEpisodeMap();
     }
@@ -104,17 +105,16 @@ public final class WatchHistoryStore {
 
     public void setThresholds(int minMinutes, int completePercent) {
         int clampedMin = Math.max(1, Math.min(10, minMinutes));
-        int clampedPct = Math.max(60, Math.min(95, completePercent));
         this.minWatchMinutes = clampedMin;
-        this.completePct = clampedPct;
+        this.completePct = 0;
         prefs.edit()
                 .putInt(KEY_MIN_WATCH_MIN, clampedMin)
-                .putInt(KEY_COMPLETE_PCT, clampedPct)
+                .putInt(KEY_COMPLETE_PCT, 0)
                 .apply();
     }
 
     public String getThresholdsJson() {
-        return "{\"minMinutes\":" + minWatchMinutes + ",\"completePct\":" + completePct + "}";
+        return "{\"minMinutes\":" + minWatchMinutes + ",\"completePct\":0}";
     }
 
     public void clearAll() {
@@ -151,16 +151,6 @@ public final class WatchHistoryStore {
 
         synchronized (lock) {
             int existingIdx = findIndexByKey(key);
-            double completionRatio = completePct / 100.0d;
-            if (durationMs > 0L && ((double) positionMs / (double) durationMs) >= completionRatio) {
-                if (existingIdx >= 0) {
-                    items.remove(existingIdx);
-                    saveToDiskLocked();
-                    Log.i(TAG, "Removed completed item (>=" + completePct + "%): " + key);
-                }
-                return;
-            }
-
             long minSaveMs = computeEffectiveMinSaveMs(durationMs);
             if (positionMs < minSaveMs) {
                 return;
@@ -199,9 +189,7 @@ public final class WatchHistoryStore {
     }
 
     public boolean isCompleted(long positionMs, long durationMs) {
-        if (durationMs <= 0L || positionMs < 0L) return false;
-        double completionRatio = completePct / 100.0d;
-        return ((double) positionMs / (double) durationMs) >= completionRatio;
+        return false;
     }
 
     public void advanceToNextEpisode(String completedUrl, String nextUrl, String nextTitle, String poster) {
@@ -260,7 +248,7 @@ public final class WatchHistoryStore {
     }
 
     public void markCompleted(String url) {
-        remove(url);
+        // Keep items in "Continuar Assistindo" with no end-of-video auto-removal.
     }
 
     public boolean remove(String urlOrKey) {
@@ -289,8 +277,7 @@ public final class WatchHistoryStore {
             JSONObject obj = items.get(idx);
             long pos = obj.optLong("positionMs", 0L);
             long dur = obj.optLong("durationMs", 0L);
-            double completionRatio = completePct / 100.0d;
-            if (dur > 0L && ((double) pos / (double) dur) >= completionRatio) {
+            if (dur > 0L && pos >= dur - RESUME_REWIND_MS) {
                 return 0;
             }
             long minSaveMs = computeEffectiveMinSaveMs(dur);
