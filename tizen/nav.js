@@ -3513,15 +3513,10 @@
 
   function stHasCfTitleOrMarker(html) {
     var low = String(html || '').toLowerCase();
-    if (low.indexOf('cf-mitigated') !== -1 ||
-        low.indexOf('challenges.cloudflare.com') !== -1 ||
-        low.indexOf('/cdn-cgi/challenge-platform') !== -1 ||
-        low.indexOf('_cf_chl_opt') !== -1) {
-      return true;
-    }
     var tm = low.match(/<title[^>]*>([\s\S]{0,160}?)<\/title>/i);
     if (tm && tm[1]) {
       var t = tm[1];
+      if (t.indexOf('redecanais') !== -1) return false;
       if (t.indexOf('just a moment') !== -1 ||
           t.indexOf('um momento') !== -1 ||
           t.indexOf('attention required') !== -1 ||
@@ -3530,12 +3525,21 @@
         return true;
       }
     }
+    if (low.indexOf('cf-mitigated') !== -1 ||
+        low.indexOf('challenges.cloudflare.com/turnstile') !== -1 ||
+        low.indexOf('_cf_chl_opt') !== -1) {
+      return true;
+    }
     return false;
   }
 
   function stIsCfBlock(status, body) {
-    if (stHasCfTitleOrMarker(body)) return true;
-    if ((status === 403 || status === 503) && String(body || '').length < 12000) return true;
+    var s = String(body || '');
+    if (s.indexOf('pm-video') !== -1 || s.indexOf('thumbnail') !== -1 || s.indexOf('rcPlayer') !== -1) {
+      return false;
+    }
+    if (stHasCfTitleOrMarker(s)) return true;
+    if ((status === 403 || status === 503) && s.length < 12000) return true;
     return false;
   }
 
@@ -3564,6 +3568,7 @@
       var xhr = new XMLHttpRequest();
       xhr.open('GET', url, true);
       xhr.timeout = 10000;
+      try { xhr.setRequestHeader('Accept', 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'); } catch (eH) {}
       xhr.onreadystatechange = function() {
         if (xhr.readyState === 4) {
           var body = xhr.responseText || '';
@@ -4586,12 +4591,12 @@
   }
 })();
 
-/* ===== Tizen In-App Episode Picker, TV Channels & Fullscreen Player (OTA v6) ===== */
+/* ===== Tizen In-App Episode Picker, TV Channels & Fullscreen Player (OTA v8) ===== */
 (function() {
   if (window.__rcTzAppInstalled) return;
   window.__rcTzAppInstalled = true;
 
-  var TZ_OTA_VER = 7;
+  var TZ_OTA_VER = 8;
   var TZ_DEFAULT_ORIGIN = 'https://www.redecanais.ng';
   var TZ_DEAD_HOSTS = [
     'redecanais.ge', 'redecanais.bi', 'redecanais.to', 'redecanais.la',
@@ -5070,16 +5075,14 @@
         lowUrl.indexOf('challenges.cloudflare.com') !== -1 || lowUrl.indexOf('regbu.com') !== -1) {
       return true;
     }
-    var low = String(html || '').toLowerCase();
-    if (low.indexOf('cf-mitigated') !== -1 ||
-        low.indexOf('challenges.cloudflare.com') !== -1 ||
-        low.indexOf('/cdn-cgi/challenge-platform') !== -1 ||
-        low.indexOf('_cf_chl_opt') !== -1) {
-      return true;
+    if (tzHasUsablePageHtml(html)) {
+      return false;
     }
+    var low = String(html || '').toLowerCase();
     var tm = low.match(/<title[^>]*>([\s\S]{0,160}?)<\/title>/i);
     if (tm && tm[1]) {
       var t = tm[1];
+      if (t.indexOf('redecanais') !== -1) return false;
       if (t.indexOf('just a moment') !== -1 ||
           t.indexOf('um momento') !== -1 ||
           t.indexOf('attention required') !== -1 ||
@@ -5087,6 +5090,11 @@
           t.indexOf('verificando se voc\u00ea \u00e9 humano') !== -1) {
         return true;
       }
+    }
+    if (low.indexOf('cf-mitigated') !== -1 ||
+        low.indexOf('challenges.cloudflare.com/turnstile') !== -1 ||
+        low.indexOf('_cf_chl_opt') !== -1) {
+      return true;
     }
     if ((status === 403 || status === 503) && low.length < 12000) return true;
     return false;
