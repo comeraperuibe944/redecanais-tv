@@ -1861,6 +1861,45 @@
           return;
         }
       }
+      var curPath = (location.pathname || '').toLowerCase();
+      var cm = curPath.match(/^\/([a-z0-9-]+?)-(?:(\d+)a?-temporada|temporada-(\d+)|s(\d+))-(?:episodio-|ep-?|e)(\d+)/i);
+      if (!cm) return;
+      var slug = cm[1];
+      var curSeason = parseInt(cm[2] || cm[3] || cm[4] || '1', 10) || 1;
+      var curEp = parseInt(cm[5] || '0', 10) || 0;
+      if (!curEp) return;
+      var wantLeg = curPath.indexOf('legendad') !== -1;
+      var wantDub = curPath.indexOf('dublad') !== -1;
+      var byKey = {};
+      var eps = [];
+      for (var j = 0; j < links.length; j++) {
+        var al = links[j];
+        if (!al || !al.href) continue;
+        var p = '';
+        try { p = (new URL(al.href, location.origin)).pathname.toLowerCase(); } catch (eU) { continue; }
+        if (wantLeg && p.indexOf('dublad') !== -1) continue;
+        if (wantDub && p.indexOf('legendad') !== -1) continue;
+        var em = p.match(/^\/([a-z0-9-]+?)-(?:(\d+)a?-temporada|temporada-(\d+)|s(\d+))-(?:episodio-|ep-?|e)(\d+)/i);
+        if (!em || em[1] !== slug) continue;
+        var sn = parseInt(em[2] || em[3] || em[4] || '1', 10) || 1;
+        var epn = parseInt(em[5] || '0', 10) || 0;
+        if (!epn) continue;
+        var k = sn + ':' + epn;
+        var lbl = (al.textContent || al.getAttribute('title') || '').replace(/\s+/g, ' ').trim();
+        if (!byKey[k] || (lbl && !byKey[k].title)) {
+          byKey[k] = { url: al.href, season: sn, ep: epn, title: lbl || ('Temporada ' + sn + ' - Episódio ' + epn) };
+        }
+      }
+      for (var bk in byKey) {
+        if (Object.prototype.hasOwnProperty.call(byKey, bk)) eps.push(byKey[bk]);
+      }
+      eps.sort(function(x, y) { return x.season !== y.season ? x.season - y.season : x.ep - y.ep; });
+      for (var ei = 0; ei < eps.length; ei++) {
+        if (eps[ei].season === curSeason && eps[ei].ep === curEp && ei + 1 < eps.length) {
+          window.AndroidCompat.setNextEpisodeHint(eps[ei + 1].url, eps[ei + 1].title);
+          return;
+        }
+      }
     } catch (e) {}
   }
 
@@ -3767,14 +3806,7 @@
   }
 
   function stGetNativeThresholds() {
-    var obj = { minMinutes: 3, completePct: 0 };
-    try {
-      if (window.AndroidCompat && window.AndroidCompat.getWatchThresholdsJson) {
-        var parsed = JSON.parse(window.AndroidCompat.getWatchThresholdsJson() || '{}');
-        if (parsed && parsed.minMinutes) obj.minMinutes = parsed.minMinutes;
-      }
-    } catch (e) {}
-    return obj;
+    return { minMinutes: 0, completePct: 0 };
   }
 
   function stLabelForScale(val) {
@@ -3795,7 +3827,6 @@
     var modal = document.getElementById('rc-st-settings-modal');
     if (!modal) return;
     if (!stSettings) stLoadSettings();
-    var th = stGetNativeThresholds();
 
     var rows = [
       {
@@ -3821,12 +3852,6 @@
         label: 'Tela Inicial Padr\u00e3o',
         desc: 'Define qual tela abre ao iniciar o aplicativo',
         val: stSettings.defaultHome === 'classic' ? 'Site Original' : 'Cat\u00e1logo Stremio'
-      },
-      {
-        key: 'minWatch',
-        label: 'Toler\u00e2ncia "Continuar Assistindo"',
-        desc: 'Tempo m\u00ednimo assistido antes de salvar na fila',
-        val: th.minMinutes + ' min'
       },
       {
         key: 'autoPlaySingle',
@@ -3914,14 +3939,6 @@
     } else if (key === 'defaultHome') {
       stSettings.defaultHome = (stSettings.defaultHome === 'classic') ? 'stremio' : 'classic';
       stSaveSettings();
-    } else if (key === 'minWatch') {
-      var th = stGetNativeThresholds();
-      var nextMin = nextInArray([1, 3, 5], th.minMinutes);
-      try {
-        if (window.AndroidCompat && window.AndroidCompat.setWatchThresholds) {
-          window.AndroidCompat.setWatchThresholds(nextMin, 0);
-        }
-      } catch (e1) {}
     } else if (key === 'autoPlaySingle') {
       stSettings.autoPlaySingle = !(stSettings.autoPlaySingle !== false);
       stSaveSettings();

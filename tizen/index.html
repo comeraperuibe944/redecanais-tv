@@ -63,7 +63,7 @@
       var OTA_CFG_KEY = 'rc_tz_ota_config_json';
       var OTA_BASE = 'https://raw.githubusercontent.com/comeraperuibe944/redecanais-tv/main/tizen/';
       var OTA_MANIFEST = OTA_BASE + 'manifest.json';
-      var DEFAULT_THRESHOLDS = { minMinutes: 3, completePct: 0 };
+      var DEFAULT_THRESHOLDS = { minMinutes: 0, completePct: 0 };
       var RC_ORIGIN = 'https://www.redecanais.ng';
 
       window.__rcTizenOrigin = RC_ORIGIN;
@@ -174,11 +174,8 @@
           return JSON.stringify(readJson(HISTORY_KEY, []));
         },
         reportWebVideoProgress: function(url, title, poster, posMs, durMs) {
-          var th = readJson(THRESHOLDS_KEY, DEFAULT_THRESHOLDS);
           var list = readJson(HISTORY_KEY, []);
           var safeDur = (typeof durMs === 'number' && isFinite(durMs) && durMs > 0) ? durMs : 0;
-          var ratio = safeDur > 0 ? (posMs / safeDur) : 0;
-          if (posMs < Math.min((th.minMinutes || 3) * 60000, 90000)) return;
           var prev = null;
           var nextList = [];
           for (var hi = 0; hi < list.length; hi++) {
@@ -190,32 +187,32 @@
               nextList.push(it);
             }
           }
+          var savePos = posMs;
+          var saveDur = safeDur;
+          if (prev && (prev.positionMs || 0) > 5000 && posMs < 5000 && (safeDur <= 0 || posMs < safeDur - 5000)) {
+            savePos = prev.positionMs;
+            if (safeDur <= 0) saveDur = prev.durationMs || 0;
+          }
+          var ratio = saveDur > 0 ? (savePos / saveDur) : 0;
           nextList.unshift({
             key: url, url: url,
             title: title || (prev && prev.title) || 'Continuar',
             poster: poster || (prev && prev.poster) || '',
-            positionMs: posMs, durationMs: safeDur,
-            progressPct: safeDur > 0 ? Math.min(99, Math.round(ratio * 100)) : 0,
+            positionMs: savePos, durationMs: saveDur,
+            progressPct: saveDur > 0 ? Math.min(99, Math.round(ratio * 100)) : 0,
             updatedAt: Date.now()
           });
-          if (nextList.length > 30) nextList.length = 30;
+          if (nextList.length > 200) nextList.length = 200;
           writeJson(HISTORY_KEY, nextList);
         },
         clearWatchHistory: function() {
           try { localStorage.removeItem(HISTORY_KEY); } catch (e) {}
         },
         getWatchThresholdsJson: function() {
-          var th = readJson(THRESHOLDS_KEY, DEFAULT_THRESHOLDS) || {};
-          return JSON.stringify({
-            minMinutes: Math.max(1, Math.min(10, th.minMinutes || 3)),
-            completePct: 0
-          });
+          return JSON.stringify({ minMinutes: 0, completePct: 0 });
         },
-        setWatchThresholds: function(minMinutes) {
-          writeJson(THRESHOLDS_KEY, {
-            minMinutes: Math.max(1, Math.min(10, minMinutes || 3)),
-            completePct: 0
-          });
+        setWatchThresholds: function() {
+          writeJson(THRESHOLDS_KEY, { minMinutes: 0, completePct: 0 });
         },
         clearCatalogCache: function() {
           memCatalogCache = {};
@@ -334,7 +331,7 @@
           var mf;
           try { mf = JSON.parse(raw); } catch (e) { return; }
           if (!mf || !mf.tizenWebVersion) return;
-          var localMeta = readJson(OTA_META_KEY, { tizenWebVersion: 24 });
+          var localMeta = readJson(OTA_META_KEY, { tizenWebVersion: 25 });
           if (mf.tizenWebVersion <= (localMeta.tizenWebVersion || 0)) return;
           var v = mf.tizenWebVersion;
           xhrGet(OTA_BASE + 'nav.js?t=' + v, function(jsText) {

@@ -4123,14 +4123,7 @@
   }
 
   function stGetNativeThresholds() {
-    var obj = { minMinutes: 3, completePct: 0 };
-    try {
-      if (window.AndroidCompat && window.AndroidCompat.getWatchThresholdsJson) {
-        var parsed = JSON.parse(window.AndroidCompat.getWatchThresholdsJson() || '{}');
-        if (parsed && parsed.minMinutes) obj.minMinutes = parsed.minMinutes;
-      }
-    } catch (e) {}
-    return obj;
+    return { minMinutes: 0, completePct: 0 };
   }
 
   function stLabelForScale(val) {
@@ -4151,7 +4144,6 @@
     var modal = document.getElementById('rc-st-settings-modal');
     if (!modal) return;
     if (!stSettings) stLoadSettings();
-    var th = stGetNativeThresholds();
 
     var rows = [
       {
@@ -4189,12 +4181,6 @@
         desc: 'Define qual tela abre ao iniciar o aplicativo',
         val: stSettings.defaultHome === 'classic' ? 'Site Original' : 'Cat\u00e1logo Stremio'
       }),
-      {
-        key: 'minWatch',
-        label: 'Toler\u00e2ncia "Continuar Assistindo"',
-        desc: 'Tempo m\u00ednimo assistido antes de salvar na fila',
-        val: th.minMinutes + ' min'
-      },
       {
         key: 'autoPlaySingle',
         label: 'Abrir Resultado \u00danico Automaticamente',
@@ -4289,14 +4275,6 @@
     } else if (key === 'defaultHome') {
       stSettings.defaultHome = (stSettings.defaultHome === 'classic') ? 'stremio' : 'classic';
       stSaveSettings();
-    } else if (key === 'minWatch') {
-      var th = stGetNativeThresholds();
-      var nextMin = nextInArray([1, 3, 5], th.minMinutes);
-      try {
-        if (window.AndroidCompat && window.AndroidCompat.setWatchThresholds) {
-          window.AndroidCompat.setWatchThresholds(nextMin, 0);
-        }
-      } catch (e1) {}
     } else if (key === 'autoPlaySingle') {
       stSettings.autoPlaySingle = !(stSettings.autoPlaySingle !== false);
       stSaveSettings();
@@ -4820,12 +4798,12 @@
   }
 })();
 
-/* ===== Tizen In-App Episode Picker, TV Channels, Subtitles & Fullscreen Player (OTA v24) ===== */
+/* ===== Tizen In-App Episode Picker, TV Channels, Subtitles & Fullscreen Player (OTA v25) ===== */
 (function() {
   if (window.__rcTzAppInstalled) return;
   window.__rcTzAppInstalled = true;
 
-  var TZ_OTA_VER = 24;
+  var TZ_OTA_VER = 25;
   window.__rcTizenOtaVersion = TZ_OTA_VER;
   var TZ_PRIMARY_ORIGIN = 'https://radar-do-litoral.pages.dev';
   var TZ_FALLBACK_ORIGIN = 'https://www.redecanais.ng';
@@ -4891,8 +4869,163 @@
     } catch (e) {}
   }
 
+  var TZ_HIST_KEY = 'rc_tz_watch_history';
+  var TZ_TH_KEY = 'rc_tz_thresholds';
+  var TZ_EP_MAP_KEY = 'rc_tz_ep_next_map_v1';
+  var TZ_EP_MAP_MAX = 300;
+  var tzCurPageNextEp = null;
+
+  function tzReadJsonLocal(k, fb) {
+    try {
+      var r = localStorage.getItem(k);
+      return r ? JSON.parse(r) : fb;
+    } catch (e) { return fb; }
+  }
+  function tzWriteJsonLocal(k, v) {
+    try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {}
+  }
+  function tzNormHistKey(u) {
+    var s = String(u || '').replace(/^\s+|\s+$/g, '');
+    if (!s) return '';
+    var m = s.match(/^https?:\/\/[^\/]+(\/[^?#]*)?(\?[^#]*)?/i);
+    if (m) {
+      var p = (m[1] || '/').replace(/\/+$/, '') || '/';
+      var q = m[2] || '';
+      return p + q;
+    }
+    return s;
+  }
+  function tzAdvanceHistoryToNext(completedUrl, nextUrl, nextTitle, poster) {
+    var nextKey = tzNormHistKey(nextUrl);
+    if (!nextKey) return;
+    var oldKey = tzNormHistKey(completedUrl);
+    var list = tzReadJsonLocal(TZ_HIST_KEY, []);
+    if (!Array.isArray(list)) list = [];
+    var inheritedPoster = String(poster || '').replace(/^\s+|\s+$/g, '');
+    var existingNext = null;
+    var nextList = [];
+    for (var i = 0; i < list.length; i++) {
+      var it = list[i];
+      if (!it) continue;
+      var ik = it.key ? tzNormHistKey(it.key) : tzNormHistKey(it.url);
+      if (oldKey && (it.url === completedUrl || ik === oldKey)) {
+        if (!inheritedPoster && it.poster) inheritedPoster = it.poster;
+        continue;
+      }
+      if (it.url === nextUrl || ik === nextKey) {
+        if (!existingNext) existingNext = it;
+        continue;
+      }
+      nextList.push(it);
+    }
+    if (!inheritedPoster && existingNext && existingNext.poster) inheritedPoster = existingNext.poster;
+    var cleanNextTitle = String(nextTitle || '').replace(/^\s+|\s+$/g, '');
+    nextList.unshift({
+      key: nextKey,
+      url: nextUrl,
+      title: cleanNextTitle || (existingNext && existingNext.title) || 'Pr\u00f3ximo epis\u00f3dio',
+      poster: inheritedPoster,
+      positionMs: (existingNext && existingNext.positionMs) ? existingNext.positionMs : 0,
+      durationMs: (existingNext && existingNext.durationMs) ? existingNext.durationMs : 0,
+      progressPct: (existingNext && existingNext.progressPct) ? existingNext.progressPct : 0,
+      updatedAt: Date.now()
+    });
+    if (nextList.length > 200) nextList.length = 200;
+    tzWriteJsonLocal(TZ_HIST_KEY, nextList);
+  }
+  function tzSaveEpNextMap(items, seriesTitle, poster, listUrl) {
+    if (!items || items.length < 2) return;
+    var map = tzReadJsonLocal(TZ_EP_MAP_KEY, {}) || {};
+    var cleanSeries = String(seriesTitle || '').replace(/^\s+|\s+$/g, '');
+    var cleanPoster = String(poster || '').replace(/^\s+|\s+$/g, '');
+    var cleanList = String(listUrl || '').replace(/^\s+|\s+$/g, '');
+    for (var i = 0; i < items.length - 1; i++) {
+      var cur = items[i];
+      var nxt = items[i + 1];
+      if (!cur || !nxt || !cur.url || !nxt.url) continue;
+      var ck = tzNormHistKey(cur.url);
+      if (!ck) continue;
+      delete map[ck];
+      map[ck] = {
+        nextUrl: nxt.url,
+        nextTitle: nxt.title || ('Epis\u00f3dio ' + (i + 2)),
+        seriesTitle: cleanSeries,
+        poster: cleanPoster,
+        listUrl: cleanList,
+        nextIdx: i + 1
+      };
+    }
+    var keys = Object.keys(map);
+    if (keys.length > TZ_EP_MAP_MAX) {
+      for (var d = 0; d < keys.length - TZ_EP_MAP_MAX; d++) {
+        delete map[keys[d]];
+      }
+    }
+    tzWriteJsonLocal(TZ_EP_MAP_KEY, map);
+  }
+  function tzBuildNextEpFromWatchDoc(doc, pageUrl, fallbackTitle, fallbackPoster) {
+    if (!doc || !pageUrl) return null;
+    var curKey = tzNormHistKey(pageUrl);
+    var curPath = curKey.toLowerCase();
+    var cm = curPath.match(/^\/([a-z0-9-]+?)-(?:(\d+)a?-temporada|temporada-(\d+)|s(\d+))-(?:episodio-|ep-?|e)(\d+)/i);
+    if (!cm) return null;
+    var slug = cm[1];
+    var curSeason = parseInt(cm[2] || cm[3] || cm[4] || '1', 10) || 1;
+    var curEp = parseInt(cm[5] || '0', 10) || 0;
+    if (!curEp) return null;
+    var wantLeg = curPath.indexOf('legendad') !== -1;
+    var wantDub = curPath.indexOf('dublad') !== -1;
+    var anchors = doc.querySelectorAll('a[href]');
+    var byKey = {};
+    for (var i = 0; i < anchors.length; i++) {
+      var a = anchors[i];
+      var rawHref = a.getAttribute('href') || '';
+      if (!rawHref || rawHref.charAt(0) === '#' || rawHref.indexOf('javascript:') === 0) continue;
+      var abs = tzRebaseIfDead(tzAbsUrl(rawHref, pageUrl));
+      var p = tzNormHistKey(abs).toLowerCase();
+      if (wantLeg && p.indexOf('dublad') !== -1) continue;
+      if (wantDub && p.indexOf('legendad') !== -1) continue;
+      var em = p.match(/^\/([a-z0-9-]+?)-(?:(\d+)a?-temporada|temporada-(\d+)|s(\d+))-(?:episodio-|ep-?|e)(\d+)/i);
+      if (!em || em[1] !== slug) continue;
+      var sn = parseInt(em[2] || em[3] || em[4] || '1', 10) || 1;
+      var epn = parseInt(em[5] || '0', 10) || 0;
+      if (!epn) continue;
+      var sk = sn + ':' + epn;
+      var lbl = (a.textContent || a.getAttribute('title') || '').replace(/\s+/g, ' ').trim();
+      if (!byKey[sk] || (lbl && !byKey[sk].title)) {
+        byKey[sk] = {
+          url: abs,
+          season: sn,
+          ep: epn,
+          title: lbl || (sn + '\u00aa Temp \u2022 Epis\u00f3dio ' + (epn < 10 ? '0' : '') + epn)
+        };
+      }
+    }
+    var eps = [];
+    for (var k in byKey) {
+      if (Object.prototype.hasOwnProperty.call(byKey, k)) eps.push(byKey[k]);
+    }
+    if (eps.length < 2) return null;
+    eps.sort(function(x, y) { return x.season !== y.season ? x.season - y.season : x.ep - y.ep; });
+    var seriesHint = String(fallbackTitle || '').split(/\s*[-\u2022]\s*(?:\d+\s*[\u00aa\u00ba\u00b0]?\s*temp|temporada|epis[o\u00f3]dio|ep\b)/i)[0].replace(/^\s+|\s+$/g, '');
+    tzSaveEpNextMap(eps, seriesHint, fallbackPoster || '', '');
+    for (var ei = 0; ei < eps.length; ei++) {
+      if (eps[ei].season === curSeason && eps[ei].ep === curEp && ei + 1 < eps.length) {
+        return {
+          url: eps[ei + 1].url,
+          title: eps[ei + 1].title,
+          seriesTitle: seriesHint,
+          poster: fallbackPoster || '',
+          listUrl: '',
+          nextIdx: -1
+        };
+      }
+    }
+    return null;
+  }
+
   // Upgrade origin to radar-do-litoral.pages.dev (unless user explicitly selected redecanais.ng),
-  // register TV remote keys via OTA, enable JS vertical scrolling, disable end-of-video CW removal,
+  // register TV remote keys via OTA, enable JS vertical scrolling, disable start/end CW removal,
   // and free old catalog caches
   try {
     var mirrorPref = '';
@@ -4910,36 +5043,10 @@
       window.AndroidCompat.getOtaVersionLabel = function() {
         return 'Tizen (OTA v' + TZ_OTA_VER + ')';
       };
-      var TZ_HIST_KEY = 'rc_tz_watch_history';
-      var TZ_TH_KEY = 'rc_tz_thresholds';
-      var tzReadJsonLocal = function(k, fb) {
-        try {
-          var r = localStorage.getItem(k);
-          return r ? JSON.parse(r) : fb;
-        } catch (e) { return fb; }
-      };
-      var tzWriteJsonLocal = function(k, v) {
-        try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {}
-      };
-      var tzNormHistKey = function(u) {
-        var s = String(u || '').replace(/^\s+|\s+$/g, '');
-        if (!s) return '';
-        var m = s.match(/^https?:\/\/[^\/]+(\/[^?#]*)?(\?[^#]*)?/i);
-        if (m) {
-          var p = (m[1] || '/').replace(/\/+$/, '') || '/';
-          var q = m[2] || '';
-          return p + q;
-        }
-        return s;
-      };
-      // Override bundled index.html shim so legacy .wgt installs never auto-remove items at end
+      // Override bundled index.html shim so legacy .wgt installs never remove items (no start/end tolerance)
       window.AndroidCompat.reportWebVideoProgress = function(url, title, poster, posMs, durMs) {
         var key = tzNormHistKey(url);
         if (!key || typeof posMs !== 'number' || !isFinite(posMs) || posMs < 0) return;
-        var th = tzReadJsonLocal(TZ_TH_KEY, { minMinutes: 3, completePct: 0 }) || {};
-        var minMin = Math.max(1, Math.min(10, th.minMinutes || 3));
-        var minSaveMs = Math.min(minMin * 60000, 90000);
-        if (posMs < minSaveMs) return;
         var list = tzReadJsonLocal(TZ_HIST_KEY, []);
         if (!Array.isArray(list)) list = [];
         var prev = null;
@@ -4954,7 +5061,13 @@
           }
         }
         var safeDur = (typeof durMs === 'number' && isFinite(durMs) && durMs > 0) ? durMs : 0;
-        var ratio = safeDur > 0 ? (posMs / safeDur) : 0;
+        var savePos = posMs;
+        var saveDur = safeDur;
+        if (prev && (prev.positionMs || 0) > 5000 && posMs < 5000 && (safeDur <= 0 || posMs < safeDur - 5000)) {
+          savePos = prev.positionMs;
+          if (safeDur <= 0) saveDur = prev.durationMs || 0;
+        }
+        var ratio = saveDur > 0 ? (savePos / saveDur) : 0;
         var cleanTitle = String(title || '').replace(/^\s+|\s+$/g, '');
         var cleanPoster = String(poster || '').replace(/^\s+|\s+$/g, '');
         nextList.unshift({
@@ -4962,12 +5075,12 @@
           url: url,
           title: cleanTitle || (prev && prev.title) || 'Continuar',
           poster: cleanPoster || (prev && prev.poster) || '',
-          positionMs: posMs,
-          durationMs: safeDur,
-          progressPct: safeDur > 0 ? Math.min(99, Math.round(ratio * 100)) : 0,
+          positionMs: savePos,
+          durationMs: saveDur,
+          progressPct: saveDur > 0 ? Math.min(99, Math.round(ratio * 100)) : 0,
           updatedAt: Date.now()
         });
-        if (nextList.length > 30) nextList.length = 30;
+        if (nextList.length > 200) nextList.length = 200;
         tzWriteJsonLocal(TZ_HIST_KEY, nextList);
       };
       window.AndroidCompat.getResumePositionMs = function(url) {
@@ -4988,17 +5101,10 @@
         return 0;
       };
       window.AndroidCompat.getWatchThresholdsJson = function() {
-        var th = tzReadJsonLocal(TZ_TH_KEY, { minMinutes: 3, completePct: 0 }) || {};
-        return JSON.stringify({
-          minMinutes: Math.max(1, Math.min(10, th.minMinutes || 3)),
-          completePct: 0
-        });
+        return JSON.stringify({ minMinutes: 0, completePct: 0 });
       };
-      window.AndroidCompat.setWatchThresholds = function(minMinutes) {
-        tzWriteJsonLocal(TZ_TH_KEY, {
-          minMinutes: Math.max(1, Math.min(10, minMinutes || 3)),
-          completePct: 0
-        });
+      window.AndroidCompat.setWatchThresholds = function() {
+        tzWriteJsonLocal(TZ_TH_KEY, { minMinutes: 0, completePct: 0 });
       };
     }
     if (document.documentElement) {
@@ -5914,6 +6020,9 @@
     tzEpKind = kind || 'episodes';
     tzSeriesTitle = title || 'Epis\u00f3dios';
     tzSeriesListUrl = sourceUrl || '';
+    if (tzEpKind === 'episodes' && items && items.length >= 2) {
+      tzSaveEpNextMap(items, tzSeriesTitle, tzSeriesPoster, tzSeriesListUrl);
+    }
     var titleEl = document.getElementById('rc-tz-ep-title');
     if (titleEl) titleEl.textContent = tzSeriesTitle + ' (' + items.length + ')';
     var list = document.getElementById('rc-tz-ep-list');
@@ -7031,7 +7140,7 @@
     } catch (e) {}
   }
 
-  function tzClosePlayer() {
+  function tzClosePlayer(skipSave) {
     tzPlayerVisible = false;
     tzPlayerMode = '';
     tzUserPaused = false;
@@ -7047,7 +7156,7 @@
     if (media) {
       var v = media.querySelector('video');
       if (v) {
-        tzSaveProgress(v);
+        if (!skipSave) tzSaveProgress(v);
         try {
           v.pause();
           v.removeAttribute('src');
@@ -7143,6 +7252,7 @@
         tzCenterToast('Retomando em ' + tzFmtTime(resumeMs / 1000), false);
       }
       tzUpdateProgressUi(v);
+      tzSaveProgress(v);
       if (tzCurType !== 'tv' && tzSubEnabled && !tzSubTrack && tzSubStatus === 'empty' && !tzSubRetried) {
         tzSubRetried = true;
         tzSubStartSearch(true);
@@ -7174,16 +7284,64 @@
     });
     v.addEventListener('ended', function() {
       if (!isActiveVideo()) return;
-      tzSaveProgress(v);
-      if (tzEpVisible && tzEpKind === 'episodes' && tzEpIdx + 1 < tzEpisodes.length) {
-        tzFocusEp(tzEpIdx + 1);
-        if (tzSeriesListUrl) {
-          try { localStorage.setItem(tzSeriesKey(tzSeriesListUrl), String(tzEpIdx)); } catch (eS) {}
+      var curUrlNow = tzCurUrl;
+      var curKeyNow = tzNormHistKey(curUrlNow);
+      var nxt = null;
+      if (tzCurType !== 'tv') {
+        if (tzEpVisible && tzEpKind === 'episodes' && tzEpisodes && tzEpisodes.length > 0) {
+          var liveIdx = tzEpIdx;
+          if (curKeyNow) {
+            for (var li = 0; li < tzEpisodes.length; li++) {
+              if (tzNormHistKey(tzEpisodes[li].url) === curKeyNow) { liveIdx = li; break; }
+            }
+          }
+          if (liveIdx >= 0 && liveIdx + 1 < tzEpisodes.length) {
+            nxt = {
+              url: tzEpisodes[liveIdx + 1].url,
+              title: tzEpisodes[liveIdx + 1].title,
+              seriesTitle: tzSeriesTitle,
+              poster: tzSeriesPoster,
+              listUrl: tzSeriesListUrl,
+              nextIdx: liveIdx + 1
+            };
+          }
         }
-        var nxt = tzEpisodes[tzEpIdx];
-        tzClosePlayer();
-        window.__rcTizenOpenUrl(nxt.url, tzSeriesTitle + ' \u2022 ' + nxt.title, tzSeriesPoster, 'episode');
+        if (!nxt && curKeyNow) {
+          var mapNow = tzReadJsonLocal(TZ_EP_MAP_KEY, {}) || {};
+          var saved = mapNow[curKeyNow];
+          if (saved && saved.nextUrl && tzNormHistKey(saved.nextUrl) !== curKeyNow) {
+            nxt = {
+              url: tzRebaseIfDead(saved.nextUrl),
+              title: saved.nextTitle || 'Pr\u00f3ximo epis\u00f3dio',
+              seriesTitle: saved.seriesTitle || '',
+              poster: saved.poster || tzSeriesPoster || '',
+              listUrl: saved.listUrl || '',
+              nextIdx: typeof saved.nextIdx === 'number' ? saved.nextIdx : -1
+            };
+          }
+        }
+        if (!nxt && tzCurPageNextEp && tzCurPageNextEp.url && tzNormHistKey(tzCurPageNextEp.url) !== curKeyNow) {
+          nxt = tzCurPageNextEp;
+        }
+      }
+      if (nxt && nxt.url) {
+        var sTitle = String(nxt.seriesTitle || '').replace(/^\s+|\s+$/g, '');
+        var eTitle = String(nxt.title || 'Pr\u00f3ximo epis\u00f3dio').replace(/^\s+|\s+$/g, '');
+        var fullNextTitle = (sTitle && eTitle.toLowerCase().indexOf(sTitle.toLowerCase()) === -1)
+          ? (sTitle + ' \u2022 ' + eTitle) : eTitle;
+        var nextPoster = nxt.poster || tzSeriesPoster || '';
+        if (tzEpVisible && tzEpKind === 'episodes' && nxt.nextIdx >= 0 && nxt.nextIdx < tzEpisodes.length) {
+          tzFocusEp(nxt.nextIdx);
+        }
+        var listKeyUrl = nxt.listUrl || tzSeriesListUrl || '';
+        if (listKeyUrl && nxt.nextIdx >= 0) {
+          try { localStorage.setItem(tzSeriesKey(listKeyUrl), String(nxt.nextIdx)); } catch (eS) {}
+        }
+        tzAdvanceHistoryToNext(curUrlNow, nxt.url, fullNextTitle, nextPoster);
+        tzClosePlayer(true);
+        window.__rcTizenOpenUrl(nxt.url, fullNextTitle, nextPoster, 'episode');
       } else {
+        tzSaveProgress(v);
         tzCenterToast('Fim do v\u00eddeo', true);
         tzShowHud();
       }
@@ -7394,6 +7552,11 @@
       }
     }
 
+    // Parse same-series episode links sorted by (season, ep) so auto-next works even from Continue Watching
+    tzCurPageNextEp = (mediaTypeHint !== 'tv' && doc)
+      ? tzBuildNextEpFromWatchDoc(doc, finalUrl, pageTitle, posterHint || tzSeriesPoster)
+      : null;
+
     // Resolve direct MP4/M3U8 (via data-antigo /player3/server.php or live.php) or third-party embeddable iframe
     tzResolvePlayerCandidates(finalUrl, html, doc, seq, function(resolved) {
       if (seq !== tzReqSeq) return;
@@ -7427,6 +7590,7 @@
   window.__rcTizenOpenUrl = function(url, titleHint, posterHint, mediaTypeHint) {
     if (!url) return;
     tzAbortPending();
+    tzCurPageNextEp = null;
     var seq = tzReqSeq;
     var targetUrl = tzRebaseIfDead(url);
 

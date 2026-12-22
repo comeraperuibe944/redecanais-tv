@@ -24,9 +24,8 @@ import java.util.concurrent.ThreadFactory;
 
 /**
  * Thread-safe persistent store for "Continuar Assistindo" (Continue Watching).
- * Applies minimum watch tolerance (~3 min, scaled down to 90s for short episodes),
- * never auto-removes movies at the end of playback, and advances completed series
- * episodes to the next episode automatically.
+ * Saves progress immediately with zero start/end auto-removal tolerance
+ * and advances completed series episodes to the next episode automatically.
  */
 public final class WatchHistoryStore {
     private static final String TAG = "RcWatchHistory";
@@ -35,7 +34,7 @@ public final class WatchHistoryStore {
     private static final String KEY_MIN_WATCH_MIN = "min_watch_minutes";
     private static final String KEY_COMPLETE_PCT = "complete_pct";
     private static final String KEY_EPISODE_NEXT_MAP = "episode_next_map_v1";
-    private static final int MAX_ITEMS = 30;
+    private static final int MAX_ITEMS = 200;
     private static final int MAX_EPISODE_LINKS = 250;
     private static final long RESUME_REWIND_MS = 5000L;
 
@@ -66,13 +65,13 @@ public final class WatchHistoryStore {
             return t;
         }
     });
-    private volatile int minWatchMinutes = 3;
+    private volatile int minWatchMinutes = 0;
     private volatile int completePct = 0;
 
     public WatchHistoryStore(Context context) {
         this.storageFile = new File(context.getFilesDir(), FILE_NAME);
         this.prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-        this.minWatchMinutes = Math.max(1, Math.min(10, prefs.getInt(KEY_MIN_WATCH_MIN, 3)));
+        this.minWatchMinutes = 0;
         this.completePct = 0;
         loadFromDisk();
         loadEpisodeMap();
@@ -86,35 +85,24 @@ public final class WatchHistoryStore {
     }
 
     public static long computeMinSaveThresholdMs(long durationMs) {
-        if (durationMs <= 0L) {
-            return 180000L;
-        }
-        long tenPercent = Math.round(durationMs * 0.10d);
-        return Math.min(180000L, Math.max(90000L, tenPercent));
+        return 0L;
     }
 
     public long computeEffectiveMinSaveMs(long durationMs) {
-        long capMs = minWatchMinutes * 60000L;
-        if (durationMs <= 0L) {
-            return capMs;
-        }
-        long floorMs = Math.min(capMs, 90000L);
-        long tenPercent = Math.round(durationMs * 0.10d);
-        return Math.min(capMs, Math.max(floorMs, tenPercent));
+        return 0L;
     }
 
     public void setThresholds(int minMinutes, int completePercent) {
-        int clampedMin = Math.max(1, Math.min(10, minMinutes));
-        this.minWatchMinutes = clampedMin;
+        this.minWatchMinutes = 0;
         this.completePct = 0;
         prefs.edit()
-                .putInt(KEY_MIN_WATCH_MIN, clampedMin)
+                .putInt(KEY_MIN_WATCH_MIN, 0)
                 .putInt(KEY_COMPLETE_PCT, 0)
                 .apply();
     }
 
     public String getThresholdsJson() {
-        return "{\"minMinutes\":" + minWatchMinutes + ",\"completePct\":0}";
+        return "{\"minMinutes\":0,\"completePct\":0}";
     }
 
     public void clearAll() {
@@ -151,13 +139,19 @@ public final class WatchHistoryStore {
 
         synchronized (lock) {
             int existingIdx = findIndexByKey(key);
-            long minSaveMs = computeEffectiveMinSaveMs(durationMs);
-            if (positionMs < minSaveMs) {
-                return;
-            }
-
             JSONObject prev = (existingIdx >= 0) ? items.remove(existingIdx) : null;
             JSONObject entry = (prev != null) ? prev : new JSONObject();
+            long savePos = positionMs;
+            long saveDur = Math.max(0L, durationMs);
+            if (prev != null) {
+                long prevPos = prev.optLong("positionMs", 0L);
+                long prevDur = prev.optLong("durationMs", 0L);
+                if (prevPos > RESUME_REWIND_MS && positionMs < RESUME_REWIND_MS
+                        && (saveDur <= 0L || positionMs < saveDur - RESUME_REWIND_MS)) {
+                    savePos = prevPos;
+                    if (saveDur <= 0L) saveDur = prevDur;
+                }
+            }
             try {
                 entry.put("key", key);
                 entry.put("url", url);
@@ -173,9 +167,9 @@ public final class WatchHistoryStore {
                 } else if (!entry.has("poster")) {
                     entry.put("poster", "");
                 }
-                entry.put("positionMs", positionMs);
-                entry.put("durationMs", Math.max(0L, durationMs));
-                entry.put("progressPct", durationMs > 0L ? (int) Math.min(99L, Math.round((positionMs * 100.0d) / durationMs)) : 0);
+                entry.put("positionMs", savePos);
+                entry.put("durationMs", saveDur);
+                entry.put("progressPct", saveDur > 0L ? (int) Math.min(99L, Math.round((savePos * 100.0d) / saveDur)) : 0);
                 entry.put("updatedAt", System.currentTimeMillis());
                 items.add(0, entry);
                 while (items.size() > MAX_ITEMS) {
@@ -280,8 +274,7 @@ public final class WatchHistoryStore {
             if (dur > 0L && pos >= dur - RESUME_REWIND_MS) {
                 return 0;
             }
-            long minSaveMs = computeEffectiveMinSaveMs(dur);
-            if (pos < minSaveMs) {
+            if (pos <= RESUME_REWIND_MS) {
                 return 0;
             }
             long resume = Math.max(0L, pos - RESUME_REWIND_MS);

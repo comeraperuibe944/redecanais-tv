@@ -2151,7 +2151,7 @@ public class CoreController implements AppDelegate {
         public String getWatchThresholdsJson() {
             return (watchHistoryStore != null)
                     ? watchHistoryStore.getThresholdsJson()
-                    : "{\"minMinutes\":3,\"completePct\":0}";
+                    : "{\"minMinutes\":0,\"completePct\":0}";
         }
 
         @JavascriptInterface
