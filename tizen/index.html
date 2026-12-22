@@ -334,7 +334,7 @@
           var mf;
           try { mf = JSON.parse(raw); } catch (e) { return; }
           if (!mf || !mf.tizenWebVersion) return;
-          var localMeta = readJson(OTA_META_KEY, { tizenWebVersion: 23 });
+          var localMeta = readJson(OTA_META_KEY, { tizenWebVersion: 24 });
           if (mf.tizenWebVersion <= (localMeta.tizenWebVersion || 0)) return;
           var v = mf.tizenWebVersion;
           xhrGet(OTA_BASE + 'nav.js?t=' + v, function(jsText) {
