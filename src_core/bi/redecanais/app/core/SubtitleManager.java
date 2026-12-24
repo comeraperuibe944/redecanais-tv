@@ -311,20 +311,8 @@ public final class SubtitleManager {
         int season = ep.season > 0 ? ep.season : 1;
         int episode = ep.episode > 0 ? ep.episode : 1;
 
-        String imdbId = resolveImdbId(seq, mediaId, resolvedType, title, pageUrl, yearHint);
+        List<String> imdbCandidates = resolveImdbCandidates(seq, mediaId, resolvedType, title, pageUrl, yearHint);
         if (seq != activeSeq.get()) {
-            return new SearchResult(Collections.<SubtitleCandidate>emptyList(), -1, null);
-        }
-        if (imdbId == null || imdbId.isEmpty()) {
-            // Try opposite type as fallback in case movie/series classification differed
-            String altType = "series".equals(resolvedType) ? "movie" : "series";
-            imdbId = resolveImdbId(seq, mediaId, altType, title, pageUrl, yearHint);
-            if (imdbId != null && !imdbId.isEmpty()) {
-                resolvedType = altType;
-                isSeries = "series".equals(altType);
-            }
-        }
-        if (seq != activeSeq.get() || imdbId == null || imdbId.isEmpty()) {
             return new SearchResult(Collections.<SubtitleCandidate>emptyList(), -1, null);
         }
 
@@ -334,37 +322,93 @@ public final class SubtitleManager {
             return new SearchResult(Collections.<SubtitleCandidate>emptyList(), -1, null);
         }
 
-        String queryId = isSeries ? (imdbId + ":" + season + ":" + episode) : imdbId;
-        List<SubtitleCandidate> candidates = fetchCandidates(resolvedType, imdbId, isSeries, season, episode, queryId, hashInfo, seq);
-        if (seq != activeSeq.get() || candidates.isEmpty()) {
-            return new SearchResult(candidates, -1, null);
+        SearchResult bestOverall = tryCandidatesForType(
+                seq, resolvedType, isSeries, season, episode, imdbCandidates, hashInfo, videoDurationMs);
+        if (seq != activeSeq.get()) {
+            return new SearchResult(Collections.<SubtitleCandidate>emptyList(), -1, null);
+        }
+        if (bestOverall != null && bestOverall.selectedTrack != null) {
+            return bestOverall;
         }
 
-        // Layer 2: Auto-select best synced PT-BR candidate (dubbing/CC/official streaming + runtime fit)
-        int bestIdx = -1;
-        SubtitleTrack bestTrack = null;
+        // Try opposite type as fallback in case movie/series classification differed
+        String altType = "series".equals(resolvedType) ? "movie" : "series";
+        boolean altIsSeries = "series".equals(altType);
+        List<String> altImdbCandidates = resolveImdbCandidates(seq, "", altType, title, pageUrl, yearHint);
+        if (seq != activeSeq.get()) {
+            return new SearchResult(Collections.<SubtitleCandidate>emptyList(), -1, null);
+        }
+        SearchResult altResult = tryCandidatesForType(
+                seq, altType, altIsSeries, season, episode, altImdbCandidates, hashInfo, videoDurationMs);
+        if (altResult != null && altResult.selectedTrack != null) {
+            return altResult;
+        }
+        if (bestOverall != null && !bestOverall.candidates.isEmpty()) {
+            return bestOverall;
+        }
+        if (altResult != null) {
+            return altResult;
+        }
+        return new SearchResult(Collections.<SubtitleCandidate>emptyList(), -1, null);
+    }
 
-        int evaluated = 0;
-        double bestScore = -1e9;
-        for (int i = 0; i < candidates.size() && evaluated < 4; i++) {
-            SubtitleCandidate c = candidates.get(i);
-            evaluated++;
-            SubtitleTrack parsed = downloadAndParseTrack(c.url, seq);
-            if (seq != activeSeq.get()) return new SearchResult(candidates, -1, null);
-            if (parsed == null || parsed.count < 5) continue;
+    private SearchResult tryCandidatesForType(int seq, String type, boolean isSeries,
+                                              int season, int episode, List<String> imdbCandidates,
+                                              VideoHashInfo hashInfo, int videoDurationMs) {
+        if (imdbCandidates == null || imdbCandidates.isEmpty()) return null;
+        SearchResult firstNonEmpty = null;
+        for (int ci = 0; ci < imdbCandidates.size() && ci < 4; ci++) {
+            if (seq != activeSeq.get()) return null;
+            String imdbId = imdbCandidates.get(ci);
+            if (imdbId == null || imdbId.isEmpty()) continue;
 
-            double score = scoreTrackFit(parsed, c, videoDurationMs);
-            if (score > bestScore) {
-                bestScore = score;
-                bestIdx = i;
-                bestTrack = parsed;
+            String queryId = isSeries ? (imdbId + ":" + season + ":" + episode) : imdbId;
+            // Only use videoHash on the very first candidate to avoid duplicate hash calls
+            VideoHashInfo useHash = (ci == 0) ? hashInfo : null;
+            List<SubtitleCandidate> candidates = fetchCandidates(type, imdbId, isSeries, season, episode, queryId, useHash, seq);
+            if (seq != activeSeq.get()) return null;
+            if (candidates.isEmpty()) continue;
+
+            // Layer 2: Auto-select best synced PT-BR candidate (dubbing/CC/official streaming + runtime fit)
+            int bestIdx = -1;
+            SubtitleTrack bestTrack = null;
+            double bestScore = -1e9;
+            int evaluated = 0;
+            for (int i = 0; i < candidates.size() && evaluated < 4; i++) {
+                SubtitleCandidate c = candidates.get(i);
+                evaluated++;
+                SubtitleTrack parsed = downloadAndParseTrack(c.url, seq);
+                if (seq != activeSeq.get()) return null;
+                if (parsed == null || parsed.count < 5) continue;
+
+                double score = scoreTrackFit(parsed, c, videoDurationMs);
+                if (score > bestScore) {
+                    bestScore = score;
+                    bestIdx = i;
+                    bestTrack = parsed;
+                }
+                if (score >= 150.0d && c.langPriority == 0 && (c.hashMatched || c.qualityScore >= 80)) {
+                    break;
+                }
             }
-            if (score >= 150.0d && c.langPriority == 0 && (c.hashMatched || c.qualityScore >= 80)) {
-                break;
+
+            if (bestTrack != null) {
+                boolean runtimeMismatch = false;
+                if (videoDurationMs > 60000 && bestTrack.lastEndMs > 0) {
+                    double ratio = (double) bestTrack.lastEndMs / (double) videoDurationMs;
+                    if (ratio < 0.55d || ratio > 1.15d) {
+                        runtimeMismatch = true;
+                    }
+                }
+                SearchResult res = new SearchResult(candidates, bestIdx, bestTrack);
+                if (firstNonEmpty == null) firstNonEmpty = res;
+                if (!runtimeMismatch) {
+                    // Cache the verified winning IMDb ID for this title
+                    return res;
+                }
             }
         }
-
-        return new SearchResult(candidates, bestIdx, bestTrack);
+        return firstNonEmpty;
     }
 
     private static double scoreTrackFit(SubtitleTrack track, SubtitleCandidate cand, int videoDurationMs) {
@@ -606,27 +650,44 @@ public final class SubtitleManager {
         return -1;
     }
 
-    private String resolveImdbId(int seq, String mediaId, String type, String rawTitle, String pageUrl, String yearHint) {
-        if (seq != activeSeq.get()) return null;
+    private static final class ScoredImdb {
+        final String id;
+        final int score;
+        final int rankIdx;
+
+        ScoredImdb(String id, int score, int rankIdx) {
+            this.id = id;
+            this.score = score;
+            this.rankIdx = rankIdx;
+        }
+    }
+
+    private List<String> resolveImdbCandidates(int seq, String mediaId, String type, String rawTitle, String pageUrl, String yearHint) {
+        List<String> out = new ArrayList<String>();
+        HashSet<String> seen = new HashSet<String>();
+        if (seq != activeSeq.get()) return out;
 
         if (mediaId != null) {
             String trimmedId = mediaId.trim();
             if (IMDB_ID_PATTERN.matcher(trimmedId).matches()) {
-                return trimmedId.toLowerCase(Locale.US);
-            }
-            if (trimmedId.startsWith("tmdb:")) {
+                String low = trimmedId.toLowerCase(Locale.US);
+                if (seen.add(low)) out.add(low);
+            } else if (trimmedId.startsWith("tmdb:")) {
                 String cached = getCachedImdb(trimmedId);
-                if (cached != null) return cached;
-                String fromTmdb = fetchImdbFromTmdbMeta(type, trimmedId, seq);
-                if (fromTmdb != null) {
-                    putCachedImdb(trimmedId, fromTmdb);
-                    return fromTmdb;
+                if (cached != null) {
+                    if (seen.add(cached)) out.add(cached);
+                } else {
+                    String fromTmdb = fetchImdbFromTmdbMeta(type, trimmedId, seq);
+                    if (fromTmdb != null) {
+                        putCachedImdb(trimmedId, fromTmdb);
+                        if (seen.add(fromTmdb)) out.add(fromTmdb);
+                    }
                 }
             }
         }
 
         String cleanedTitle = cleanTitleForSearch(rawTitle, pageUrl);
-        if (cleanedTitle.length() < 2) return null;
+        if (cleanedTitle.length() < 2) return out;
 
         int targetYear = extractYear(yearHint);
         if (targetYear == 0) targetYear = extractYear(rawTitle);
@@ -634,23 +695,35 @@ public final class SubtitleManager {
 
         String cacheKey = type + "|" + cleanedTitle.toLowerCase(Locale.US) + "|" + targetYear;
         String cached = getCachedImdb(cacheKey);
-        if (cached != null) return cached;
-
-        // 1. Search Cinemeta (fast, returns IMDb tt... directly)
-        String fromCinemeta = searchCinemetaForImdb(type, cleanedTitle, targetYear, seq);
-        if (fromCinemeta != null) {
-            putCachedImdb(cacheKey, fromCinemeta);
-            return fromCinemeta;
+        if (cached != null && seen.add(cached)) {
+            out.add(cached);
         }
-        if (seq != activeSeq.get()) return null;
 
-        // 2. Fallback: Search TMDB PT-BR (handles localized Portuguese titles like "Vingadores", "O Poderoso Chefão")
-        String fromTmdbSearch = searchTmdbPtForImdb(type, cleanedTitle, targetYear, seq);
-        if (fromTmdbSearch != null) {
-            putCachedImdb(cacheKey, fromTmdbSearch);
-            return fromTmdbSearch;
+        // 1. Query TMDB PT-BR FIRST (RedeCanais titles are Brazilian Portuguese, e.g., "Duna" -> tt1160419)
+        List<ScoredImdb> tmdbHits = searchTmdbPtCandidates(type, cleanedTitle, targetYear, seq);
+        for (int i = 0; i < tmdbHits.size() && out.size() < 4; i++) {
+            String id = tmdbHits.get(i).id;
+            if (id != null && !id.isEmpty() && seen.add(id)) {
+                out.add(id);
+            }
         }
-        return null;
+        if (seq != activeSeq.get()) return out;
+
+        // 2. Also query Cinemeta as fallback/supplement (handles original English titles & rare PT misses)
+        if (out.size() < 2) {
+            List<ScoredImdb> cmHits = searchCinemetaCandidates(type, cleanedTitle, targetYear, seq);
+            for (int i = 0; i < cmHits.size() && out.size() < 5; i++) {
+                String id = cmHits.get(i).id;
+                if (id != null && !id.isEmpty() && seen.add(id)) {
+                    out.add(id);
+                }
+            }
+        }
+
+        if (!out.isEmpty() && cached == null) {
+            putCachedImdb(cacheKey, out.get(0));
+        }
+        return out;
     }
 
     private String fetchImdbFromTmdbMeta(String type, String tmdbId, int seq) {
@@ -672,19 +745,18 @@ public final class SubtitleManager {
         return null;
     }
 
-    private String searchCinemetaForImdb(String type, String query, int targetYear, int seq) {
+    private List<ScoredImdb> searchCinemetaCandidates(String type, String query, int targetYear, int seq) {
+        List<ScoredImdb> ranked = new ArrayList<ScoredImdb>();
         try {
             String encoded = URLEncoder.encode(query, "UTF-8").replace("+", "%20");
             String url = CINEMETA_SEARCH_BASE + type + "/top/search=" + encoded + ".json";
             String json = fetchText(url, null, CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS, seq);
-            if (json == null || json.isEmpty()) return null;
+            if (json == null || json.isEmpty()) return ranked;
             JSONObject root = new JSONObject(json);
             JSONArray metas = root.optJSONArray("metas");
-            if (metas == null || metas.length() == 0) return null;
+            if (metas == null || metas.length() == 0) return ranked;
 
             String normQuery = normalizeForCompare(query);
-            String bestId = null;
-            int bestScore = -1;
             int limit = Math.min(metas.length(), 8);
             for (int i = 0; i < limit; i++) {
                 JSONObject m = metas.optJSONObject(i);
@@ -694,31 +766,35 @@ public final class SubtitleManager {
                 String name = m.optString("name", "").trim();
                 int y = extractYear(m.optString("releaseInfo", ""));
                 int score = scoreTitleMatch(normQuery, normalizeForCompare(name), targetYear, y, i);
-                if (score > bestScore) {
-                    bestScore = score;
-                    bestId = id.toLowerCase(Locale.US);
+                if (score >= 20) {
+                    ranked.add(new ScoredImdb(id.toLowerCase(Locale.US), score, i));
                 }
             }
-            return (bestScore >= 20) ? bestId : null;
+            Collections.sort(ranked, new Comparator<ScoredImdb>() {
+                @Override
+                public int compare(ScoredImdb a, ScoredImdb b) {
+                    if (b.score != a.score) return b.score - a.score;
+                    return a.rankIdx - b.rankIdx;
+                }
+            });
         } catch (Throwable t) {
             Log.w(TAG, "Cinemeta search failed for " + query, t);
-            return null;
         }
+        return ranked;
     }
 
-    private String searchTmdbPtForImdb(String type, String query, int targetYear, int seq) {
+    private List<ScoredImdb> searchTmdbPtCandidates(String type, String query, int targetYear, int seq) {
+        List<ScoredImdb> ranked = new ArrayList<ScoredImdb>();
         try {
             String encoded = URLEncoder.encode(query, "UTF-8").replace("+", "%20");
             String url = TMDB_PT_SEARCH_BASE + type + "/tmdb.top/search=" + encoded + ".json";
             String json = fetchText(url, null, CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS, seq);
-            if (json == null || json.isEmpty()) return null;
+            if (json == null || json.isEmpty()) return ranked;
             JSONObject root = new JSONObject(json);
             JSONArray metas = root.optJSONArray("metas");
-            if (metas == null || metas.length() == 0) return null;
+            if (metas == null || metas.length() == 0) return ranked;
 
             String normQuery = normalizeForCompare(query);
-            String bestCandidateId = null;
-            int bestScore = -1;
             int limit = Math.min(metas.length(), 8);
             for (int i = 0; i < limit; i++) {
                 JSONObject m = metas.optJSONObject(i);
@@ -730,29 +806,35 @@ public final class SubtitleManager {
                 String name = m.optString("name", "").trim();
                 int y = extractYear(m.optString("releaseInfo", ""));
                 int score = scoreTitleMatch(normQuery, normalizeForCompare(name), targetYear, y, i);
-                if (score > bestScore) {
-                    bestScore = score;
-                    bestCandidateId = chosenId;
+                if (score >= 15) {
+                    if (IMDB_ID_PATTERN.matcher(chosenId).matches()) {
+                        ranked.add(new ScoredImdb(chosenId.toLowerCase(Locale.US), score, i));
+                    } else if (chosenId.startsWith("tmdb:") && ranked.size() < 2) {
+                        String resolved = fetchImdbFromTmdbMeta(type, chosenId, seq);
+                        if (resolved != null && !resolved.isEmpty()) {
+                            ranked.add(new ScoredImdb(resolved, score, i));
+                        }
+                    }
                 }
             }
-            if (bestCandidateId == null || bestScore < 15) return null;
-            if (IMDB_ID_PATTERN.matcher(bestCandidateId).matches()) {
-                return bestCandidateId.toLowerCase(Locale.US);
-            }
-            if (bestCandidateId.startsWith("tmdb:")) {
-                return fetchImdbFromTmdbMeta(type, bestCandidateId, seq);
-            }
+            Collections.sort(ranked, new Comparator<ScoredImdb>() {
+                @Override
+                public int compare(ScoredImdb a, ScoredImdb b) {
+                    if (b.score != a.score) return b.score - a.score;
+                    return a.rankIdx - b.rankIdx;
+                }
+            });
         } catch (Throwable t) {
             Log.w(TAG, "TMDB PT-BR search failed for " + query, t);
         }
-        return null;
+        return ranked;
     }
 
     private static int scoreTitleMatch(String normQuery, String normCand, int targetYear, int candYear, int rankIdx) {
         if (normQuery.isEmpty() || normCand.isEmpty()) return 0;
         int score = 0;
         if (normQuery.equals(normCand)) {
-            score += 100;
+            score += 90;
         } else if (normCand.startsWith(normQuery) || normQuery.startsWith(normCand)) {
             score += 65;
         } else if (normCand.contains(normQuery) || normQuery.contains(normCand)) {
@@ -769,11 +851,17 @@ public final class SubtitleManager {
         }
         if (targetYear > 0 && candYear > 0) {
             int diff = Math.abs(targetYear - candYear);
-            if (diff == 0) score += 30;
-            else if (diff == 1) score += 15;
-            else if (diff >= 4) score -= 25;
+            if (diff == 0) {
+                score += 45;
+                if (rankIdx == 0) score += 25;
+            } else if (diff == 1) {
+                score += 20;
+            } else if (diff >= 4) {
+                score -= 30;
+            }
         }
-        score -= rankIdx * 2;
+        // Favor higher-ranked (more popular) matches strongly so obscure titles don't beat blockbusters
+        score -= rankIdx * 10;
         return score;
     }
 
@@ -1154,9 +1242,10 @@ public final class SubtitleManager {
         s = s.replaceAll("(?i)\\btemporada\\s*\\d{1,2}.*$", "");
         s = s.replaceAll("(?i)\\bepis[o\\u00f3]dio\\s*\\d{1,3}.*$", "");
         s = s.replaceAll("(?i)\\bs\\d{1,2}\\s*[ex]\\d{1,3}.*$", "");
-        s = s.replaceAll("(?i)\\b(dublado|legendado|dual\\s*[a\\u00e1]udio|nacional|online|gr[a\\u00e1]tis|completo|full\\s*hd|4k|hd|bluray|web-dl)\\b", " ");
+        s = s.replaceAll("(?i)\\b(dublado|legendado|dual\\s*[a\\u00e1]udio|nacional|online|gr[a\\u00e1]tis|completo|full\\s*hd|1080p|720p|480p|2160p|4k|hd|bluray|web-dl|iptv|hdcam|cam)\\b", " ");
         s = s.replaceAll("\\(?\\b(19\\d{2}|20\\d{2})\\b\\)?", " ");
-        s = s.replaceAll("[\\-–—:|/\\u2022]+\\s*$", "");
+        s = s.replaceAll("[\\(\\)\\[\\]]", " ");
+        s = s.replaceAll("[\\s\\-–—:|/\\u2022]+$", "");
         s = s.replaceAll("\\s+", " ").trim();
         return s;
     }
@@ -1209,7 +1298,7 @@ public final class SubtitleManager {
     }
 
     private String fetchText(String urlStr, Map<String, String> headers, int connectMs, int readMs, int seq) {
-        byte[] bytes = fetchBytes(urlStr, headers, connectMs, readMs, 256 * 1024, seq);
+        byte[] bytes = fetchBytes(urlStr, headers, connectMs, readMs, 512 * 1024, seq);
         if (bytes == null) return null;
         return new String(bytes, Charset.forName("UTF-8"));
     }
