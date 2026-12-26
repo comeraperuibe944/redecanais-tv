@@ -621,6 +621,42 @@ html.rc-show-imdb .rc-st-imdb-tag {
   min-height: 52px;
 }
 
+.rc-st-search-input {
+  flex: 1;
+  width: 100%;
+  box-sizing: border-box;
+  background: rgba(255, 255, 255, 0.10);
+  border: 3px solid rgba(255, 255, 255, 0.18);
+  border-radius: 999px;
+  padding: 15px 24px;
+  font-size: 22px;
+  font-weight: 500;
+  color: #ffffff;
+  outline: none;
+  min-height: 58px;
+}
+
+.rc-st-search-input::placeholder {
+  color: rgba(255, 255, 255, 0.48);
+}
+
+.rc-st-search-input[data-rc-focus="1"],
+.rc-st-search-input:focus {
+  border-color: #ffffff !important;
+  background: rgba(255, 255, 255, 0.16) !important;
+}
+
+.rc-st-search-actions {
+  margin-top: 16px;
+  margin-bottom: 10px;
+}
+
+.rc-st-search-hint {
+  margin-top: 8px;
+  font-size: 16px;
+  color: rgba(255, 255, 255, 0.56);
+}
+
 .rc-st-btn {
   display: inline-block;
   padding: 12px 22px;

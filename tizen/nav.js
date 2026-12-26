@@ -4049,6 +4049,10 @@
   }
 
   function stUpdateSearchDisplay() {
+    var inp = document.getElementById('rc-st-search-input');
+    if (inp && inp.value !== stSearchQuery) {
+      inp.value = stSearchQuery || '';
+    }
     var disp = document.getElementById('rc-st-search-display');
     if (disp) {
       disp.textContent = stSearchQuery ? stSearchQuery : 'Digite o nome do filme ou s\u00e9rie...';
@@ -4070,47 +4074,77 @@
       modal = document.createElement('div');
       modal.id = 'rc-st-search-modal';
       modal.className = 'rc-st-modal-backdrop';
-
-      var rowsDef = [
-        ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'],
-        ['Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I', 'O', 'P'],
-        ['A', 'S', 'D', 'F', 'G', 'H', 'J', 'K', 'L', '-'],
-        ['Z', 'X', 'C', 'V', 'B', 'N', 'M', 'ESPACO', 'APAGAR']
-      ];
-      var kbdHtml = '';
-      for (var r = 0; r < rowsDef.length; r++) {
-        kbdHtml += '<div class="rc-st-kbd-row">';
-        for (var k = 0; k < rowsDef[r].length; k++) {
-          var keyVal = rowsDef[r][k];
-          var label = keyVal === 'ESPACO' ? 'Espa\u00e7o' : (keyVal === 'APAGAR' ? 'Apagar' : keyVal);
-          kbdHtml += '<button type="button" class="rc-st-key" data-rc-st-action="kbd-key" data-st-key="' + keyVal + '">' + label + '</button>';
-        }
-        kbdHtml += '</div>';
-      }
-
       modal.innerHTML =
-        '<div class="rc-st-modal-box">' +
+        '<div class="rc-st-modal-box rc-st-search-box">' +
           '<h2 class="rc-st-modal-title">Buscar no RedeCanais</h2>' +
           '<div class="rc-st-search-bar">' +
-            '<div id="rc-st-search-display" class="rc-st-search-display"></div>' +
+            '<input id="rc-st-search-input" class="rc-st-search-input" type="search" ' +
+              'data-rc-st-action="search-input" ' +
+              'placeholder="Digite o nome do filme ou s\u00e9rie..." ' +
+              'autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false">' +
           '</div>' +
-          '<div class="rc-st-modal-actions" style="margin-bottom:14px;">' +
+          '<div class="rc-st-modal-actions rc-st-search-actions">' +
             '<button type="button" class="rc-st-btn rc-st-btn-primary" data-rc-st-action="search-submit">Buscar Agora</button>' +
             '<button type="button" class="rc-st-btn" data-rc-st-action="search-clear">Limpar</button>' +
             '<button type="button" class="rc-st-btn" data-rc-st-action="close-search">Fechar</button>' +
           '</div>' +
-          kbdHtml +
+          '<div class="rc-st-search-hint">Pressione OK no campo para abrir o teclado da TV e \u25bc para ir em Buscar Agora</div>' +
         '</div>';
       document.body.appendChild(modal);
+
+      var inpEl = document.getElementById('rc-st-search-input');
+      if (inpEl) {
+        inpEl.addEventListener('input', function() {
+          stSearchQuery = inpEl.value || '';
+        });
+        inpEl.addEventListener('keydown', function(ev) {
+          var code = ev.keyCode || ev.which;
+          // Samsung Tizen native IME Done (65376) submits search immediately
+          if (code === 65376) {
+            ev.preventDefault();
+            stSearchQuery = inpEl.value || '';
+            try { inpEl.blur(); } catch (eB1) {}
+            var qDone = String(stSearchQuery || '').trim();
+            if (qDone.length >= 2) {
+              var smDone = document.getElementById('rc-st-search-modal');
+              if (smDone) smDone.style.display = 'none';
+              stResolveAndPlay(qDone, 'search', '', '', false);
+            } else {
+              var subBtn = modal.querySelector('[data-rc-st-action="search-submit"]');
+              if (subBtn) setFocus(subBtn, '');
+            }
+          } else if (code === 65385) {
+            // Samsung Tizen native IME Cancel (65385) dismisses keyboard to buttons
+            ev.preventDefault();
+            try { inpEl.blur(); } catch (eB2) {}
+            var subBtn2 = modal.querySelector('[data-rc-st-action="search-submit"]');
+            if (subBtn2) setFocus(subBtn2, '');
+          }
+        });
+      }
     }
     stUpdateSearchDisplay();
     modal.style.display = 'flex';
     candCache = null;
-    var firstKey = modal.querySelector('.rc-st-key[data-st-key="Q"]') || modal.querySelector('.rc-st-key');
-    if (firstKey) setFocus(firstKey, 'init');
+    var inputEl = document.getElementById('rc-st-search-input');
+    if (inputEl) {
+      setFocus(inputEl, 'init');
+      setTimeout(function() {
+        if (modal.style.display !== 'none') {
+          try { inputEl.focus(); } catch (eF) {}
+        }
+      }, 60);
+    } else {
+      var submitFallback = modal.querySelector('[data-rc-st-action="search-submit"]');
+      if (submitFallback) setFocus(submitFallback, 'init');
+    }
   }
 
   function stCloseSearchModal() {
+    var inp = document.getElementById('rc-st-search-input');
+    if (inp) {
+      try { inp.blur(); } catch (eBl) {}
+    }
     var modal = document.getElementById('rc-st-search-modal');
     if (modal) modal.style.display = 'none';
     stModalClosedAt = Date.now();
@@ -4634,17 +4668,46 @@
       stUpdateSearchDisplay();
       return true;
     }
+    if (action === 'search-input') {
+      var inpAct = document.getElementById('rc-st-search-input');
+      if (inpAct) {
+        stSearchQuery = inpAct.value || '';
+        var qInp = String(stSearchQuery || '').trim();
+        if (document.activeElement === inpAct && qInp.length >= 2) {
+          try { inpAct.blur(); } catch (eB) {}
+          var smInp = document.getElementById('rc-st-search-modal');
+          if (smInp) smInp.style.display = 'none';
+          stResolveAndPlay(qInp, 'search', '', '', false);
+        } else {
+          try { inpAct.focus(); } catch (eF) {}
+        }
+      }
+      return true;
+    }
     if (action === 'search-clear') {
       stSearchQuery = '';
       stUpdateSearchDisplay();
+      var inpClr = document.getElementById('rc-st-search-input');
+      if (inpClr) {
+        setFocus(inpClr, '');
+        try { inpClr.focus(); } catch (eFc) {}
+      }
       return true;
     }
     if (action === 'search-submit') {
+      var inpSub = document.getElementById('rc-st-search-input');
+      if (inpSub) {
+        stSearchQuery = inpSub.value || stSearchQuery || '';
+        try { inpSub.blur(); } catch (eBs) {}
+      }
       var q = String(stSearchQuery || '').trim();
       if (q.length >= 2) {
         var sm = document.getElementById('rc-st-search-modal');
         if (sm) sm.style.display = 'none';
         stResolveAndPlay(q, 'search', '', '', false);
+      } else if (inpSub) {
+        setFocus(inpSub, '');
+        try { inpSub.focus(); } catch (eFs) {}
       }
       return true;
     }
@@ -4798,12 +4861,12 @@
   }
 })();
 
-/* ===== Tizen In-App Episode Picker, TV Channels, Subtitles & Fullscreen Player (OTA v28) ===== */
+/* ===== Tizen In-App Episode Picker, TV Channels, Subtitles & Fullscreen Player (OTA v29) ===== */
 (function() {
   if (window.__rcTzAppInstalled) return;
   window.__rcTzAppInstalled = true;
 
-  var TZ_OTA_VER = 28;
+  var TZ_OTA_VER = 29;
   window.__rcTizenOtaVersion = TZ_OTA_VER;
   var TZ_PRIMARY_ORIGIN = 'https://radar-do-litoral.pages.dev';
   var TZ_FALLBACK_ORIGIN = 'https://www.redecanais.ng';
@@ -5152,6 +5215,10 @@
       'html.rc-tz-gpu-home.rc-stremio-active .rc-st-section{contain:layout style;}' +
       'html.rc-tz-gpu-home.rc-stremio-active .rc-st-row-track{contain:layout style;}' +
       'html.rc-tz-gpu-home.rc-stremio-active .rc-st-poster-wrap,html.rc-tz-gpu-home.rc-stremio-active .rc-st-poster{backface-visibility:hidden;-webkit-backface-visibility:hidden;}' +
+      '.rc-st-search-input{flex:1;width:100%;box-sizing:border-box;background:rgba(255,255,255,0.10);border:3px solid rgba(255,255,255,0.18);border-radius:999px;padding:15px 24px;font-size:22px;font-weight:500;color:#fff;outline:none;min-height:58px;}' +
+      '.rc-st-search-input[data-rc-focus="1"],.rc-st-search-input:focus{border-color:#fff !important;background:rgba(255,255,255,0.16) !important;}' +
+      '.rc-st-search-actions{margin-top:16px;margin-bottom:10px;}' +
+      '.rc-st-search-hint{margin-top:8px;font-size:16px;color:rgba(255,255,255,0.56);}' +
       'html.rc-stremio-active body > #rc-tz-loading-overlay,' +
       'html.rc-stremio-active body > #rc-tz-ep-overlay,' +
       'html.rc-stremio-active body > #rc-tz-error-overlay,' +
@@ -8145,6 +8212,41 @@
         else if (dir === 'right') tzFocusEp(tzEpIdx + 5);
         else if (dir === 'left') tzFocusEp(tzEpIdx - 5);
         return 'ep';
+      }
+      var sMod = document.getElementById('rc-st-search-modal');
+      if (sMod && sMod.style.display && sMod.style.display !== 'none') {
+        var sInp = document.getElementById('rc-st-search-input');
+        var curF = (window.__rcTvNav && window.__rcTvNav.getFocusEl) ? window.__rcTvNav.getFocusEl() : null;
+        var onInput = !!(sInp && (document.activeElement === sInp || curF === sInp));
+        if (onInput && sInp) {
+          if (dir === 'down') {
+            try { sInp.blur(); } catch (eB) {}
+            var firstBtn = sMod.querySelector('[data-rc-st-action="search-submit"]');
+            if (firstBtn && window.__rcTvNav && window.__rcTvNav.setFocusEl) {
+              window.__rcTvNav.setFocusEl(firstBtn, '');
+            } else if (firstBtn) {
+              firstBtn.focus();
+            }
+            return 'search-btn';
+          }
+          if (dir === 'left' || dir === 'right') {
+            try {
+              var pos = (typeof sInp.selectionStart === 'number') ? sInp.selectionStart : (sInp.value || '').length;
+              var nextPos = Math.max(0, Math.min((sInp.value || '').length, pos + (dir === 'right' ? 1 : -1)));
+              sInp.setSelectionRange(nextPos, nextPos);
+            } catch (eSel) {}
+            return 'search-input';
+          }
+          if (dir === 'up') {
+            return 'search-input';
+          }
+        } else if (dir === 'up' && sInp) {
+          if (window.__rcTvNav && window.__rcTvNav.setFocusEl) {
+            window.__rcTvNav.setFocusEl(sInp, '');
+          }
+          try { sInp.focus(); } catch (eFi) {}
+          return 'search-input';
+        }
       }
       return origMove(dir);
     };
