@@ -4798,12 +4798,12 @@
   }
 })();
 
-/* ===== Tizen In-App Episode Picker, TV Channels, Subtitles & Fullscreen Player (OTA v27) ===== */
+/* ===== Tizen In-App Episode Picker, TV Channels, Subtitles & Fullscreen Player (OTA v28) ===== */
 (function() {
   if (window.__rcTzAppInstalled) return;
   window.__rcTzAppInstalled = true;
 
-  var TZ_OTA_VER = 27;
+  var TZ_OTA_VER = 28;
   window.__rcTizenOtaVersion = TZ_OTA_VER;
   var TZ_PRIMARY_ORIGIN = 'https://radar-do-litoral.pages.dev';
   var TZ_FALLBACK_ORIGIN = 'https://www.redecanais.ng';
@@ -7484,7 +7484,7 @@
     );
   }
 
-  function tzStartVideoSrc(srcUrl, forcedResumeSec) {
+  function tzStartVideoSrc(srcUrl, forcedResumeSec, reconnectCount) {
     var media = document.getElementById('rc-tz-player-media');
     var sp = document.getElementById('rc-tz-player-spinner');
     if (!media) return;
@@ -7497,6 +7497,10 @@
     tzLastAdvanceAt = Date.now();
     var myPlaySeq = tzReqSeq;
     var endedHandled = false;
+    var stallStage = 0;
+    var stallAnchorPos = -1;
+    var lastRecoveryAt = 0;
+    var recCount = (typeof reconnectCount === 'number' && reconnectCount > 0) ? reconnectCount : 0;
 
     var v = document.createElement('video');
     v.id = 'rc-tz-player-video';
@@ -7579,10 +7583,16 @@
     });
     v.addEventListener('timeupdate', function() {
       if (!isActiveVideo()) return;
-      if ((v.currentTime || 0) !== tzLastPosSec) {
-        tzLastPosSec = v.currentTime || 0;
+      var nowPos = v.currentTime || 0;
+      if (nowPos !== tzLastPosSec) {
+        tzLastPosSec = nowPos;
         tzLastAdvanceAt = Date.now();
         if (sp) sp.style.display = 'none';
+        if (stallStage > 0 && stallAnchorPos >= 0 && nowPos >= stallAnchorPos + 1.5) {
+          stallStage = 0;
+          stallAnchorPos = -1;
+          recCount = 0;
+        }
       }
       tzUpdateProgressUi(v);
       tzMaybePrefetchNextEpisode(v);
@@ -7596,6 +7606,7 @@
         triggerEndedOnce();
         return;
       }
+      tzSaveProgress(v);
       tzTryNextVideoOrError('Erro ao carregar o arquivo de v\u00eddeo (codec ou servidor recusou o streaming direto).', curPos);
     });
     v.addEventListener('ended', function() {
@@ -7636,6 +7647,7 @@
                 if (tzCurType !== 'tv' && curDurH > 30 && curPosH >= curDurH - 15) {
                   triggerEndedOnce();
                 } else {
+                  tzSaveProgress(v);
                   tzTryNextVideoOrError('Erro no streaming ao vivo (HLS). Tente outro canal ou abrir no Navegador.', curPosH);
                 }
               }
@@ -7662,16 +7674,68 @@
     clearInterval(tzWatchdogTimer);
     tzWatchdogTimer = setInterval(function() {
       if (!isActiveVideo() || tzPlayerMode !== 'video' || tzUserPaused) return;
-      if ((Date.now() - tzLastAdvanceAt) > 20000) {
-        var curDurW = (v.duration && isFinite(v.duration)) ? v.duration : 0;
-        var curPosW = v.currentTime || (tzLastPosSec > 0 ? tzLastPosSec : 0);
-        if (tzCurType !== 'tv' && curDurW > 30 && curPosW >= curDurW - 15) {
-          triggerEndedOnce();
-        } else {
-          tzTryNextVideoOrError('O v\u00eddeo demorou demais para iniciar ou travou. Tente abrir no Navegador da TV.', curPosW);
-        }
+      var nowMs = Date.now();
+      var stalledMs = nowMs - tzLastAdvanceAt;
+      var curDurW = (v.duration && isFinite(v.duration)) ? v.duration : 0;
+      var curPosW = v.currentTime || (tzLastPosSec > 0 ? tzLastPosSec : 0);
+      var isVod = (tzCurType !== 'tv' && curDurW > 30);
+
+      // EOF recovery: if stuck within the last 15s of an episode, advance cleanly
+      if (isVod && curPosW >= curDurW - 15 && stalledMs >= 10000) {
+        triggerEndedOnce();
+        return;
       }
-    }, 3000);
+
+      // Smart corrupt-frame / GOP freeze recovery for VOD playback (e.g. Batman 2022 on Tizen)
+      if (isVod && curPosW > 1) {
+        if (stallStage === 0 && stalledMs >= 3500) {
+          stallStage = 1;
+          stallAnchorPos = curPosW;
+          lastRecoveryAt = nowMs;
+          try {
+            v.currentTime = Math.min(curDurW - 1, curPosW + 1.2);
+          } catch (eN1) {}
+          tzLastAdvanceAt = nowMs;
+          tryPlay();
+          tzCenterToast('Pulando quadro travado...', false);
+          return;
+        }
+        if (stallStage === 1 && (nowMs - lastRecoveryAt) >= 5000 && curPosW < stallAnchorPos + 1.5) {
+          stallStage = 2;
+          lastRecoveryAt = nowMs;
+          var jumpTo2 = Math.min(curDurW - 1, Math.max(curPosW, stallAnchorPos) + 3.0);
+          try {
+            v.currentTime = jumpTo2;
+          } catch (eN2) {}
+          tzLastAdvanceAt = nowMs;
+          tryPlay();
+          tzCenterToast('Reconectando reprodu\u00e7\u00e3o...', false);
+          return;
+        }
+        if (stallStage === 2 && (nowMs - lastRecoveryAt) >= 7000 && curPosW < stallAnchorPos + 1.5) {
+          var resumeAt = Math.min(curDurW - 1, Math.max(curPosW, stallAnchorPos) + 2.0);
+          tzSaveProgress(v);
+          if (tzVideoCandIdx + 1 < tzVideoCandidates.length) {
+            tzTryNextVideoOrError('O v\u00eddeo travou e foi trocado para o servidor reserva.', resumeAt);
+            return;
+          }
+          if (recCount < 2) {
+            tzCenterToast('Reconectando v\u00eddeo...', false);
+            tzStartVideoSrc(srcUrl, resumeAt, recCount + 1);
+            return;
+          }
+          tzTryNextVideoOrError('O v\u00eddeo demorou demais para iniciar ou travou. Tente abrir no Navegador da TV.', resumeAt);
+          return;
+        }
+        return;
+      }
+
+      // Initial startup or live TV: generous 20s timeout before switching candidate / error
+      if (stalledMs > 20000) {
+        tzSaveProgress(v);
+        tzTryNextVideoOrError('O v\u00eddeo demorou demais para iniciar ou travou. Tente abrir no Navegador da TV.', curPosW);
+      }
+    }, 1000);
   }
 
   function tzOpenDirectPlayer(candidates, title) {
