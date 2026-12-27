@@ -4861,12 +4861,12 @@
   }
 })();
 
-/* ===== Tizen In-App Episode Picker, TV Channels, Subtitles & Fullscreen Player (OTA v29) ===== */
+/* ===== Tizen In-App Episode Picker, TV Channels, Subtitles & Fullscreen Player (OTA v30) ===== */
 (function() {
   if (window.__rcTzAppInstalled) return;
   window.__rcTzAppInstalled = true;
 
-  var TZ_OTA_VER = 29;
+  var TZ_OTA_VER = 30;
   window.__rcTizenOtaVersion = TZ_OTA_VER;
   var TZ_PRIMARY_ORIGIN = 'https://radar-do-litoral.pages.dev';
   var TZ_FALLBACK_ORIGIN = 'https://www.redecanais.ng';
@@ -8103,6 +8103,48 @@
     }
     return origCloseModal ? origCloseModal() : false;
   };
+
+  // Support external Bluetooth remotes/controllers (e.g. Fire TV Stick remote paired via BT to Samsung TV)
+  // whose OK/Select button may emit keyCode 23/66/10/29443/32/65376 or key='Select'/'OK'/'Enter' with keyCode 0
+  document.addEventListener('keydown', function(ev) {
+    if (!window.__rcTvNav || ev.defaultPrevented || ev.__rcTzHandled) return;
+    var code = ev.keyCode || ev.which || 0;
+    var keyName = String(ev.key || '');
+    var evCode = String(ev.code || '');
+    var actEl = document.activeElement;
+    var inTextInput = !!(actEl && (actEl.tagName === 'INPUT' || actEl.tagName === 'TEXTAREA'));
+
+    // Standard Enter (13) is already handled by tizen/index.html — never double-fire it
+    if (code === 13) return;
+
+    var isExtOk = (
+      code === 23 || code === 66 || code === 10 || code === 29443 ||
+      (!inTextInput && (code === 32 || code === 65376 || evCode === 'Space' || keyName === ' ' || keyName === 'Spacebar')) ||
+      keyName === 'Enter' || keyName === 'Select' || keyName === 'OK' || keyName === 'Ok' || keyName === 'Accept' ||
+      evCode === 'Enter' || evCode === 'NumpadEnter' || evCode === 'Select'
+    );
+    if (isExtOk) {
+      ev.__rcTzHandled = true;
+      ev.preventDefault();
+      var nowOk = Date.now();
+      if (window.__rcTzLastExtOkAt && (nowOk - window.__rcTzLastExtOkAt) < 120) return;
+      window.__rcTzLastExtOkAt = nowOk;
+      window.__rcTvNav.activate();
+      return;
+    }
+
+    if (code === 4 || code === 461 || keyName === 'Back' || keyName === 'GoBack' || keyName === 'BrowserBack') {
+      ev.__rcTzHandled = true;
+      ev.preventDefault();
+      if (window.__rcStremioCloseModal) window.__rcStremioCloseModal();
+      return;
+    }
+
+    if (code !== 38 && keyName === 'ArrowUp') { ev.__rcTzHandled = true; ev.preventDefault(); window.__rcTvNav.move('up'); return; }
+    if (code !== 40 && keyName === 'ArrowDown') { ev.__rcTzHandled = true; ev.preventDefault(); window.__rcTvNav.move('down'); return; }
+    if (code !== 37 && keyName === 'ArrowLeft') { ev.__rcTzHandled = true; ev.preventDefault(); window.__rcTvNav.move('left'); return; }
+    if (code !== 39 && keyName === 'ArrowRight') { ev.__rcTzHandled = true; ev.preventDefault(); window.__rcTvNav.move('right'); return; }
+  }, true);
 
   // Support Samsung TV Media keys (RW 412, FF 417, Stop 413), CH+/CH- (427/428), Green/Caption subtitles (404/460), and Color keys (Red 403, Yellow 405, Blue 406)
   document.addEventListener('keydown', function(ev) {
