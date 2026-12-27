@@ -180,6 +180,55 @@ public class NativeVideoOverlay extends FrameLayout implements
     private int nextEpCountdownSec = 5;
     private int nextEpFocusedBtn = 0;
 
+    // Netflix-style Auto-Skip Intro (series ep >= 2 only)
+    private LinearLayout skipIntroCard;
+    private TextView skipIntroCountdownView;
+    private View skipIntroBarFill;
+    private TextView skipIntroCancelBtn;
+    private TextView skipIntroNowBtn;
+    private SubtitleManager.IntroSegment introSegment = null;
+    private int introRequestSeq = 0;
+    private boolean introPopupVisible = false;
+    private boolean introHandledForVideo = false;
+    private boolean introCancelledForVideo = false;
+    private int introCountdownSec = 5;
+    private int introFocusedBtn = 0; // 0 = Cancelar (default), 1 = Pular agora
+    private final Runnable introCountdownTick = new Runnable() {
+        @Override
+        public void run() {
+            if (!isActive || !introPopupVisible || introHandledForVideo || introCancelledForVideo) return;
+            if (mediaPlayer == null || !isPrepared) {
+                hideSkipIntroPopup();
+                return;
+            }
+            try {
+                if (!mediaPlayer.isPlaying()) {
+                    hideSkipIntroPopup();
+                    return;
+                }
+            } catch (Exception ignored) {
+                hideSkipIntroPopup();
+                return;
+            }
+            introCountdownSec--;
+            if (introCountdownSec <= 0) {
+                if (introSegment != null) {
+                    try {
+                        if (mediaPlayer.getCurrentPosition() < introSegment.endMs - 1500) {
+                            executeSkipIntroNow();
+                            return;
+                        }
+                    } catch (Exception ignored) {}
+                }
+                introHandledForVideo = true;
+                hideSkipIntroPopup();
+                return;
+            }
+            updateSkipIntroCountdownUi();
+            handler.postDelayed(this, 1000L);
+        }
+    };
+
     private String primaryUrl;
     private String fallbackUrl;
     private String currentStreamUrl;
@@ -659,8 +708,107 @@ public class NativeVideoOverlay extends FrameLayout implements
         nextCardLp.bottomMargin = Math.round(42 * density);
         addView(nextEpCard, nextCardLp);
 
+        // Netflix-style Auto-Skip Intro popup (bottom-right)
+        skipIntroCard = new LinearLayout(ctx);
+        skipIntroCard.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable introBg = new GradientDrawable();
+        introBg.setCornerRadius(10 * density);
+        introBg.setColor(Color.argb(238, 14, 12, 33));
+        introBg.setStroke(Math.max(1, Math.round(1.5f * density)), Color.argb(90, 255, 255, 255));
+        skipIntroCard.setBackground(introBg);
+        skipIntroCard.setPadding(Math.round(16 * density), Math.round(13 * density),
+                Math.round(16 * density), Math.round(13 * density));
+        skipIntroCard.setVisibility(View.GONE);
+
+        TextView introKicker = new TextView(ctx);
+        introKicker.setText("ABERTURA");
+        introKicker.setTextColor(Color.parseColor("#B4A2FF"));
+        introKicker.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        introKicker.setTypeface(Typeface.DEFAULT_BOLD);
+        skipIntroCard.addView(introKicker, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        skipIntroCountdownView = new TextView(ctx);
+        skipIntroCountdownView.setText("Pulando intro em 5s...");
+        skipIntroCountdownView.setTextColor(Color.WHITE);
+        skipIntroCountdownView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        skipIntroCountdownView.setTypeface(Typeface.DEFAULT_BOLD);
+        LinearLayout.LayoutParams icLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        icLp.topMargin = Math.round(3 * density);
+        skipIntroCard.addView(skipIntroCountdownView, icLp);
+
+        FrameLayout introBarBg = new FrameLayout(ctx);
+        GradientDrawable barTrack = new GradientDrawable();
+        barTrack.setCornerRadius(3 * density);
+        barTrack.setColor(Color.argb(55, 255, 255, 255));
+        introBarBg.setBackground(barTrack);
+        LinearLayout.LayoutParams barBgLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Math.round(5 * density));
+        barBgLp.topMargin = Math.round(9 * density);
+
+        skipIntroBarFill = new View(ctx);
+        GradientDrawable barFill = new GradientDrawable();
+        barFill.setCornerRadius(3 * density);
+        barFill.setColor(Color.parseColor("#7B5BF5"));
+        skipIntroBarFill.setBackground(barFill);
+        introBarBg.addView(skipIntroBarFill, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        skipIntroCard.addView(introBarBg, barBgLp);
+
+        LinearLayout introBtnRow = new LinearLayout(ctx);
+        introBtnRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams introBtnRowLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        introBtnRowLp.topMargin = Math.round(11 * density);
+
+        skipIntroCancelBtn = new TextView(ctx);
+        skipIntroCancelBtn.setText("Cancelar");
+        skipIntroCancelBtn.setTextColor(Color.WHITE);
+        skipIntroCancelBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        skipIntroCancelBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        skipIntroCancelBtn.setGravity(Gravity.CENTER);
+        skipIntroCancelBtn.setPadding(Math.round(12 * density), Math.round(8 * density),
+                Math.round(12 * density), Math.round(8 * density));
+        skipIntroCancelBtn.setOnClickListener(new OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                cancelSkipIntroPopup();
+            }
+        });
+        LinearLayout.LayoutParams scLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        introBtnRow.addView(skipIntroCancelBtn, scLp);
+
+        skipIntroNowBtn = new TextView(ctx);
+        skipIntroNowBtn.setText("Pular agora");
+        skipIntroNowBtn.setTextColor(Color.WHITE);
+        skipIntroNowBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        skipIntroNowBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        skipIntroNowBtn.setGravity(Gravity.CENTER);
+        skipIntroNowBtn.setPadding(Math.round(12 * density), Math.round(8 * density),
+                Math.round(12 * density), Math.round(8 * density));
+        skipIntroNowBtn.setOnClickListener(new OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                executeSkipIntroNow();
+            }
+        });
+        LinearLayout.LayoutParams snLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        snLp.leftMargin = Math.round(10 * density);
+        introBtnRow.addView(skipIntroNowBtn, snLp);
+
+        skipIntroCard.addView(introBtnRow, introBtnRowLp);
+
+        FrameLayout.LayoutParams introCardLp = new FrameLayout.LayoutParams(
+                Math.round(330 * density), ViewGroup.LayoutParams.WRAP_CONTENT);
+        introCardLp.gravity = Gravity.BOTTOM | Gravity.END;
+        introCardLp.rightMargin = Math.round(32 * density);
+        introCardLp.bottomMargin = Math.round(42 * density);
+        addView(skipIntroCard, introCardLp);
+
         updateOptionButtonsUi();
         updateNextEpButtonsUi();
+        updateSkipIntroButtonsUi();
         updateHintsText();
     }
 
@@ -759,6 +907,7 @@ public class NativeVideoOverlay extends FrameLayout implements
         this.subYear = (yearHint != null) ? yearHint.trim() : "";
         this.subtitlesAllowedForCurrentVideo = allowSubtitles;
         this.subtitleOffsetMs = allowSubtitles ? loadSubOffsetForCurrentVideo() : 0;
+        resetSkipIntroState();
 
         titleView.setText(cleanTitle(title));
         timeView.setText("Carregando...");
@@ -781,6 +930,7 @@ public class NativeVideoOverlay extends FrameLayout implements
         pendingResumePositionMs = 0;
         controlsMenuFocused = false;
         hideNextEpPopup();
+        resetSkipIntroState();
         nextEpisodeTitle = null;
         nextEpDismissedForCurrentVideo = false;
         nextEpTriggeredForCurrentVideo = false;
@@ -801,6 +951,7 @@ public class NativeVideoOverlay extends FrameLayout implements
         pendingResumePositionMs = 0;
         controlsMenuFocused = false;
         hideNextEpPopup();
+        resetSkipIntroState();
         nextEpisodeTitle = null;
         nextEpDismissedForCurrentVideo = false;
         nextEpTriggeredForCurrentVideo = false;
@@ -988,6 +1139,7 @@ public class NativeVideoOverlay extends FrameLayout implements
         } else {
             startAutoSubtitleLookup(dur);
         }
+        startAutoIntroLookup();
         handler.postDelayed(new Runnable() {
             @Override
             public void run() {
@@ -1768,16 +1920,156 @@ public class NativeVideoOverlay extends FrameLayout implements
     }
 
     private void updateNextEpVerticalPosition(boolean hudVisible) {
-        if (nextEpCard == null) return;
-        ViewGroup.LayoutParams rawLp = nextEpCard.getLayoutParams();
-        if (rawLp instanceof FrameLayout.LayoutParams) {
-            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) rawLp;
-            int targetMargin = Math.round((hudVisible ? 136 : 42) * density);
-            if (lp.bottomMargin != targetMargin) {
-                lp.bottomMargin = targetMargin;
-                nextEpCard.setLayoutParams(lp);
+        if (nextEpCard != null) {
+            ViewGroup.LayoutParams rawLp = nextEpCard.getLayoutParams();
+            if (rawLp instanceof FrameLayout.LayoutParams) {
+                FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) rawLp;
+                int targetMargin = Math.round((hudVisible ? 136 : 42) * density);
+                if (lp.bottomMargin != targetMargin) {
+                    lp.bottomMargin = targetMargin;
+                    nextEpCard.setLayoutParams(lp);
+                }
             }
         }
+        if (skipIntroCard != null) {
+            ViewGroup.LayoutParams rawLp2 = skipIntroCard.getLayoutParams();
+            if (rawLp2 instanceof FrameLayout.LayoutParams) {
+                FrameLayout.LayoutParams lp2 = (FrameLayout.LayoutParams) rawLp2;
+                int targetMargin2 = Math.round((hudVisible ? 136 : 42) * density);
+                if (lp2.bottomMargin != targetMargin2) {
+                    lp2.bottomMargin = targetMargin2;
+                    skipIntroCard.setLayoutParams(lp2);
+                }
+            }
+        }
+    }
+
+    private void resetSkipIntroState() {
+        handler.removeCallbacks(introCountdownTick);
+        if (subtitleManager != null) {
+            subtitleManager.cancelIntro();
+        }
+        introRequestSeq = 0;
+        introSegment = null;
+        introPopupVisible = false;
+        introHandledForVideo = false;
+        introCancelledForVideo = false;
+        introCountdownSec = 5;
+        introFocusedBtn = 0;
+        if (skipIntroCard != null) {
+            skipIntroCard.setVisibility(View.GONE);
+        }
+    }
+
+    private void startAutoIntroLookup() {
+        if (!subtitlesAllowedForCurrentVideo || subtitleManager == null || introSegment != null || introRequestSeq != 0) {
+            return;
+        }
+        introRequestSeq = subtitleManager.lookupIntroAsync(
+                subPageUrl,
+                subTitle,
+                subMediaId,
+                subMediaType,
+                subYear,
+                new SubtitleManager.IntroCallback() {
+                    @Override
+                    public void onIntroReady(final int requestSeq, final SubtitleManager.IntroSegment segment) {
+                        handler.post(new Runnable() {
+                            @Override
+                            public void run() {
+                                if (!isActive || requestSeq != introRequestSeq) return;
+                                introSegment = segment;
+                            }
+                        });
+                    }
+                });
+    }
+
+    private void updateSkipIntroButtonsUi() {
+        if (skipIntroCancelBtn == null || skipIntroNowBtn == null) return;
+        styleNextEpButton(skipIntroCancelBtn, introFocusedBtn == 0);
+        styleNextEpButton(skipIntroNowBtn, introFocusedBtn == 1);
+    }
+
+    private void updateSkipIntroCountdownUi() {
+        if (skipIntroCountdownView != null) {
+            skipIntroCountdownView.setText("Pulando intro em " + introCountdownSec + "s...");
+        }
+        if (skipIntroBarFill != null) {
+            View parent = (View) skipIntroBarFill.getParent();
+            int fullW = (parent != null && parent.getWidth() > 0) ? parent.getWidth() : Math.round(298 * density);
+            ViewGroup.LayoutParams lp = skipIntroBarFill.getLayoutParams();
+            if (lp != null) {
+                lp.width = Math.max(0, Math.round(fullW * (introCountdownSec / 5f)));
+                skipIntroBarFill.setLayoutParams(lp);
+            }
+        }
+    }
+
+    private void showSkipIntroPopup() {
+        if (skipIntroCard == null || introSegment == null || introHandledForVideo || introCancelledForVideo) return;
+        handler.removeCallbacks(introCountdownTick);
+        introPopupVisible = true;
+        introFocusedBtn = 0;
+        introCountdownSec = 5;
+        updateSkipIntroButtonsUi();
+        updateSkipIntroCountdownUi();
+        updateNextEpVerticalPosition(bottomBar != null && bottomBar.getVisibility() == View.VISIBLE);
+        skipIntroCard.setVisibility(View.VISIBLE);
+        handler.postDelayed(introCountdownTick, 1000L);
+    }
+
+    private void hideSkipIntroPopup() {
+        handler.removeCallbacks(introCountdownTick);
+        introPopupVisible = false;
+        if (skipIntroCard != null) {
+            skipIntroCard.setVisibility(View.GONE);
+        }
+    }
+
+    private void cancelSkipIntroPopup() {
+        introCancelledForVideo = true;
+        hideSkipIntroPopup();
+        showCenterToast("Abertura mantida", false);
+    }
+
+    private void executeSkipIntroNow() {
+        SubtitleManager.IntroSegment seg = introSegment;
+        introHandledForVideo = true;
+        hideSkipIntroPopup();
+        if (seg != null && mediaPlayer != null && isPrepared) {
+            try {
+                int dur = mediaPlayer.getDuration();
+                int dest = (dur > 0) ? Math.min(dur - 2000, seg.endMs) : seg.endMs;
+                if (dest > mediaPlayer.getCurrentPosition()) {
+                    mediaPlayer.seekTo(dest);
+                    lastKnownPlayPosMs = dest;
+                    updateProgressUi();
+                }
+                showCenterToast("Intro pulada", false);
+            } catch (Exception ignored) {}
+        }
+    }
+
+    private void checkAutoSkipIntro() {
+        if (!isPrepared || mediaPlayer == null || introSegment == null || introHandledForVideo || introCancelledForVideo) {
+            return;
+        }
+        try {
+            int dur = mediaPlayer.getDuration();
+            int pos = mediaPlayer.getCurrentPosition();
+            if (dur > 0 && introSegment.endMs >= dur - 15000) return;
+            boolean playing = mediaPlayer.isPlaying();
+            if (introPopupVisible) {
+                if (!playing || pos >= introSegment.endMs - 1000 || pos < introSegment.startMs - 2000) {
+                    hideSkipIntroPopup();
+                }
+                return;
+            }
+            if (playing && !nextEpPopupVisible && pos >= introSegment.startMs - 500 && pos < introSegment.endMs - 4000) {
+                showSkipIntroPopup();
+            }
+        } catch (Exception ignored) {}
     }
 
     public boolean handleKeyEvent(KeyEvent event) {
@@ -1787,7 +2079,9 @@ public class NativeVideoOverlay extends FrameLayout implements
 
         if (keyCode == KeyEvent.KEYCODE_BACK) {
             if (action == KeyEvent.ACTION_UP) {
-                if (nextEpPopupVisible) {
+                if (introPopupVisible) {
+                    cancelSkipIntroPopup();
+                } else if (nextEpPopupVisible) {
                     dismissNextEpPopup();
                 } else if (controlsMenuFocused) {
                     controlsMenuFocused = false;
@@ -1812,7 +2106,13 @@ public class NativeVideoOverlay extends FrameLayout implements
         if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER
                 || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER) {
             if (action == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
-                if (nextEpPopupVisible) {
+                if (introPopupVisible) {
+                    if (introFocusedBtn == 0) {
+                        cancelSkipIntroPopup();
+                    } else {
+                        executeSkipIntroNow();
+                    }
+                } else if (nextEpPopupVisible) {
                     if (nextEpFocusedBtn == 0) {
                         triggerNextEpisodeNow();
                     } else {
@@ -1843,7 +2143,10 @@ public class NativeVideoOverlay extends FrameLayout implements
 
         if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
             if (action == KeyEvent.ACTION_DOWN) {
-                if (nextEpPopupVisible) {
+                if (introPopupVisible) {
+                    introFocusedBtn = 0;
+                    updateSkipIntroButtonsUi();
+                } else if (nextEpPopupVisible) {
                     nextEpFocusedBtn = 0;
                     updateNextEpButtonsUi();
                 } else if (controlsMenuFocused) {
@@ -1858,7 +2161,10 @@ public class NativeVideoOverlay extends FrameLayout implements
 
         if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
             if (action == KeyEvent.ACTION_DOWN) {
-                if (nextEpPopupVisible) {
+                if (introPopupVisible) {
+                    introFocusedBtn = 1;
+                    updateSkipIntroButtonsUi();
+                } else if (nextEpPopupVisible) {
                     nextEpFocusedBtn = 1;
                     updateNextEpButtonsUi();
                 } else if (controlsMenuFocused) {

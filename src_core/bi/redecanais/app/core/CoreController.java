@@ -2290,7 +2290,12 @@ public class CoreController implements AppDelegate {
         final int resumeMs = (watchHistoryStore != null && pageUrl != null && !isLiveTv)
                 ? watchHistoryStore.getResumePositionMs(pageUrl) : 0;
 
-        final String effectiveSubTitle = !currentWatchTitle.isEmpty() ? currentWatchTitle : (title != null ? title : "");
+        String rawEffectiveSubTitle = !currentWatchTitle.isEmpty() ? currentWatchTitle : (title != null ? title : "");
+        if (!isLiveTv && SubtitleManager.isGenericTitle(rawEffectiveSubTitle)
+                && pendingWatchBaseTitle != null && !pendingWatchBaseTitle.trim().isEmpty()) {
+            rawEffectiveSubTitle = pendingWatchBaseTitle.trim() + " \u2022 " + rawEffectiveSubTitle;
+        }
+        final String effectiveSubTitle = rawEffectiveSubTitle;
         String resolvedMediaIdTmp = "";
         String resolvedMediaTypeTmp = "";
         String resolvedYearTmp = "";
@@ -2301,7 +2306,10 @@ public class CoreController implements AppDelegate {
                 String lowCur = effectiveSubTitle.toLowerCase(java.util.Locale.US);
                 matchesBase = lowCur.contains(lowBase) || lowBase.contains(lowCur);
             }
-            if (hasFreshPending || matchesBase) {
+            boolean genericCurrent = SubtitleManager.isGenericTitle(currentWatchTitle.isEmpty() ? title : currentWatchTitle);
+            boolean isEpUrlOrTitle = SubtitleManager.parseEpisode(pageUrl, effectiveSubTitle).isSeries;
+            boolean typeConflict = isEpUrlOrTitle && "movie".equalsIgnoreCase(pendingWatchMediaType);
+            if (!typeConflict && (hasFreshPending || matchesBase || genericCurrent)) {
                 resolvedMediaIdTmp = pendingWatchMediaId;
                 resolvedMediaTypeTmp = pendingWatchMediaType;
                 resolvedYearTmp = pendingWatchYear;

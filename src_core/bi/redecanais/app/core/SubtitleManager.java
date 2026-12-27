@@ -223,6 +223,33 @@ public final class SubtitleManager {
         }
     });
 
+    public static final class IntroSegment {
+        public final int startMs;
+        public final int endMs;
+
+        public IntroSegment(int startMs, int endMs) {
+            this.startMs = startMs;
+            this.endMs = endMs;
+        }
+    }
+
+    public interface IntroCallback {
+        void onIntroReady(int requestSeq, IntroSegment segment);
+    }
+
+    private static final int INTRO_CACHE_MAX = 30;
+    private static final String THEINTRODB_V4_BASE = "https://api.theintrodb.org/v4/media";
+    private static final String INTRODB_SEGMENTS_BASE = "https://api.introdb.app/segments";
+    private final AtomicInteger activeIntroSeq = new AtomicInteger(0);
+    private final Object introCacheLock = new Object();
+    private final LinkedHashMap<String, IntroSegment> introCache =
+            new LinkedHashMap<String, IntroSegment>(INTRO_CACHE_MAX, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, IntroSegment> eldest) {
+                    return size() > INTRO_CACHE_MAX;
+                }
+            };
+
     private final Object cacheLock = new Object();
     private final LinkedHashMap<String, String> imdbIdCache =
             new LinkedHashMap<String, String>(IMDB_CACHE_MAX, 0.75f, true) {
@@ -236,11 +263,170 @@ public final class SubtitleManager {
         return activeSeq.incrementAndGet();
     }
 
+    public int cancelIntro() {
+        return activeIntroSeq.incrementAndGet();
+    }
+
     public void shutdown() {
         cancelAll();
+        cancelIntro();
         try {
             executor.shutdownNow();
         } catch (Throwable ignored) {
+        }
+    }
+
+    public int lookupIntroAsync(final String pageUrl,
+                                final String title,
+                                final String mediaId,
+                                final String mediaType,
+                                final String yearHint,
+                                final IntroCallback callback) {
+        final int seq = activeIntroSeq.incrementAndGet();
+        final EpisodeInfo ep = parseEpisode(pageUrl, title);
+        final boolean isSeries = ep.isSeries || "series".equalsIgnoreCase(mediaType);
+        // STRICT: Series ONLY, Episode 2+ ONLY (never Episode 1, never movies, never live TV)
+        if (!isSeries || ep.episode < 2) {
+            if (callback != null) {
+                callback.onIntroReady(seq, null);
+            }
+            return seq;
+        }
+        final int season = ep.season > 0 ? ep.season : 1;
+        final int episode = ep.episode;
+        try {
+            executor.execute(new Runnable() {
+                @Override
+                public void run() {
+                    if (seq != activeIntroSeq.get()) return;
+                    IntroSegment seg = runIntroLookup(seq, pageUrl, title, mediaId, yearHint, season, episode);
+                    if (seq == activeIntroSeq.get() && callback != null) {
+                        callback.onIntroReady(seq, seg);
+                    }
+                }
+            });
+        } catch (Throwable t) {
+            Log.w(TAG, "Failed to schedule intro lookup", t);
+        }
+        return seq;
+    }
+
+    private IntroSegment runIntroLookup(int introSeq, String pageUrl, String title,
+                                        String mediaId, String yearHint, int season, int episode) {
+        int subSeqSnapshot = activeSeq.get();
+        List<String> imdbCandidates = resolveImdbCandidates(subSeqSnapshot, mediaId, "series", title, pageUrl, yearHint);
+        if (introSeq != activeIntroSeq.get() || imdbCandidates == null || imdbCandidates.isEmpty()) {
+            return null;
+        }
+        String imdbId = imdbCandidates.get(0);
+        if (imdbId == null || imdbId.isEmpty()) return null;
+
+        String cacheKey = imdbId + ":" + season + ":" + episode;
+        synchronized (introCacheLock) {
+            if (introCache.containsKey(cacheKey)) {
+                return introCache.get(cacheKey);
+            }
+        }
+
+        IntroSegment seg = fetchIntroFromTheIntroDb(introSeq, imdbId, season, episode);
+        if (seg == null && introSeq == activeIntroSeq.get()) {
+            seg = fetchIntroFromIntroDbApp(introSeq, imdbId, season, episode);
+        }
+        if (introSeq == activeIntroSeq.get()) {
+            synchronized (introCacheLock) {
+                introCache.put(cacheKey, seg);
+            }
+        }
+        return seg;
+    }
+
+    private IntroSegment fetchIntroFromTheIntroDb(int introSeq, String imdbId, int season, int episode) {
+        try {
+            String url = THEINTRODB_V4_BASE + "?imdb_id=" + URLEncoder.encode(imdbId, "UTF-8")
+                    + "&season=" + season + "&episode=" + episode;
+            String json = fetchTextIntro(url, introSeq);
+            if (json == null || json.isEmpty()) return null;
+            JSONObject root = new JSONObject(json);
+            JSONArray introArr = root.optJSONArray("intro");
+            if (introArr != null && introArr.length() > 0) {
+                JSONObject first = introArr.optJSONObject(0);
+                if (first != null) {
+                    long sMs = first.optLong("start_ms", -1L);
+                    long eMs = first.optLong("end_ms", -1L);
+                    if (sMs >= 0L && eMs > sMs + 5000L && eMs < Integer.MAX_VALUE) {
+                        return new IntroSegment((int) sMs, (int) eMs);
+                    }
+                }
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "TheIntroDB lookup failed for " + imdbId, t);
+        }
+        return null;
+    }
+
+    private IntroSegment fetchIntroFromIntroDbApp(int introSeq, String imdbId, int season, int episode) {
+        try {
+            String url = INTRODB_SEGMENTS_BASE + "?imdb_id=" + URLEncoder.encode(imdbId, "UTF-8")
+                    + "&season=" + season + "&episode=" + episode;
+            String json = fetchTextIntro(url, introSeq);
+            if (json == null || json.isEmpty()) return null;
+            JSONObject root = new JSONObject(json);
+            JSONObject intro = root.optJSONObject("intro");
+            if (intro != null) {
+                long sMs = intro.has("start_ms") && !intro.isNull("start_ms")
+                        ? Math.round(intro.optDouble("start_ms", -1))
+                        : Math.round(intro.optDouble("start_sec", -1) * 1000.0);
+                long eMs = intro.has("end_ms") && !intro.isNull("end_ms")
+                        ? Math.round(intro.optDouble("end_ms", -1))
+                        : Math.round(intro.optDouble("end_sec", -1) * 1000.0);
+                if (sMs >= 0L && eMs > sMs + 5000L && eMs < Integer.MAX_VALUE) {
+                    return new IntroSegment((int) sMs, (int) eMs);
+                }
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "IntroDB lookup failed for " + imdbId, t);
+        }
+        return null;
+    }
+
+    private String fetchTextIntro(String urlStr, int introSeq) {
+        HttpURLConnection conn = null;
+        InputStream is = null;
+        try {
+            if (introSeq != activeIntroSeq.get()) return null;
+            URL url = new URL(urlStr);
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setRequestMethod("GET");
+            conn.setConnectTimeout(6000);
+            conn.setReadTimeout(8000);
+            conn.setInstanceFollowRedirects(true);
+            conn.setRequestProperty("User-Agent", USER_AGENT);
+            int code = conn.getResponseCode();
+            if (code < 200 || code >= 300) return null;
+            is = conn.getInputStream();
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[4096];
+            int total = 0;
+            int n;
+            while ((n = is.read(buf)) > 0) {
+                if (introSeq != activeIntroSeq.get()) return null;
+                int w = Math.min(n, 65536 - total);
+                if (w > 0) {
+                    bos.write(buf, 0, w);
+                    total += w;
+                }
+                if (total >= 65536) break;
+            }
+            return new String(bos.toByteArray(), Charset.forName("UTF-8"));
+        } catch (Throwable ignored) {
+            return null;
+        } finally {
+            if (is != null) {
+                try { is.close(); } catch (Throwable ignored) {}
+            }
+            if (conn != null) {
+                try { conn.disconnect(); } catch (Throwable ignored) {}
+            }
         }
     }
 
@@ -1232,20 +1418,31 @@ public final class SubtitleManager {
         return s;
     }
 
+    public static boolean isGenericTitle(String raw) {
+        return cleanTitleChunk(raw).length() < 2;
+    }
+
     private static String cleanTitleChunk(String raw) {
         if (raw == null) return "";
         String s = raw.trim();
         if (s.isEmpty()) return "";
+        s = s.replaceAll("(?i)\\s*\\u2022.*$", "");
         s = s.replaceAll("(?i)\\s*[-|]\\s*redecanais.*$", "");
         s = s.replaceAll("(?i)^\\s*assistir\\s+", "");
-        s = s.replaceAll("(?i)\\b\\d{1,2}[a\\u00aa\\u00b0]?\\s*temporada.*$", "");
-        s = s.replaceAll("(?i)\\btemporada\\s*\\d{1,2}.*$", "");
-        s = s.replaceAll("(?i)\\bepis[o\\u00f3]dio\\s*\\d{1,3}.*$", "");
-        s = s.replaceAll("(?i)\\bs\\d{1,2}\\s*[ex]\\d{1,3}.*$", "");
-        s = s.replaceAll("(?i)\\b(dublado|legendado|dual\\s*[a\\u00e1]udio|nacional|online|gr[a\\u00e1]tis|completo|full\\s*hd|1080p|720p|480p|2160p|4k|hd|bluray|web-dl|iptv|hdcam|cam)\\b", " ");
+        s = s.replaceAll("(?i)\\blista\\s+de\\s+epis[o\\u00f3]dios\\b.*$", "");
+        s = s.replaceAll("(?i)\\bdublado\\s+e\\s+legendado\\b", " ");
+        s = s.replaceAll("(?i)\\blegendado\\s+e\\s+dublado\\b", " ");
+        s = s.replaceAll("(?i)\\b\\d{1,2}\\s*[a\\u00aa\\u00ba\\u00b0]?\\s*temp(?:orada)?\\.?\\b.*$", "");
+        s = s.replaceAll("(?i)\\btemp(?:orada)?\\.?\\s*\\d{1,2}\\b.*$", "");
+        s = s.replaceAll("(?i)\\bt\\d{1,2}\\s*[-_ ]*e(?:p)?\\d{1,3}\\b.*$", "");
+        s = s.replaceAll("(?i)\\bs\\d{1,2}\\s*[ex]\\d{1,3}\\b.*$", "");
+        s = s.replaceAll("(?i)\\b\\d{1,2}\\s*[xX]\\s*\\d{1,3}\\b.*$", "");
+        s = s.replaceAll("(?i)\\b(?:epis[o\\u00f3]dio|ep\\.?)\\s*\\d{1,3}\\b.*$", "");
+        s = s.replaceAll("(?i)\\b(dublado|legendado|dual\\s*[a\\u00e1]udio|nacional|online|gr[a\\u00e1]tis|completo|full\\s*hd|1080p|720p|480p|2160p|4k|hd|bluray|web-dl|iptv|hdcam|cam|oficial)\\b", " ");
         s = s.replaceAll("\\(?\\b(19\\d{2}|20\\d{2})\\b\\)?", " ");
         s = s.replaceAll("[\\(\\)\\[\\]]", " ");
         s = s.replaceAll("[\\s\\-–—:|/\\u2022]+$", "");
+        s = s.replaceAll("^[\\s\\-–—:|/\\u2022]+", "");
         s = s.replaceAll("\\s+", " ").trim();
         return s;
     }
