@@ -182,7 +182,7 @@ public final class SubtitleManager {
         void onTrackLoaded(int requestSeq, int candidateIndex, SubtitleTrack track);
     }
 
-    private static final class EpisodeInfo {
+    static final class EpisodeInfo {
         final boolean isSeries;
         final int season;
         final int episode;
