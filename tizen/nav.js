@@ -1225,6 +1225,36 @@
     }, 480);
   }
 
+  function tzSyncDomFocus(el) {
+    if (!el || !el.focus || el === document.body || el === document.documentElement) return;
+    try {
+      var tag = String(el.tagName || '').toUpperCase();
+      if (tag !== 'BUTTON' && tag !== 'A' && tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT') {
+        if (!el.hasAttribute || !el.hasAttribute('tabindex')) {
+          el.setAttribute('tabindex', '0');
+        }
+      }
+      if (document.activeElement === el) return;
+      var gpuHome = tzIsGpuHomeActive();
+      try {
+        el.focus({ preventScroll: true });
+      } catch (eF1) {
+        try { el.focus(); } catch (eF2) {}
+      }
+      if (gpuHome) {
+        if ((window.scrollY || window.pageYOffset || 0) !== 0 || (window.scrollX || window.pageXOffset || 0) !== 0) {
+          window.scrollTo(0, 0);
+        }
+        var stHome = document.getElementById('rc-stremio-home');
+        if (stHome && (stHome.scrollTop !== 0 || stHome.scrollLeft !== 0)) {
+          stHome.scrollTop = 0;
+          stHome.scrollLeft = 0;
+        }
+      }
+    } catch (eSync) {}
+  }
+  window.__rcTzSyncDomFocus = tzSyncDomFocus;
+
   function setFocus(el, moveDir) {
     if (!el) return;
     var isStCard = !!(el.classList && el.classList.contains('rc-st-card'));
@@ -1242,6 +1272,11 @@
         document.activeElement.blur();
       }
     } catch (e) {}
+    // Keep real DOM activeElement synced so Samsung Tizen external BT/HID remotes
+    // (which may bypass JS keydown and fire native click on activeElement) work.
+    if (!isTextEditable(el)) {
+      tzSyncDomFocus(el);
+    }
     var isStHorizCard = (moveDir === 'left' || moveDir === 'right')
       && isStCard
       && document.documentElement.classList.contains('rc-stremio-active');
@@ -2019,6 +2054,7 @@
   }
 
   function activate() {
+    window.__rcTzLastOkAt = Date.now();
     stUserHasNavigated = true;
     if (!currentEl || !isVisible(currentEl)) {
       if (!focusInitial()) return JSON.stringify({ action: 'none' });
@@ -4819,6 +4855,9 @@
     var tgt = ev.target && ev.target.closest ? ev.target.closest('[data-rc-st-action]') : null;
     if (tgt && window.__rcStremioActivate) {
       ev.preventDefault();
+      var nowCk = Date.now();
+      if (window.__rcTzLastOkAt && (nowCk - window.__rcTzLastOkAt) < 150) return;
+      window.__rcTzLastOkAt = nowCk;
       window.__rcStremioActivate(tgt);
     }
   }, true);
@@ -4866,7 +4905,7 @@
   if (window.__rcTzAppInstalled) return;
   window.__rcTzAppInstalled = true;
 
-  var TZ_OTA_VER = 30;
+  var TZ_OTA_VER = 31;
   window.__rcTizenOtaVersion = TZ_OTA_VER;
   var TZ_PRIMARY_ORIGIN = 'https://radar-do-litoral.pages.dev';
   var TZ_FALLBACK_ORIGIN = 'https://www.redecanais.ng';
@@ -5215,6 +5254,7 @@
       'html.rc-tz-gpu-home.rc-stremio-active .rc-st-section{contain:layout style;}' +
       'html.rc-tz-gpu-home.rc-stremio-active .rc-st-row-track{contain:layout style;}' +
       'html.rc-tz-gpu-home.rc-stremio-active .rc-st-poster-wrap,html.rc-tz-gpu-home.rc-stremio-active .rc-st-poster{backface-visibility:hidden;-webkit-backface-visibility:hidden;}' +
+      '[tabindex="0"]:focus,[data-rc-focus="1"]:focus,.rc-tz-ep-item:focus,.rc-tz-sub-p-item:focus,.rc-tz-err-btn:focus,#rc-tz-player-overlay:focus{outline:none !important;}' +
       '.rc-st-search-input{flex:1;width:100%;box-sizing:border-box;background:rgba(255,255,255,0.10);border:3px solid rgba(255,255,255,0.18);border-radius:999px;padding:15px 24px;font-size:22px;font-weight:500;color:#fff;outline:none;min-height:58px;}' +
       '.rc-st-search-input[data-rc-focus="1"],.rc-st-search-input:focus{border-color:#fff !important;background:rgba(255,255,255,0.16) !important;}' +
       '.rc-st-search-actions{margin-top:16px;margin-bottom:10px;}' +
@@ -5410,6 +5450,7 @@
       var pl = document.createElement('div');
       pl.id = 'rc-tz-player-overlay';
       pl.className = 'rc-tz-hud-open';
+      pl.setAttribute('tabindex', '0');
       pl.innerHTML =
         '<div id="rc-tz-player-media"></div>' +
         '<div id="rc-tz-sub-layer"><span id="rc-tz-sub-text"></span></div>' +
@@ -5434,6 +5475,16 @@
             '<span id="rc-tz-hud-hint">OK Play/Pause \u2022 \u25c0\u25b6 -/+10s \u2022 \u25b2 Tela \u2022 \u25bc Legendas \u2022 Voltar Sair</span>' +
           '</div>' +
         '</div>';
+      pl.addEventListener('click', function(ev) {
+        if (!tzPlayerVisible || tzSubPickerVisible) return;
+        if (ev.target && ev.target.closest && ev.target.closest('#rc-tz-sub-picker')) return;
+        var nowClk = Date.now();
+        if (window.__rcTzLastOkAt && (nowClk - window.__rcTzLastOkAt) < 150) return;
+        window.__rcTzLastOkAt = nowClk;
+        if (window.__rcTvNav && window.__rcTvNav.activate) {
+          window.__rcTvNav.activate();
+        }
+      }, false);
       document.body.appendChild(pl);
     }
   }
@@ -5502,6 +5553,9 @@
     var kids = row.children;
     for (var i = 0; i < kids.length; i++) {
       kids[i].className = (i === tzErrFocusIdx) ? 'rc-tz-err-btn is-focused' : 'rc-tz-err-btn';
+    }
+    if (kids[tzErrFocusIdx] && window.__rcTzSyncDomFocus) {
+      window.__rcTzSyncDomFocus(kids[tzErrFocusIdx]);
     }
   }
 
@@ -6074,6 +6128,7 @@
         try { items[i].scrollIntoView({ block: 'nearest' }); } catch (e) {
           try { items[i].scrollIntoView(false); } catch (e2) {}
         }
+        if (window.__rcTzSyncDomFocus) window.__rcTzSyncDomFocus(items[i]);
       } else {
         items[i].className = 'rc-tz-ep-item';
       }
@@ -7147,6 +7202,7 @@
       if (i === tzSubPickerIdx) {
         rows[i].className = cls + ' is-focused';
         try { rows[i].scrollIntoView({ block: 'nearest' }); } catch (e) {}
+        if (window.__rcTzSyncDomFocus) window.__rcTzSyncDomFocus(rows[i]);
       } else {
         rows[i].className = cls;
       }
@@ -7201,6 +7257,8 @@
     tzSubPickerVisible = false;
     if (!skipHudRefresh && tzPlayerVisible) {
       tzScheduleHudHide(4000);
+      var plEl = document.getElementById('rc-tz-player-overlay');
+      if (plEl && window.__rcTzSyncDomFocus) window.__rcTzSyncDomFocus(plEl);
     }
   }
 
@@ -7835,6 +7893,7 @@
     var overlay = document.getElementById('rc-tz-player-overlay');
     tzSetVisible(overlay, 'block');
     tzPlayerVisible = true;
+    if (overlay && window.__rcTzSyncDomFocus) window.__rcTzSyncDomFocus(overlay);
     tzShowHud();
     tzStartVideoSrc(tzVideoCandidates[0]);
     if (tzCurType !== 'tv') {
@@ -7888,6 +7947,7 @@
     var overlay = document.getElementById('rc-tz-player-overlay');
     tzSetVisible(overlay, 'block');
     tzPlayerVisible = true;
+    if (overlay && window.__rcTzSyncDomFocus) window.__rcTzSyncDomFocus(overlay);
     tzLoadIframeAt(0);
   }
 
@@ -8105,30 +8165,39 @@
   };
 
   // Support external Bluetooth remotes/controllers (e.g. Fire TV Stick remote paired via BT to Samsung TV)
-  // whose OK/Select button may emit keyCode 23/66/10/29443/32/65376 or key='Select'/'OK'/'Enter' with keyCode 0
-  document.addEventListener('keydown', function(ev) {
-    if (!window.__rcTvNav || ev.defaultPrevented || ev.__rcTzHandled) return;
+  // whose OK/Select button may emit keyCode 23/66/10/29443/32/65376, key='Select'/'OK'/'Enter',
+  // or bypass keydown and fire keypress/keyup or native click on document.activeElement.
+  function tzIsExtOkEvent(ev, inTextInput) {
     var code = ev.keyCode || ev.which || 0;
     var keyName = String(ev.key || '');
     var evCode = String(ev.code || '');
-    var actEl = document.activeElement;
-    var inTextInput = !!(actEl && (actEl.tagName === 'INPUT' || actEl.tagName === 'TEXTAREA'));
-
-    // Standard Enter (13) is already handled by tizen/index.html — never double-fire it
-    if (code === 13) return;
-
-    var isExtOk = (
+    return (
       code === 23 || code === 66 || code === 10 || code === 29443 ||
       (!inTextInput && (code === 32 || code === 65376 || evCode === 'Space' || keyName === ' ' || keyName === 'Spacebar')) ||
       keyName === 'Enter' || keyName === 'Select' || keyName === 'OK' || keyName === 'Ok' || keyName === 'Accept' ||
       evCode === 'Enter' || evCode === 'NumpadEnter' || evCode === 'Select'
     );
-    if (isExtOk) {
+  }
+
+  document.addEventListener('keydown', function(ev) {
+    if (!window.__rcTvNav || ev.defaultPrevented || ev.__rcTzHandled) return;
+    var code = ev.keyCode || ev.which || 0;
+    var keyName = String(ev.key || '');
+    var actEl = document.activeElement;
+    var inTextInput = !!(actEl && (actEl.tagName === 'INPUT' || actEl.tagName === 'TEXTAREA'));
+
+    // Standard Enter (13) is already handled by tizen/index.html — record timestamp to dedupe click/keyup only
+    if (code === 13) {
+      window.__rcTzLastOkAt = Date.now();
+      return;
+    }
+
+    if (tzIsExtOkEvent(ev, inTextInput)) {
       ev.__rcTzHandled = true;
       ev.preventDefault();
       var nowOk = Date.now();
-      if (window.__rcTzLastExtOkAt && (nowOk - window.__rcTzLastExtOkAt) < 120) return;
-      window.__rcTzLastExtOkAt = nowOk;
+      if (window.__rcTzLastOkAt && (nowOk - window.__rcTzLastOkAt) < 150) return;
+      window.__rcTzLastOkAt = nowOk;
       window.__rcTvNav.activate();
       return;
     }
@@ -8145,6 +8214,23 @@
     if (code !== 37 && keyName === 'ArrowLeft') { ev.__rcTzHandled = true; ev.preventDefault(); window.__rcTvNav.move('left'); return; }
     if (code !== 39 && keyName === 'ArrowRight') { ev.__rcTzHandled = true; ev.preventDefault(); window.__rcTvNav.move('right'); return; }
   }, true);
+
+  function tzExtOkFallback(ev) {
+    if (!window.__rcTvNav || ev.defaultPrevented || ev.__rcTzHandled) return;
+    var code = ev.keyCode || ev.which || 0;
+    if (code === 13) return;
+    var actEl = document.activeElement;
+    var inTextInput = !!(actEl && (actEl.tagName === 'INPUT' || actEl.tagName === 'TEXTAREA'));
+    if (!tzIsExtOkEvent(ev, inTextInput)) return;
+    var nowFb = Date.now();
+    if (window.__rcTzLastOkAt && (nowFb - window.__rcTzLastOkAt) < 180) return;
+    ev.__rcTzHandled = true;
+    ev.preventDefault();
+    window.__rcTzLastOkAt = nowFb;
+    window.__rcTvNav.activate();
+  }
+  document.addEventListener('keypress', tzExtOkFallback, true);
+  document.addEventListener('keyup', tzExtOkFallback, true);
 
   // Support Samsung TV Media keys (RW 412, FF 417, Stop 413), CH+/CH- (427/428), Green/Caption subtitles (404/460), and Color keys (Red 403, Yellow 405, Blue 406)
   document.addEventListener('keydown', function(ev) {
