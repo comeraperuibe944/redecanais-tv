@@ -4909,7 +4909,7 @@
   if (window.__rcTzAppInstalled) return;
   window.__rcTzAppInstalled = true;
 
-  var TZ_OTA_VER = 35;
+  var TZ_OTA_VER = 37;
   window.__rcTizenOtaVersion = TZ_OTA_VER;
   var TZ_PRIMARY_ORIGIN = 'https://www.redecanais.am';
   var TZ_FALLBACK_ORIGIN = 'https://radar-do-litoral.pages.dev';
@@ -5997,7 +5997,7 @@
           frames: embeddableFrames,
           rawFrames: frameUrls,
           cfBlocked: sawCf && direct.length === 0 && embeddableFrames.length === 0,
-          diag: 'frames=' + frameUrls.length + (lastFail ? (', ' + lastFail) : '')
+          diag: 'v' + TZ_OTA_VER + ' frames=' + frameUrls.length + (lastFail ? (', ' + lastFail) : '')
         });
         return;
       }
@@ -6015,7 +6015,19 @@
           if (res.frameBlocked === false && (res.finalUrl || next.url).toLowerCase().indexOf('radar-do-litoral.pages.dev') === -1) {
             addFrame(res.finalUrl || next.url);
           }
-          addDirects(tzExtractDirectMediaAll(res.html, res.finalUrl));
+          var foundHere = tzExtractDirectMediaAll(res.html, res.finalUrl);
+          addDirects(foundHere);
+          if (foundHere.length === 0) {
+            var hHost = '';
+            try { var hm = String(res.finalUrl || next.url).match(/^https?:\/\/([^\/]+)/i); hHost = hm ? hm[1] : ''; } catch (eHm) {}
+            var hTitle = '';
+            try { var tm = String(res.html).match(/<title[^>]*>([\s\S]{0,40}?)<\/title>/i); hTitle = tm ? tm[1].replace(/\s+/g, ' ').trim().slice(0, 24) : ''; } catch (eTm) {}
+            lastFail = 's=' + (res.status || 0) + ' len=' + res.html.length + (hHost ? (' ' + hHost) : '') + (hTitle ? (' "' + hTitle + '"') : '');
+            var altFrame = tzSwapMirror(res.finalUrl || next.url);
+            if (altFrame && !visited[altFrame]) {
+              queue.push({ url: altFrame, depth: next.depth });
+            }
+          }
           if (direct.length === 0 && next.depth > 0) {
             var subDoc = null;
             try { subDoc = new DOMParser().parseFromString(res.html, 'text/html'); } catch (eD) {}
