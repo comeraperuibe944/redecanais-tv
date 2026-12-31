@@ -4909,7 +4909,7 @@
   if (window.__rcTzAppInstalled) return;
   window.__rcTzAppInstalled = true;
 
-  var TZ_OTA_VER = 34;
+  var TZ_OTA_VER = 35;
   window.__rcTizenOtaVersion = TZ_OTA_VER;
   var TZ_PRIMARY_ORIGIN = 'https://www.redecanais.am';
   var TZ_FALLBACK_ORIGIN = 'https://radar-do-litoral.pages.dev';
@@ -8001,7 +8001,7 @@
 
     var v = document.createElement('video');
     v.id = 'rc-tz-player-video';
-    v.setAttribute('referrerpolicy', 'no-referrer');
+    v.setAttribute('referrerpolicy', (tzVideoCandIdx === 0 && recCount === 0) ? 'strict-origin-when-cross-origin' : 'no-referrer');
     v.autoplay = true;
     v.preload = 'auto';
     v.setAttribute('playsinline', '');

@@ -79,6 +79,7 @@ public class NativeVideoOverlay extends FrameLayout implements
         void onPlaybackProgress(long positionMs, long durationMs);
         void onPlaybackCompleted();
         void onPlayNextEpisode();
+        void onCompatFatalError();
     }
 
     private static class VideoSurfaceContainer extends FrameLayout {
@@ -1048,6 +1049,10 @@ public class NativeVideoOverlay extends FrameLayout implements
             triedFallback = true;
             Log.i(TAG, "Retrying with fallback URL");
             openStream(fallbackUrl);
+        } else if (!isPrepared && lastKnownPlayPosMs <= 2000 && listener != null) {
+            Log.w(TAG, "Native playback failed before start; falling back to WebView player");
+            cancelWithoutClosingPage();
+            listener.onCompatFatalError();
         } else {
             loadingSpinner.setVisibility(View.GONE);
             awaitingManualReconnect = true;

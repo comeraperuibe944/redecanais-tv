@@ -1188,6 +1188,22 @@ public class CoreController implements AppDelegate {
             }
 
             @Override
+            public void onCompatFatalError() {
+                compatLaunchSeq++;
+                compatLaunching = false;
+                playerFullscreen = false;
+                mediaTransitionActive = false;
+                handler.removeCallbacks(mediaTransitionWebFallbackRunnable);
+                hideTvZapCurtain(false);
+                resumeWebViewAfterNativePlayback();
+                hideHomeBootCurtain();
+                if (webView != null) {
+                    webView.evaluateJavascript("if (window.__rcTvNav && window.__rcTvNav.onCompatAttemptFailed) window.__rcTvNav.onCompatAttemptFailed();", null);
+                }
+                showHud("Abrindo no player web...", 3200L);
+            }
+
+            @Override
             public void onVideoReadyToShow() {
                 mediaTransitionActive = false;
                 handler.removeCallbacks(mediaTransitionWebFallbackRunnable);
