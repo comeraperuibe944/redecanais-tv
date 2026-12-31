@@ -493,14 +493,19 @@ public class CoreController implements AppDelegate {
             if ("radar-do-litoral.pages.dev".equals(lowerHost)) {
                 return "https://" + lowerHost;
             }
-            if (otaConfig != null && otaConfig.knownMirrors != null) {
-                for (String m : otaConfig.knownMirrors) {
-                    if (m == null) continue;
-                    Uri mu = Uri.parse(m.trim());
-                    String mh = mu.getHost();
-                    if (mh != null && lowerHost.equalsIgnoreCase(mh) && !REDECANAIS_HOST_PATTERN.matcher(lowerHost).matches()) {
-                        return "https://" + lowerHost;
-                    }
+            if (otaConfig != null && otaConfig.startUrl != null && !otaConfig.startUrl.isEmpty()) {
+                Uri su = Uri.parse(otaConfig.startUrl.trim());
+                String sh = su.getHost();
+                if (sh != null && lowerHost.equalsIgnoreCase(sh) && !REDECANAIS_HOST_PATTERN.matcher(lowerHost).matches()) {
+                    return "https://" + lowerHost;
+                }
+            }
+            for (String m : DEFAULT_MIRRORS) {
+                if (m == null) continue;
+                Uri mu = Uri.parse(m.trim());
+                String mh = mu.getHost();
+                if (mh != null && lowerHost.equalsIgnoreCase(mh) && !REDECANAIS_HOST_PATTERN.matcher(lowerHost).matches()) {
+                    return "https://" + lowerHost;
                 }
             }
             if (!REDECANAIS_HOST_PATTERN.matcher(lowerHost).matches()) return null;
