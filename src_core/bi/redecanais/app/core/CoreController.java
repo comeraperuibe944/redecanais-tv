@@ -1196,7 +1196,7 @@ public class CoreController implements AppDelegate {
                 handler.removeCallbacks(mediaTransitionWebFallbackRunnable);
                 hideTvZapCurtain(false);
                 resumeWebViewAfterNativePlayback();
-                hideHomeBootCurtain();
+                hideHomeBootCurtain(false);
                 if (webView != null) {
                     webView.evaluateJavascript("if (window.__rcTvNav && window.__rcTvNav.onCompatAttemptFailed) window.__rcTvNav.onCompatAttemptFailed();", null);
                 }
