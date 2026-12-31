@@ -1,0 +1,147 @@
+name: Build and Publish Mobile APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/mobile-apk.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  build-mobile-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Ensure Android SDK 34 and build-tools 34.0.0
+        run: |
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT}}"
+          if [ ! -d "${SDK}/build-tools/34.0.0" ] || [ ! -d "${SDK}/platforms/android-34" ]; then
+            yes | "${SDK}/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0" >/dev/null
+          fi
+          echo "ANDROID_SDK=${SDK}" >> "${GITHUB_ENV}"
+
+      - name: Build and sign redecanais-mobile.apk (with current signed OTA bundle)
+        run: |
+          set -euo pipefail
+          BUILD_TOOLS="${ANDROID_SDK}/build-tools/34.0.0"
+          PLATFORM_JAR="${ANDROID_SDK}/platforms/android-34/android.jar"
+          AAPT2="${BUILD_TOOLS}/aapt2"
+          D8="${BUILD_TOOLS}/d8"
+          ZIPALIGN="${BUILD_TOOLS}/zipalign"
+          APKSIGNER="${BUILD_TOOLS}/apksigner"
+
+          BUILD_DIR="${RUNNER_TEMP}/rc_mobile_build"
+          rm -rf "${BUILD_DIR}"
+          mkdir -p \
+            "${BUILD_DIR}/compiled_res" \
+            "${BUILD_DIR}/gen" \
+            "${BUILD_DIR}/classes_shell" \
+            "${BUILD_DIR}/dex_shell" \
+            "${BUILD_DIR}/assets/ota"
+
+          "${AAPT2}" compile --dir res -o "${BUILD_DIR}/compiled_res/resources.zip"
+          "${AAPT2}" link \
+            -o "${BUILD_DIR}/prelim.apk" \
+            -I "${PLATFORM_JAR}" \
+            --manifest AndroidManifest.xml \
+            --java "${BUILD_DIR}/gen" \
+            --min-sdk-version 21 \
+            --target-sdk-version 34 \
+            -R "${BUILD_DIR}/compiled_res/resources.zip" \
+            --auto-add-overlay
+
+          SHELL_FILES=()
+          while IFS= read -r -d '' f; do
+            SHELL_FILES+=("$f")
+          done < <(find src_shell "${BUILD_DIR}/gen" -name "*.java" -print0)
+
+          javac \
+            -encoding UTF-8 \
+            -source 1.8 -target 1.8 \
+            -bootclasspath "${PLATFORM_JAR}" \
+            -classpath "${PLATFORM_JAR}" \
+            -d "${BUILD_DIR}/classes_shell" \
+            "${SHELL_FILES[@]}"
+
+          cp ota/manifest.json ota/config.json ota/style.css ota/nav.js ota/core.jar "${BUILD_DIR}/assets/ota/"
+
+          "${AAPT2}" link \
+            -o "${BUILD_DIR}/unaligned.apk" \
+            -I "${PLATFORM_JAR}" \
+            --manifest AndroidManifest.xml \
+            --min-sdk-version 21 \
+            --target-sdk-version 34 \
+            -R "${BUILD_DIR}/compiled_res/resources.zip" \
+            -A "${BUILD_DIR}/assets" \
+            --auto-add-overlay
+
+          SHELL_CLASS_FILES=()
+          while IFS= read -r -d '' f; do
+            SHELL_CLASS_FILES+=("$f")
+          done < <(find "${BUILD_DIR}/classes_shell" -name "*.class" -print0)
+
+          "${D8}" \
+            --release \
+            --min-api 21 \
+            --lib "${PLATFORM_JAR}" \
+            --output "${BUILD_DIR}/dex_shell" \
+            "${SHELL_CLASS_FILES[@]}"
+
+          python3 - "${BUILD_DIR}/unaligned.apk" "${BUILD_DIR}/dex_shell/classes.dex" <<'PY'
+          import sys, zipfile
+          apk_path, dex_path = sys.argv[1], sys.argv[2]
+          with zipfile.ZipFile(apk_path, "a", compression=zipfile.ZIP_DEFLATED) as zf:
+              zf.write(dex_path, "classes.dex")
+          PY
+
+          "${ZIPALIGN}" -f -p 4 "${BUILD_DIR}/unaligned.apk" "${BUILD_DIR}/aligned.apk"
+
+          KEYSTORE="${BUILD_DIR}/redecanais-mobile.keystore"
+          keytool -genkeypair -v \
+            -keystore "${KEYSTORE}" \
+            -alias redecanais \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -storepass redecanais123 \
+            -keypass redecanais123 \
+            -dname "CN=RedeCanais, OU=App, O=RedeCanais, L=SP, ST=SP, C=BR" >/dev/null 2>&1
+
+          "${APKSIGNER}" sign \
+            --ks "${KEYSTORE}" \
+            --ks-key-alias redecanais \
+            --ks-pass pass:redecanais123 \
+            --key-pass pass:redecanais123 \
+            --v1-signing-enabled true \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
+            --out redecanais-mobile.apk \
+            "${BUILD_DIR}/aligned.apk"
+
+          "${APKSIGNER}" verify --verbose redecanais-mobile.apk
+          ls -lh redecanais-mobile.apk
+
+      - name: Upload Mobile APK to latest GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG=$(gh release list --limit 1 --json tagName --jq '.[0].tagName')
+          if [ -z "$TAG" ]; then
+            TAG="v4.0"
+            gh release create "$TAG" redecanais-mobile.apk --title "RedeCanais TV $TAG" --notes "APK Mobile Android (com OTA assinado embutido)."
+          else
+            gh release upload "$TAG" redecanais-mobile.apk --clobber
+          fi
+          gh release view "$TAG" --json assets --jq '.assets[] | {name, size, url}'
