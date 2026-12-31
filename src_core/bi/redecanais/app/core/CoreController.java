@@ -93,6 +93,8 @@ public class CoreController implements AppDelegate {
     private static final String KEY_SAVED_ORIGIN = "saved_origin";
     private static final String KEY_SAVED_OTA_START = "saved_ota_start_url";
     private static final String[] DEFAULT_MIRRORS = {
+            "https://radar-do-litoral.pages.dev",
+            "https://www.redecanais.am",
             "https://www.redecanais.ge",
             "https://www.redecanais.bi",
             "https://www.redecanais.to",
@@ -488,6 +490,19 @@ public class CoreController implements AppDelegate {
             String host = uri.getHost();
             if (host == null || host.isEmpty()) return null;
             String lowerHost = host.toLowerCase();
+            if ("radar-do-litoral.pages.dev".equals(lowerHost)) {
+                return "https://" + lowerHost;
+            }
+            if (otaConfig != null && otaConfig.knownMirrors != null) {
+                for (String m : otaConfig.knownMirrors) {
+                    if (m == null) continue;
+                    Uri mu = Uri.parse(m.trim());
+                    String mh = mu.getHost();
+                    if (mh != null && lowerHost.equalsIgnoreCase(mh) && !REDECANAIS_HOST_PATTERN.matcher(lowerHost).matches()) {
+                        return "https://" + lowerHost;
+                    }
+                }
+            }
             if (!REDECANAIS_HOST_PATTERN.matcher(lowerHost).matches()) return null;
             if (!lowerHost.startsWith("www.")) {
                 lowerHost = "www." + lowerHost;

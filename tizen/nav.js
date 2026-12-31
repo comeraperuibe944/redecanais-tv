@@ -4909,13 +4909,13 @@
   if (window.__rcTzAppInstalled) return;
   window.__rcTzAppInstalled = true;
 
-  var TZ_OTA_VER = 32;
+  var TZ_OTA_VER = 33;
   window.__rcTizenOtaVersion = TZ_OTA_VER;
   var TZ_PRIMARY_ORIGIN = 'https://radar-do-litoral.pages.dev';
-  var TZ_FALLBACK_ORIGIN = 'https://www.redecanais.ng';
+  var TZ_FALLBACK_ORIGIN = 'https://www.redecanais.am';
   var TZ_DEFAULT_ORIGIN = TZ_PRIMARY_ORIGIN;
   var TZ_DEAD_HOSTS = [
-    'redecanais.ge', 'redecanais.bi', 'redecanais.to', 'redecanais.la',
+    'redecanais.ng', 'redecanais.ge', 'redecanais.bi', 'redecanais.to', 'redecanais.la',
     'redecanais.gs', 'redecanais.ps', 'redecanais.ee', 'redecanais.cz',
     'redecanais.vg', 'redecanais.bz', 'redecanais.fi'
   ];
