@@ -5913,10 +5913,11 @@
     var normal = [];
     var seen = {};
     function addTo(arr, raw) {
-      var abs = tzRebaseIfDead(tzAbsUrl(raw, baseUrl));
+      var clean = String(raw || '').replace(/&amp;/g, '&').replace(/\\\//g, '/').replace(/\\u0026/g, '&').trim();
+      var abs = tzRebaseIfDead(tzAbsUrl(clean, baseUrl));
       if (!abs || seen[abs]) return;
       var low = abs.toLowerCase();
-      // Skip RedeCanais /x/v/ (always returns 403 without same-origin Referer) and embed/chat frames
+      // Skip RedeCanais /x/v/ (requires same-origin Referer) and embed/chat frames
       if (low.indexOf('/x/v/') !== -1 || low.indexOf('/embed.php') !== -1 || low.indexOf('chat') !== -1) return;
       seen[abs] = true;
       arr.push(abs);
@@ -5945,7 +5946,13 @@
       }
     }
     if (rawHtml) {
-      var p3 = rawHtml.match(/(?:https?:\/\/[^\s"'<>\\]+)?(?:\/canais-de-tv)?\/player3\/[^\s"'<>\\]+/ig) || [];
+      // Regex fallback for data-antigo (legacy Tizen WebKit can choke on malformed iframe attrs like `=""`)
+      var daRe = /data-antigo=["']([^"']+)["']/ig;
+      var dm;
+      while ((dm = daRe.exec(rawHtml)) !== null) {
+        if (dm[1]) addTo(priority, dm[1]);
+      }
+      var p3 = rawHtml.match(/(?:https?:\/\/[^\s"'<>\\]+)?(?:\/canais-de-tv)?\/player3\/(?:server|live)\.php[^\s"'<>\\]*/ig) || [];
       for (var p = 0; p < p3.length; p++) addTo(priority, p3[p]);
     }
     return priority.concat(normal);
@@ -5956,6 +5963,8 @@
     var frameUrls = tzCollectIframeUrls(doc, url, html);
     var embeddableFrames = [];
     var visited = {};
+    var lastFail = '';
+    var sawCf = false;
     visited[url] = true;
 
     function addDirects(list) {
@@ -5983,7 +5992,13 @@
     function step() {
       if (seq !== tzReqSeq) return;
       if (direct.length > 0 || queue.length === 0) {
-        cb({ direct: direct, frames: embeddableFrames, rawFrames: frameUrls, cfBlocked: false });
+        cb({
+          direct: direct,
+          frames: embeddableFrames,
+          rawFrames: frameUrls,
+          cfBlocked: sawCf && direct.length === 0 && embeddableFrames.length === 0,
+          diag: 'frames=' + frameUrls.length + (lastFail ? (', ' + lastFail) : '')
+        });
         return;
       }
       var next = queue.shift();
@@ -6011,10 +6026,8 @@
           }
           step();
         } else {
-          if (res.cf && queue.length === 0 && embeddableFrames.length === 0) {
-            cb({ direct: [], frames: [], rawFrames: frameUrls, cfBlocked: true });
-            return;
-          }
+          lastFail = 'http=' + (res.status || 0) + (res.cf ? '(cf)' : '') + (res.err ? (':' + res.err) : '');
+          if (res.cf) sawCf = true;
           step();
         }
       }, 9000);
@@ -8403,17 +8416,18 @@
         return;
       }
       var pageUrl = tzRebaseIfDead(finalUrl);
+      var diagTxt = resolved.diag ? (' [' + resolved.diag + ']') : '';
       if (resolved.cfBlocked) {
         tzShowError(
           'Player interno indispon\u00edvel',
-          'O servidor do v\u00eddeo recusou a leitura em segundo plano. Pressione OK em "Abrir p\u00e1gina na tela" para assistir.',
+          'O servidor do v\u00eddeo recusou a leitura em segundo plano. Pressione OK em "Abrir p\u00e1gina na tela" para assistir.' + diagTxt,
           pageUrl,
           true
         );
       } else {
         tzShowError(
           'Player n\u00e3o encontrado nesta p\u00e1gina',
-          'N\u00e3o foi encontrado fluxo de v\u00eddeo direto nesta p\u00e1gina. Pressione OK em "Abrir p\u00e1gina na tela".',
+          'N\u00e3o foi encontrado fluxo de v\u00eddeo direto nesta p\u00e1gina. Pressione OK em "Abrir p\u00e1gina na tela".' + diagTxt,
           pageUrl,
           true
         );
