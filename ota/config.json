@@ -1,10 +1,10 @@
 {
   "webVersion": 26,
-  "startUrl": "https://radar-do-litoral.pages.dev",
+  "startUrl": "https://www.redecanais.am",
   "googleFallbackUrl": "https://www.google.com/search?q=redecanais",
   "knownMirrors": [
-    "https://radar-do-litoral.pages.dev",
     "https://www.redecanais.am",
+    "https://radar-do-litoral.pages.dev",
     "https://www.redecanais.ge",
     "https://www.redecanais.bi",
     "https://www.redecanais.to",

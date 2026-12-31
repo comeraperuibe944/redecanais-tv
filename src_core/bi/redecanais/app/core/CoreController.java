@@ -93,8 +93,8 @@ public class CoreController implements AppDelegate {
     private static final String KEY_SAVED_ORIGIN = "saved_origin";
     private static final String KEY_SAVED_OTA_START = "saved_ota_start_url";
     private static final String[] DEFAULT_MIRRORS = {
-            "https://radar-do-litoral.pages.dev",
             "https://www.redecanais.am",
+            "https://radar-do-litoral.pages.dev",
             "https://www.redecanais.ge",
             "https://www.redecanais.bi",
             "https://www.redecanais.to",

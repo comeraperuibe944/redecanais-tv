@@ -64,7 +64,7 @@
       var OTA_BASE = 'https://raw.githubusercontent.com/comeraperuibe944/redecanais-tv/main/tizen/';
       var OTA_MANIFEST = OTA_BASE + 'manifest.json';
       var DEFAULT_THRESHOLDS = { minMinutes: 0, completePct: 0 };
-      var RC_ORIGIN = 'https://radar-do-litoral.pages.dev';
+      var RC_ORIGIN = 'https://www.redecanais.am';
 
       window.__rcTizenOrigin = RC_ORIGIN;
 
@@ -346,7 +346,7 @@
           var mf;
           try { mf = JSON.parse(raw); } catch (e) { return; }
           if (!mf || !mf.tizenWebVersion) return;
-          var localMeta = readJson(OTA_META_KEY, { tizenWebVersion: 33 });
+          var localMeta = readJson(OTA_META_KEY, { tizenWebVersion: 34 });
           if (mf.tizenWebVersion <= (localMeta.tizenWebVersion || 0)) return;
           var v = mf.tizenWebVersion;
           xhrGet(OTA_BASE + 'nav.js?t=' + v, function(jsText) {

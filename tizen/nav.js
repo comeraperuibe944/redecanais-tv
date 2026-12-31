@@ -4909,10 +4909,10 @@
   if (window.__rcTzAppInstalled) return;
   window.__rcTzAppInstalled = true;
 
-  var TZ_OTA_VER = 33;
+  var TZ_OTA_VER = 34;
   window.__rcTizenOtaVersion = TZ_OTA_VER;
-  var TZ_PRIMARY_ORIGIN = 'https://radar-do-litoral.pages.dev';
-  var TZ_FALLBACK_ORIGIN = 'https://www.redecanais.am';
+  var TZ_PRIMARY_ORIGIN = 'https://www.redecanais.am';
+  var TZ_FALLBACK_ORIGIN = 'https://radar-do-litoral.pages.dev';
   var TZ_DEFAULT_ORIGIN = TZ_PRIMARY_ORIGIN;
   var TZ_DEAD_HOSTS = [
     'redecanais.ng', 'redecanais.ge', 'redecanais.bi', 'redecanais.to', 'redecanais.la',
@@ -4947,10 +4947,10 @@
     var host = m[1].toLowerCase();
     var path = m[2] || '/';
     if (host.indexOf('radar-do-litoral.pages.dev') !== -1) {
-      return TZ_FALLBACK_ORIGIN + path;
+      return TZ_PRIMARY_ORIGIN + path;
     }
     if (host.indexOf('redecanais.') !== -1) {
-      return TZ_PRIMARY_ORIGIN + path;
+      return TZ_FALLBACK_ORIGIN + path;
     }
     return '';
   }
