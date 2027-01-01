@@ -235,6 +235,7 @@ public class CoreController implements AppDelegate {
     private int compatLaunchSeq = 0;
     private boolean compatLaunching = false;
     private volatile String skipNativeCompatForUrl = null;
+    private volatile int compatFailedPageSeq = -1;
     private boolean webViewSuspendedForPlayback = false;
     private boolean loadingBlankForPlayback = false;
     private ComponentCallbacks2 memoryCallback;
@@ -1221,18 +1222,21 @@ public class CoreController implements AppDelegate {
             public void onCompatFatalError() {
                 compatLaunchSeq++;
                 compatLaunching = false;
-                playerFullscreen = false;
+                compatFailedPageSeq = pageInspectSeq;
                 mediaTransitionActive = false;
                 handler.removeCallbacks(mediaTransitionWebFallbackRunnable);
                 hideTvZapCurtain(false);
                 resumeWebViewAfterNativePlayback();
                 hideHomeBootCurtain(false);
-                String targetWatch = (currentWatchUrl != null && !currentWatchUrl.isEmpty()) ? currentWatchUrl : null;
+                String webUrl = (webView != null) ? webView.getUrl() : null;
+                String targetWatch = (currentWatchUrl != null && !currentWatchUrl.isEmpty())
+                        ? currentWatchUrl
+                        : (!isBlankWebViewUrl(webUrl) ? webUrl : null);
                 if (targetWatch != null) {
                     skipNativeCompatForUrl = targetWatch;
                 }
                 if (webView != null) {
-                    if (isBlankWebViewUrl(webView.getUrl())) {
+                    if (isBlankWebViewUrl(webUrl)) {
                         webView.loadUrl(targetWatch != null ? targetWatch : getStartUrl());
                     } else {
                         webView.evaluateJavascript("if (window.__rcTvNav && window.__rcTvNav.onCompatAttemptFailed) window.__rcTvNav.onCompatAttemptFailed();", null);
@@ -1720,6 +1724,11 @@ public class CoreController implements AppDelegate {
                             return;
                         }
                     }
+                    if (statusCode == 429) {
+                        pageHadLoadError = true;
+                        showErrorOverlay("Muitas requisições seguidas no servidor (Erro 1015 / HTTP 429).\nAguarde cerca de 30 segundos e toque em Tentar novamente.");
+                        return;
+                    }
                     if (statusCode >= 500) {
                         pageHadLoadError = true;
                         String errMsg = "O site parece fora do ar no momento (erro HTTP "
@@ -1864,7 +1873,16 @@ public class CoreController implements AppDelegate {
         return true;
     }
 
+    private boolean isNativeCompatSkippedFor(String url) {
+        if (compatFailedPageSeq == pageInspectSeq) return true;
+        if (skipNativeCompatForUrl != null && url != null && !url.isEmpty()) {
+            if (normalizeUrl(url).equals(normalizeUrl(skipNativeCompatForUrl))) return true;
+        }
+        return false;
+    }
+
     private void maybeCaptureDirectMediaUrl(final String reqUrl) {
+        if (compatFailedPageSeq == pageInspectSeq) return;
         if (!isValidDirectVideoSrc(reqUrl)) return;
         String lower = reqUrl.toLowerCase();
         int q = lower.indexOf('?');
@@ -1878,6 +1896,7 @@ public class CoreController implements AppDelegate {
                 if (isHostFinishing() || nativeVideoOverlay == null) return;
                 if (!playerFullscreen || compatLaunching || nativeVideoOverlay.isActive()) return;
                 String pageUrl = (webView != null && webView.getUrl() != null) ? webView.getUrl() : getStartUrl();
+                if (isNativeCompatSkippedFor(pageUrl)) return;
                 String title = (webView != null && webView.getTitle() != null) ? webView.getTitle() : "";
                 String cookies = CookieManager.getInstance().getCookie(pageUrl);
                 startResolvedCompatPlayback(reqUrl, null, pageUrl, title, cachedUserAgent, cookies);
@@ -1962,8 +1981,7 @@ public class CoreController implements AppDelegate {
                 @Override
                 public void run() {
                     if (isHostFinishing() || nativeVideoOverlay == null || tvZapDebouncePending) return;
-                    if (skipNativeCompatForUrl != null && pageUrl != null
-                            && normalizeUrl(pageUrl).equals(normalizeUrl(skipNativeCompatForUrl))) {
+                    if (isNativeCompatSkippedFor(pageUrl)) {
                         compatLaunching = false;
                         mediaTransitionActive = false;
                         handler.removeCallbacks(mediaTransitionWebFallbackRunnable);
@@ -2378,6 +2396,10 @@ public class CoreController implements AppDelegate {
                 if (isHostFinishing() || nativeVideoOverlay == null || seq != compatLaunchSeq) return;
                 compatLaunching = false;
                 if (primary == null || primary.isEmpty()) {
+                    compatFailedPageSeq = pageInspectSeq;
+                    if (pageUrl != null && !pageUrl.isEmpty()) {
+                        skipNativeCompatForUrl = pageUrl;
+                    }
                     nativeVideoOverlay.cancelWithoutClosingPage();
                     resumeWebViewAfterNativePlayback();
                     if (mediaTransitionActive) {
@@ -2405,14 +2427,26 @@ public class CoreController implements AppDelegate {
         if (ua != null && !ua.isEmpty()) headers.put("User-Agent", ua);
         String originRef = getStartUrl();
         if (!originRef.endsWith("/")) originRef = originRef + "/";
+        String pageHost = "";
+        String mediaHost = "";
         try {
             Uri u = Uri.parse(pageUrl);
             if (u.getScheme() != null && u.getHost() != null) {
+                pageHost = u.getHost().toLowerCase();
                 originRef = u.getScheme() + "://" + u.getHost() + "/";
             }
         } catch (Exception ignored) {}
+        try {
+            Uri mu = Uri.parse(primary);
+            if (mu != null && mu.getHost() != null) {
+                mediaHost = mu.getHost().toLowerCase();
+            }
+        } catch (Exception ignored) {}
         headers.put("Referer", originRef);
-        if (cookies != null && !cookies.isEmpty()) headers.put("Cookie", cookies);
+        // Never send redecanais.am Cloudflare cookies to a separate CDN host (e.g. cnn.redec.blog)
+        if (cookies != null && !cookies.isEmpty() && !mediaHost.isEmpty() && mediaHost.equals(pageHost)) {
+            headers.put("Cookie", cookies);
+        }
 
         stopCursorMovement();
         handler.removeCallbacks(playerCursorAutoHideRunnable);
