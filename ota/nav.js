@@ -120,6 +120,11 @@
     var antigo = player.getAttribute('data-antigo') || '';
     var iframeSrc = player.getAttribute('src') || '';
     if (iframeSrc === 'about:blank') iframeSrc = '';
+    if (iframeSrc) {
+      try { player.setAttribute('data-rc-orig-src', iframeSrc); } catch (e0) {}
+    } else {
+      iframeSrc = player.getAttribute('data-rc-orig-src') || '';
+    }
     if (reason !== 'manual' && !antigo && !iframeSrc && !isUsableDirectSrc(vSrc)) return false;
     var sig = vSrc + '|' + antigo + '|' + iframeSrc;
     if (reason !== 'manual' && sig === lastTriedSig) return false;

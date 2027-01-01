@@ -83,6 +83,8 @@ public class CoreController implements AppDelegate {
     private static final Pattern IFRAME_SRC_PATTERN = Pattern.compile(
             "<iframe[^>]+src=[\"']([^\"']+)[\"']",
             Pattern.CASE_INSENSITIVE);
+    private static final Pattern XV_PTOK_PATTERN = Pattern.compile(
+            "[?&]p=([^&#]+)");
     private static final Pattern REDECANAIS_HOST_PATTERN = Pattern.compile(
             "^(?:www\\.)?redecanais\\.[a-z0-9-]{2,15}$",
             Pattern.CASE_INSENSITIVE);
@@ -2242,9 +2244,22 @@ public class CoreController implements AppDelegate {
                 String fullIframe = iframeSrc.startsWith("http")
                         ? iframeSrc
                         : resolveAbsoluteUrl(pageUrl, iframeSrc);
-                String directIframe = fetchDirectMediaUrlFromPlayerPage(fullIframe, pageUrl, ua, cookies, 1);
-                if (isValidDirectVideoSrc(directIframe) && !candidates.contains(directIframe)) {
-                    candidates.add(directIframe);
+                String lowIframe = fullIframe.toLowerCase();
+                if (lowIframe.contains("/x/v/") || lowIframe.contains("/x/p/")) {
+                    if (candidates.isEmpty()) {
+                        ArrayList<String> xvUrls = resolveXvMediaUrls(fullIframe, pageUrl, ua, cookies);
+                        for (int xi = 0; xi < xvUrls.size(); xi++) {
+                            String u = xvUrls.get(xi);
+                            if (isValidDirectVideoSrc(u) && !candidates.contains(u)) {
+                                candidates.add(u);
+                            }
+                        }
+                    }
+                } else {
+                    String directIframe = fetchDirectMediaUrlFromPlayerPage(fullIframe, pageUrl, ua, cookies, 1);
+                    if (isValidDirectVideoSrc(directIframe) && !candidates.contains(directIframe)) {
+                        candidates.add(directIframe);
+                    }
                 }
             } catch (Exception e) {
                 Log.w("RedeCanaisCompat", "iframeSrc fetch failed", e);
@@ -2527,7 +2542,199 @@ public class CoreController implements AppDelegate {
         }
     }
 
+    private String extractOrigin(String rawUrl) {
+        try {
+            Uri u = Uri.parse(rawUrl);
+            if (u != null && u.getScheme() != null && u.getAuthority() != null) {
+                return u.getScheme() + "://" + u.getAuthority();
+            }
+        } catch (Exception ignored) {
+        }
+        return getStartUrl();
+    }
+
+    private String extractPtokFromUrl(String url) {
+        if (url == null || url.isEmpty()) return null;
+        Matcher m = XV_PTOK_PATTERN.matcher(url);
+        return m.find() ? m.group(1) : null;
+    }
+
+    private String mergeCookieHeader(String baseCookies, List<String> setCookies) {
+        if (setCookies == null || setCookies.isEmpty()) return baseCookies != null ? baseCookies : "";
+        Map<String, String> map = new HashMap<String, String>();
+        if (baseCookies != null && !baseCookies.isEmpty()) {
+            String[] parts = baseCookies.split(";");
+            for (int i = 0; i < parts.length; i++) {
+                String p = parts[i].trim();
+                int eq = p.indexOf('=');
+                if (eq > 0) {
+                    map.put(p.substring(0, eq).trim(), p.substring(eq + 1).trim());
+                }
+            }
+        }
+        for (int i = 0; i < setCookies.size(); i++) {
+            String sc = setCookies.get(i);
+            if (sc == null) continue;
+            int semi = sc.indexOf(';');
+            String pair = (semi >= 0 ? sc.substring(0, semi) : sc).trim();
+            int eq = pair.indexOf('=');
+            if (eq > 0) {
+                map.put(pair.substring(0, eq).trim(), pair.substring(eq + 1).trim());
+            }
+        }
+        StringBuilder sb = new StringBuilder();
+        for (Map.Entry<String, String> entry : map.entrySet()) {
+            if (sb.length() > 0) sb.append("; ");
+            sb.append(entry.getKey()).append('=').append(entry.getValue());
+        }
+        return sb.toString();
+    }
+
+    private String fetchFreshRcSessionCookies(String origin, String referer, String ua, String existingCookies) {
+        HttpURLConnection conn = null;
+        try {
+            URL url = new URL(origin + "/s.php");
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setConnectTimeout(6000);
+            conn.setReadTimeout(6000);
+            conn.setInstanceFollowRedirects(false);
+            if (ua != null && !ua.isEmpty()) conn.setRequestProperty("User-Agent", ua);
+            if (referer != null && !referer.isEmpty()) conn.setRequestProperty("Referer", referer);
+            if (existingCookies != null && !existingCookies.isEmpty()) conn.setRequestProperty("Cookie", existingCookies);
+            conn.getResponseCode();
+            Map<String, List<String>> hdrs = conn.getHeaderFields();
+            List<String> setCookies = null;
+            if (hdrs != null) {
+                for (Map.Entry<String, List<String>> e : hdrs.entrySet()) {
+                    if (e.getKey() != null && "set-cookie".equalsIgnoreCase(e.getKey())) {
+                        setCookies = e.getValue();
+                        break;
+                    }
+                }
+            }
+            return mergeCookieHeader(existingCookies, setCookies);
+        } catch (Exception e) {
+            Log.w("RedeCanaisCompat", "Error fetching /s.php session cookie", e);
+            return existingCookies != null ? existingCookies : "";
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    private ArrayList<String> resolveXvMediaUrls(String targetUrl, String referer, String ua, String cookies) {
+        ArrayList<String> out = new ArrayList<String>();
+        if (targetUrl == null || targetUrl.isEmpty()) return out;
+        String origin = extractOrigin(targetUrl);
+        String ptok = extractPtokFromUrl(targetUrl);
+        String effCookies = cookies != null ? cookies : "";
+
+        if (ptok == null || ptok.isEmpty()) {
+            if (!effCookies.contains("rc_s=")) {
+                effCookies = fetchFreshRcSessionCookies(origin, referer, ua, effCookies);
+            }
+            for (int attempt = 0; attempt < 2 && (ptok == null || ptok.isEmpty()); attempt++) {
+                HttpURLConnection conn = null;
+                try {
+                    URL url = new URL(targetUrl);
+                    conn = (HttpURLConnection) url.openConnection();
+                    conn.setConnectTimeout(8000);
+                    conn.setReadTimeout(8000);
+                    conn.setInstanceFollowRedirects(false);
+                    if (ua != null && !ua.isEmpty()) conn.setRequestProperty("User-Agent", ua);
+                    if (referer != null && !referer.isEmpty()) conn.setRequestProperty("Referer", referer);
+                    if (effCookies != null && !effCookies.isEmpty()) conn.setRequestProperty("Cookie", effCookies);
+
+                    int code = conn.getResponseCode();
+                    if (code >= 300 && code < 400) {
+                        String loc = conn.getHeaderField("Location");
+                        ptok = extractPtokFromUrl(loc);
+                    } else if ((code == 403 || code == 401) && attempt == 0) {
+                        effCookies = fetchFreshRcSessionCookies(origin, referer, ua, effCookies);
+                    } else if (code >= 200 && code < 300) {
+                        ptok = extractPtokFromUrl(conn.getURL() != null ? conn.getURL().toString() : null);
+                    }
+                } catch (Exception e) {
+                    Log.w("RedeCanaisCompat", "Error resolving /x/v/ redirect: " + targetUrl, e);
+                } finally {
+                    if (conn != null) conn.disconnect();
+                }
+            }
+        }
+
+        if (ptok == null || ptok.isEmpty()) return out;
+
+        HttpURLConnection apiConn = null;
+        try {
+            URL apiUrl = new URL(origin + "/x/api/play/" + ptok);
+            apiConn = (HttpURLConnection) apiUrl.openConnection();
+            apiConn.setConnectTimeout(8000);
+            apiConn.setReadTimeout(8000);
+            apiConn.setInstanceFollowRedirects(true);
+            if (ua != null && !ua.isEmpty()) apiConn.setRequestProperty("User-Agent", ua);
+            apiConn.setRequestProperty("Referer", origin + "/");
+            apiConn.setRequestProperty("Accept", "application/json, */*;q=0.8");
+            if (effCookies != null && !effCookies.isEmpty()) apiConn.setRequestProperty("Cookie", effCookies);
+
+            BufferedReader reader = new BufferedReader(new InputStreamReader(apiConn.getInputStream()));
+            StringBuilder sb = new StringBuilder();
+            String line;
+            while ((line = reader.readLine()) != null) {
+                sb.append(line).append('\n');
+            }
+            reader.close();
+            String body = sb.toString();
+
+            try {
+                JSONObject json = new JSONObject(body);
+                String topSrc = json.optString("src", "");
+                if (isValidDirectVideoSrc(topSrc) && !out.contains(topSrc)) {
+                    out.add(topSrc);
+                }
+                JSONArray sources = json.optJSONArray("sources");
+                if (sources != null) {
+                    // Add matching audio track's cc backup before alternate audio tracks
+                    for (int i = 0; i < sources.length(); i++) {
+                        JSONObject item = sources.optJSONObject(i);
+                        if (item == null) continue;
+                        String sUrl = item.optString("src", "");
+                        String ccUrl = item.optString("cc", "");
+                        boolean sameTrack = (topSrc != null && !topSrc.isEmpty() && topSrc.equals(sUrl))
+                                || (out.isEmpty() && "DUB".equalsIgnoreCase(item.optString("audio", "")));
+                        if (sameTrack) {
+                            if (isValidDirectVideoSrc(sUrl) && !out.contains(sUrl)) out.add(sUrl);
+                            if (isValidDirectVideoSrc(ccUrl) && !out.contains(ccUrl)) out.add(ccUrl);
+                        }
+                    }
+                    for (int i = 0; i < sources.length(); i++) {
+                        JSONObject item = sources.optJSONObject(i);
+                        if (item == null) continue;
+                        String sUrl = item.optString("src", "");
+                        if (isValidDirectVideoSrc(sUrl) && !out.contains(sUrl)) out.add(sUrl);
+                    }
+                }
+            } catch (Exception ignoredJson) {
+                Matcher m = DIRECT_MEDIA_URL_PATTERN.matcher(body);
+                while (m.find()) {
+                    String cand = m.group(0).replace("&amp;", "&");
+                    if (isValidDirectVideoSrc(cand) && !out.contains(cand)) out.add(cand);
+                }
+            }
+        } catch (Exception e) {
+            Log.w("RedeCanaisCompat", "Error fetching /x/api/play/" + ptok, e);
+        } finally {
+            if (apiConn != null) apiConn.disconnect();
+        }
+        return out;
+    }
+
     private String fetchDirectMediaUrlFromPlayerPage(String targetUrl, String referer, String ua, String cookies, int depth) {
+        if (targetUrl != null) {
+            String low = targetUrl.toLowerCase();
+            if (low.contains("/x/v/") || low.contains("/x/p/")) {
+                ArrayList<String> xvUrls = resolveXvMediaUrls(targetUrl, referer, ua, cookies);
+                return xvUrls.isEmpty() ? null : xvUrls.get(0);
+            }
+        }
         HttpURLConnection conn = null;
         try {
             URL url = new URL(targetUrl);
