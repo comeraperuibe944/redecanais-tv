@@ -234,6 +234,7 @@ public class CoreController implements AppDelegate {
     private volatile String lastInterceptedMediaUrl = null;
     private int compatLaunchSeq = 0;
     private boolean compatLaunching = false;
+    private volatile String skipNativeCompatForUrl = null;
     private boolean webViewSuspendedForPlayback = false;
     private boolean loadingBlankForPlayback = false;
     private ComponentCallbacks2 memoryCallback;
@@ -694,6 +695,9 @@ public class CoreController implements AppDelegate {
         density = activity.getResources().getDisplayMetrics().density;
         isFireTvDevice = detectFireTvDevice();
         isTvDevice = detectTvDevice();
+        if (!isTvDevice) {
+            tvViewportContent = "width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no";
+        }
 
         if (isTvDevice) {
             activity.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -807,13 +811,37 @@ public class CoreController implements AppDelegate {
     public void onStart() {
     }
 
+    private boolean isBlankWebViewUrl(String url) {
+        if (url == null) return true;
+        String trimmed = url.trim();
+        return trimmed.isEmpty() || "about:blank".equalsIgnoreCase(trimmed);
+    }
+
     @Override
     public void onResume() {
-        resumeWebViewAfterNativePlayback();
-        if (webView != null) {
-            webView.onResume();
+        boolean nativeActive = (nativeVideoOverlay != null && nativeVideoOverlay.isActive());
+        if (!nativeActive) {
+            resumeWebViewAfterNativePlayback();
         }
-        if (isTvDevice || customView != null) {
+        if (webView != null && !nativeActive) {
+            webView.onResume();
+            if (!isPlaybackActive() && isBlankWebViewUrl(webView.getUrl())) {
+                String fallback = getStartUrl();
+                for (int i = pageHistory.size() - 1; i >= 0; i--) {
+                    String h = pageHistory.get(i);
+                    if (!isBlankWebViewUrl(h)) {
+                        fallback = h;
+                        break;
+                    }
+                }
+                hideHomeBootCurtain(false);
+                webView.loadUrl(fallback);
+            } else if (!isPlaybackActive() && !mediaTransitionActive
+                    && homeBootCurtain != null && homeBootCurtain.getVisibility() == View.VISIBLE) {
+                hideHomeBootCurtain(false);
+            }
+        }
+        if (isTvDevice || customView != null || nativeActive) {
             enterImmersiveMode();
         }
     }
@@ -1199,8 +1227,16 @@ public class CoreController implements AppDelegate {
                 hideTvZapCurtain(false);
                 resumeWebViewAfterNativePlayback();
                 hideHomeBootCurtain(false);
+                String targetWatch = (currentWatchUrl != null && !currentWatchUrl.isEmpty()) ? currentWatchUrl : null;
+                if (targetWatch != null) {
+                    skipNativeCompatForUrl = targetWatch;
+                }
                 if (webView != null) {
-                    webView.evaluateJavascript("if (window.__rcTvNav && window.__rcTvNav.onCompatAttemptFailed) window.__rcTvNav.onCompatAttemptFailed();", null);
+                    if (isBlankWebViewUrl(webView.getUrl())) {
+                        webView.loadUrl(targetWatch != null ? targetWatch : getStartUrl());
+                    } else {
+                        webView.evaluateJavascript("if (window.__rcTvNav && window.__rcTvNav.onCompatAttemptFailed) window.__rcTvNav.onCompatAttemptFailed();", null);
+                    }
                 }
                 showHud("Abrindo no player web...", 3200L);
             }
@@ -1329,10 +1365,10 @@ public class CoreController implements AppDelegate {
         settings.setDatabaseEnabled(false);
         settings.setAllowContentAccess(true);
         settings.setAllowFileAccess(false);
-        settings.setLoadWithOverviewMode(true);
+        settings.setLoadWithOverviewMode(isTvDevice);
         settings.setUseWideViewPort(true);
         settings.setTextZoom(100);
-        settings.setBuiltInZoomControls(true);
+        settings.setBuiltInZoomControls(isTvDevice);
         settings.setDisplayZoomControls(false);
         settings.setMediaPlaybackRequiresUserGesture(false);
         settings.setJavaScriptCanOpenWindowsAutomatically(false);
@@ -1458,6 +1494,9 @@ public class CoreController implements AppDelegate {
                 lastInterceptedMediaUrl = null;
                 compatLaunching = false;
                 compatLaunchSeq++;
+                if (skipNativeCompatForUrl != null && !normalizeUrl(url).equals(normalizeUrl(skipNativeCompatForUrl))) {
+                    skipNativeCompatForUrl = null;
+                }
                 pageInspectSeq++;
                 httpChallengeDetected = false;
                 pageHadLoadError = false;
@@ -1636,19 +1675,22 @@ public class CoreController implements AppDelegate {
                 if (isTvDevice && (isTvChannelsUrl(url) || tvZapModeActive)) {
                     view.evaluateJavascript("if (window.__rcTvNav && window.__rcTvNav.syncChannels) window.__rcTvNav.syncChannels();", null);
                 }
-                if (isTvDevice) {
-                    view.evaluateJavascript("if (window.__rcTvNav && window.__rcTvNav.refreshContinueWatching) window.__rcTvNav.refreshContinueWatching();", null);
-                }
+                view.evaluateJavascript("if (window.__rcTvNav && window.__rcTvNav.refreshContinueWatching) window.__rcTvNav.refreshContinueWatching();", null);
                 boolean tvCurtainUp = (tvZapCurtain != null && tvZapCurtain.getVisibility() == View.VISIBLE);
                 if ((isTvDevice || mediaTransitionActive) && !isHomePageUrl(url)) {
                     if (mediaTransitionActive || tvZapModeActive || tvCurtainUp) {
                         if (tvNavInstalledOnCurrentPage) {
                             checkPlayerFullscreen();
+                        } else {
+                            handler.removeCallbacks(mediaTransitionWebFallbackRunnable);
+                            handler.postDelayed(mediaTransitionWebFallbackRunnable, 1500L);
                         }
                     } else {
                         hideHomeBootCurtain(false);
                     }
-                } else if (isTvDevice) {
+                } else {
+                    mediaTransitionActive = false;
+                    handler.removeCallbacks(mediaTransitionWebFallbackRunnable);
                     handler.postDelayed(homeBootCurtainTimeoutRunnable, 1200L);
                 }
             }
@@ -1920,6 +1962,17 @@ public class CoreController implements AppDelegate {
                 @Override
                 public void run() {
                     if (isHostFinishing() || nativeVideoOverlay == null || tvZapDebouncePending) return;
+                    if (skipNativeCompatForUrl != null && pageUrl != null
+                            && normalizeUrl(pageUrl).equals(normalizeUrl(skipNativeCompatForUrl))) {
+                        compatLaunching = false;
+                        mediaTransitionActive = false;
+                        handler.removeCallbacks(mediaTransitionWebFallbackRunnable);
+                        hideHomeBootCurtain(false);
+                        if (webView != null) {
+                            webView.evaluateJavascript("if (window.__rcTvNav && window.__rcTvNav.onCompatAttemptFailed) window.__rcTvNav.onCompatAttemptFailed();", null);
+                        }
+                        return;
+                    }
                     if (nativeVideoOverlay.isActive() && !compatLaunching) return;
                     handler.removeCallbacks(tvZapWebRevealRunnable);
                     handler.removeCallbacks(mediaTransitionWebFallbackRunnable);
@@ -1932,6 +1985,7 @@ public class CoreController implements AppDelegate {
                     activity.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                     enterImmersiveMode();
                     boolean hasFastSource = (dataAntigoPath != null && !dataAntigoPath.isEmpty())
+                            || (iframeSrc != null && (iframeSrc.contains("/x/v/") || iframeSrc.contains("/x/p/")))
                             || isValidDirectVideoSrc(videoSrc)
                             || isValidDirectVideoSrc(lastInterceptedMediaUrl);
                     if (hasFastSource) {
@@ -2216,6 +2270,46 @@ public class CoreController implements AppDelegate {
         @JavascriptInterface
         public String getOtaVersionLabel() {
             return "Web v" + (otaConfig != null ? otaConfig.webVersion : 0);
+        }
+
+        @JavascriptInterface
+        public boolean isMobileDevice() {
+            return !isTvDevice;
+        }
+
+        @JavascriptInterface
+        public void showSoftKeyboard() {
+            handler.post(new Runnable() {
+                @Override
+                public void run() {
+                    if (isHostFinishing() || webView == null) return;
+                    try {
+                        webView.requestFocus();
+                        InputMethodManager imm = (InputMethodManager) activity.getSystemService(Context.INPUT_METHOD_SERVICE);
+                        if (imm != null) {
+                            imm.showSoftInput(webView, InputMethodManager.SHOW_IMPLICIT);
+                        }
+                    } catch (Exception ignored) {
+                    }
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void hideSoftKeyboard() {
+            handler.post(new Runnable() {
+                @Override
+                public void run() {
+                    if (isHostFinishing() || webView == null) return;
+                    try {
+                        InputMethodManager imm = (InputMethodManager) activity.getSystemService(Context.INPUT_METHOD_SERVICE);
+                        if (imm != null) {
+                            imm.hideSoftInputFromWindow(webView.getWindowToken(), 0);
+                        }
+                    } catch (Exception ignored) {
+                    }
+                }
+            });
         }
     }
 
@@ -2912,7 +3006,7 @@ public class CoreController implements AppDelegate {
     }
 
     private void applyEarlyTvViewport(final WebView view, String url) {
-        if (!isTvDevice || view == null || earlyViewportApplied
+        if (view == null || earlyViewportApplied
                 || httpChallengeDetected || verificationChallengeActive
                 || isCloudflareChallengeUrl(url)) {
             return;
@@ -2926,12 +3020,15 @@ public class CoreController implements AppDelegate {
         String vpVal = tvViewportContent;
         OtaConfig cfg = otaConfig;
         String cssLiteral = JSONObject.quote((cfg != null && cfg.tvStyleCss != null) ? cfg.tvStyleCss : "");
+        String mobileFlag = !isTvDevice ? "true" : "false";
         view.evaluateJavascript(
                 "(function(){try{"
                 + "var t=(document.title||'').toLowerCase();"
                 + "if(t.indexOf('just a moment')!==-1||t.indexOf('um momento')!==-1||t.indexOf('attention required')!==-1)return 'cf';"
                 + "if(document.querySelector('#challenge-form,#challenge-stage,#cf-wrapper,#turnstile-wrapper'))return 'cf';"
                 + "window.__rcTvViewport='" + vpVal + "';"
+                + "window.__rcIsMobile=" + mobileFlag + ";"
+                + "if(window.__rcIsMobile&&document.documentElement)document.documentElement.classList.add('rc-mobile');"
                 + "var hasVp=false;"
                 + "var vps=document.querySelectorAll('meta[name=\"viewport\"]');"
                 + "if(vps.length>0){"
@@ -2983,6 +3080,7 @@ public class CoreController implements AppDelegate {
         String cssLiteral = JSONObject.quote(cfg.tvStyleCss != null ? cfg.tvStyleCss : "");
         String patternsJson = buildChannelPatternsJson(cfg);
         String prefix = "window.__rcTvViewport='" + tvViewportContent + "';"
+                + "window.__rcIsMobile=" + (!isTvDevice ? "true" : "false") + ";"
                 + "window.__rcTvStyleCss=" + cssLiteral + ";"
                 + "window.__rcTvChannelPatterns=" + patternsJson + ";";
         webView.evaluateJavascript(prefix + cfg.tvNavJs, null);
@@ -4088,19 +4186,31 @@ public class CoreController implements AppDelegate {
     private void performBackOrExit() {
         resumeWebViewAfterNativePlayback();
         if (webView == null) return;
-        if (pageHistory.size() > 1) {
+        while (pageHistory.size() > 1) {
             pageHistory.remove(pageHistory.size() - 1);
             String prevUrl = pageHistory.get(pageHistory.size() - 1);
-            navigatingBack = true;
-            webView.loadUrl(prevUrl);
-            return;
+            if (!isBlankWebViewUrl(prevUrl)) {
+                navigatingBack = true;
+                webView.loadUrl(prevUrl);
+                return;
+            }
         }
         if (webView.canGoBack()) {
             webView.goBack();
+            handler.postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    if (!isHostFinishing() && webView != null && !isPlaybackActive() && isBlankWebViewUrl(webView.getUrl())) {
+                        hideHomeBootCurtain(false);
+                        webView.loadUrl(getStartUrl());
+                    }
+                }
+            }, 350L);
             return;
         }
         String curUrl = webView.getUrl();
-        if (curUrl == null || curUrl.isEmpty() || "about:blank".equalsIgnoreCase(curUrl)) {
+        if (isBlankWebViewUrl(curUrl)) {
+            hideHomeBootCurtain(false);
             webView.loadUrl(getStartUrl());
         }
     }
