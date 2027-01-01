@@ -2,19 +2,8 @@
   if (window.__rcTvNavInstalled) return;
   window.__rcTvNavInstalled = true;
 
-  var isMobileMode = false;
   try {
-    isMobileMode = !!(
-      window.__rcIsMobile === true ||
-      (window.AndroidCompat && window.AndroidCompat.isMobileDevice && window.AndroidCompat.isMobileDevice())
-    );
-    if (isMobileMode && document.documentElement) {
-      document.documentElement.classList.add('rc-mobile');
-    }
-  } catch (eMob) {}
-
-  try {
-    var vpContent = window.__rcTvViewport || (isMobileMode ? 'width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no' : 'width=1280');
+    var vpContent = window.__rcTvViewport || 'width=1280';
     var vps = document.querySelectorAll('meta[name="viewport"]');
     var vp = vps.length > 0 ? vps[0] : null;
     for (var vi = 1; vi < vps.length; vi++) { vps[vi].remove(); }
@@ -64,7 +53,6 @@
   var playerFullscreenActive = false;
   var compatTriggered = false;
   var compatConfirmed = false;
-  var compatGaveUp = false;
   var lastTriedSig = '';
 
   function extractVideoSrc(v) {
@@ -109,50 +97,20 @@
     } catch (e) {}
     try {
       var player = document.getElementById('rcPlayer');
-      if (player) {
-        var curSrc = player.getAttribute('src') || '';
-        if (curSrc && curSrc !== 'about:blank' && !player.getAttribute('data-rc-orig-src')) {
-          player.setAttribute('data-rc-orig-src', curSrc);
-        }
-        player.src = 'about:blank';
-      }
+      if (player) { player.src = 'about:blank'; }
       var pFrames = document.querySelectorAll('iframe[name="Player"]');
       for (var fi = 0; fi < pFrames.length; fi++) {
-        var fSrc = pFrames[fi].getAttribute('src') || '';
-        if (fSrc && fSrc !== 'about:blank' && !pFrames[fi].getAttribute('data-rc-orig-src')) {
-          pFrames[fi].setAttribute('data-rc-orig-src', fSrc);
-        }
         pFrames[fi].src = 'about:blank';
       }
     } catch (e) {}
   }
 
   function onCompatAttemptFailed() {
-    compatConfirmed = false;
-    compatTriggered = false;
-    compatGaveUp = true;
-    if (window.__rcCompatPoll) {
-      clearInterval(window.__rcCompatPoll);
-      window.__rcCompatPoll = null;
-    }
-    try {
-      var pFrames = document.querySelectorAll('#rcPlayer, iframe[name="Player"]');
-      for (var fi = 0; fi < pFrames.length; fi++) {
-        var f = pFrames[fi];
-        var curS = f.getAttribute('src') || '';
-        var origS = f.getAttribute('data-rc-orig-src') || '';
-        if ((!curS || curS === 'about:blank') && origS && origS !== 'about:blank') {
-          f.src = origS;
-        }
-      }
-      var v = findVideoRecursive(document, 0);
-      if (v) { v.muted = false; }
-    } catch (eR) {}
+    if (!compatConfirmed) { compatTriggered = false; }
   }
 
   function triggerCompatFallback(reason) {
     if (compatConfirmed) return true;
-    if (compatGaveUp && reason !== 'manual') return false;
     if (compatTriggered && reason !== 'manual') return false;
     if (!window.AndroidCompat || !window.AndroidCompat.launchCompatPlayer) return false;
     var player = document.getElementById('rcPlayer') || document.querySelector('iframe[name="Player"]');
@@ -162,11 +120,6 @@
     var antigo = player.getAttribute('data-antigo') || '';
     var iframeSrc = player.getAttribute('src') || '';
     if (iframeSrc === 'about:blank') iframeSrc = '';
-    if (iframeSrc) {
-      try { player.setAttribute('data-rc-orig-src', iframeSrc); } catch (e0) {}
-    } else {
-      iframeSrc = player.getAttribute('data-rc-orig-src') || '';
-    }
     if (reason !== 'manual' && !antigo && !iframeSrc && !isUsableDirectSrc(vSrc)) return false;
     var sig = vSrc + '|' + antigo + '|' + iframeSrc;
     if (reason !== 'manual' && sig === lastTriedSig) return false;
@@ -184,12 +137,12 @@
   }
 
   function attachCompatWatchers() {
-    if (compatConfirmed || compatGaveUp) return;
+    if (compatConfirmed) return;
     triggerCompatFallback('always-compat-immediate');
     if (window.__rcCompatPoll) return;
     var ticks = 0;
     window.__rcCompatPoll = setInterval(function() {
-      if (compatConfirmed || compatGaveUp || !playerFullscreenActive) { clearInterval(window.__rcCompatPoll); window.__rcCompatPoll = null; return; }
+      if (compatConfirmed || !playerFullscreenActive) { clearInterval(window.__rcCompatPoll); window.__rcCompatPoll = null; return; }
       ticks++;
       if (compatTriggered) {
         silenceWebVideos();
@@ -3784,32 +3737,6 @@
       disp.textContent = stSearchQuery ? stSearchQuery : 'Digite o nome do filme ou s\u00e9rie...';
       disp.style.color = stSearchQuery ? '#ffffff' : '#64748b';
     }
-    var inp = document.getElementById('rc-st-search-input');
-    if (inp && inp.value !== stSearchQuery) {
-      inp.value = stSearchQuery;
-    }
-  }
-
-  function stHideMobileKeyboard() {
-    try {
-      var inp = document.getElementById('rc-st-search-input');
-      if (inp) inp.blur();
-      if (window.AndroidCompat && window.AndroidCompat.hideSoftKeyboard) {
-        window.AndroidCompat.hideSoftKeyboard();
-      }
-    } catch (eKb) {}
-  }
-
-  function stSubmitSearchQuery() {
-    var inp = document.getElementById('rc-st-search-input');
-    if (inp) stSearchQuery = String(inp.value || '');
-    var q = String(stSearchQuery || '').trim();
-    if (q.length >= 2) {
-      stHideMobileKeyboard();
-      var sm = document.getElementById('rc-st-search-modal');
-      if (sm) sm.style.display = 'none';
-      stResolveAndPlay(q, 'search', '', '', false);
-    }
   }
 
   function stOpenSearchModal(prefill) {
@@ -3827,104 +3754,50 @@
       modal.id = 'rc-st-search-modal';
       modal.className = 'rc-st-modal-backdrop';
 
-      if (isMobileMode) {
-        modal.innerHTML =
-          '<div class="rc-st-modal-box rc-st-search-box-mobile">' +
-            '<h2 class="rc-st-modal-title">Buscar no RedeCanais</h2>' +
-            '<form id="rc-st-search-form" class="rc-st-search-bar" action="javascript:void(0)">' +
-              '<input id="rc-st-search-input" class="rc-st-search-input" type="search" inputmode="search" enterkeyhint="search" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Digite o nome do filme ou s\u00e9rie..." />' +
-            '</form>' +
-            '<div class="rc-st-modal-actions">' +
-              '<button type="button" class="rc-st-btn rc-st-btn-primary" data-rc-st-action="search-submit">Buscar Agora</button>' +
-              '<button type="button" class="rc-st-btn" data-rc-st-action="search-clear">Limpar</button>' +
-              '<button type="button" class="rc-st-btn" data-rc-st-action="close-search">Fechar</button>' +
-            '</div>' +
-          '</div>';
-        document.body.appendChild(modal);
-        var sForm = modal.querySelector('#rc-st-search-form');
-        var sInp = modal.querySelector('#rc-st-search-input');
-        if (sInp) {
-          sInp.addEventListener('input', function() {
-            stSearchQuery = String(sInp.value || '');
-          });
-          sInp.addEventListener('keydown', function(ev) {
-            if (ev.key === 'Enter' || ev.keyCode === 13) {
-              ev.preventDefault();
-              stSubmitSearchQuery();
-            }
-          });
+      var rowsDef = [
+        ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'],
+        ['Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I', 'O', 'P'],
+        ['A', 'S', 'D', 'F', 'G', 'H', 'J', 'K', 'L', '-'],
+        ['Z', 'X', 'C', 'V', 'B', 'N', 'M', 'ESPACO', 'APAGAR']
+      ];
+      var kbdHtml = '';
+      for (var r = 0; r < rowsDef.length; r++) {
+        kbdHtml += '<div class="rc-st-kbd-row">';
+        for (var k = 0; k < rowsDef[r].length; k++) {
+          var keyVal = rowsDef[r][k];
+          var label = keyVal === 'ESPACO' ? 'Espa\u00e7o' : (keyVal === 'APAGAR' ? 'Apagar' : keyVal);
+          kbdHtml += '<button type="button" class="rc-st-key" data-rc-st-action="kbd-key" data-st-key="' + keyVal + '">' + label + '</button>';
         }
-        if (sForm) {
-          sForm.addEventListener('submit', function(ev) {
-            ev.preventDefault();
-            stSubmitSearchQuery();
-          });
-        }
-      } else {
-        var rowsDef = [
-          ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'],
-          ['Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I', 'O', 'P'],
-          ['A', 'S', 'D', 'F', 'G', 'H', 'J', 'K', 'L', '-'],
-          ['Z', 'X', 'C', 'V', 'B', 'N', 'M', 'ESPACO', 'APAGAR']
-        ];
-        var kbdHtml = '';
-        for (var r = 0; r < rowsDef.length; r++) {
-          kbdHtml += '<div class="rc-st-kbd-row">';
-          for (var k = 0; k < rowsDef[r].length; k++) {
-            var keyVal = rowsDef[r][k];
-            var label = keyVal === 'ESPACO' ? 'Espa\u00e7o' : (keyVal === 'APAGAR' ? 'Apagar' : keyVal);
-            kbdHtml += '<button type="button" class="rc-st-key" data-rc-st-action="kbd-key" data-st-key="' + keyVal + '">' + label + '</button>';
-          }
-          kbdHtml += '</div>';
-        }
-
-        modal.innerHTML =
-          '<div class="rc-st-modal-box">' +
-            '<h2 class="rc-st-modal-title">Buscar no RedeCanais</h2>' +
-            '<div class="rc-st-search-bar">' +
-              '<div id="rc-st-search-display" class="rc-st-search-display"></div>' +
-            '</div>' +
-            '<div class="rc-st-modal-actions" style="margin-bottom:14px;">' +
-              '<button type="button" class="rc-st-btn rc-st-btn-primary" data-rc-st-action="search-submit">Buscar Agora</button>' +
-              '<button type="button" class="rc-st-btn" data-rc-st-action="search-clear">Limpar</button>' +
-              '<button type="button" class="rc-st-btn" data-rc-st-action="close-search">Fechar</button>' +
-            '</div>' +
-            kbdHtml +
-          '</div>';
-        document.body.appendChild(modal);
+        kbdHtml += '</div>';
       }
+
+      modal.innerHTML =
+        '<div class="rc-st-modal-box">' +
+          '<h2 class="rc-st-modal-title">Buscar no RedeCanais</h2>' +
+          '<div class="rc-st-search-bar">' +
+            '<div id="rc-st-search-display" class="rc-st-search-display"></div>' +
+          '</div>' +
+          '<div class="rc-st-modal-actions" style="margin-bottom:14px;">' +
+            '<button type="button" class="rc-st-btn rc-st-btn-primary" data-rc-st-action="search-submit">Buscar Agora</button>' +
+            '<button type="button" class="rc-st-btn" data-rc-st-action="search-clear">Limpar</button>' +
+            '<button type="button" class="rc-st-btn" data-rc-st-action="close-search">Fechar</button>' +
+          '</div>' +
+          kbdHtml +
+        '</div>';
+      document.body.appendChild(modal);
     }
     stUpdateSearchDisplay();
     modal.style.display = 'flex';
     candCache = null;
-    if (isMobileMode) {
-      setTimeout(function() {
-        var inpEl = document.getElementById('rc-st-search-input');
-        if (inpEl) {
-          try {
-            inpEl.focus();
-            inpEl.setSelectionRange(inpEl.value.length, inpEl.value.length);
-          } catch (eF) {}
-        }
-        try {
-          if (window.AndroidCompat && window.AndroidCompat.showSoftKeyboard) {
-            window.AndroidCompat.showSoftKeyboard();
-          }
-        } catch (eSk) {}
-      }, 80);
-    } else {
-      var firstKey = modal.querySelector('.rc-st-key[data-st-key="Q"]') || modal.querySelector('.rc-st-key');
-      if (firstKey) setFocus(firstKey, 'init');
-    }
+    var firstKey = modal.querySelector('.rc-st-key[data-st-key="Q"]') || modal.querySelector('.rc-st-key');
+    if (firstKey) setFocus(firstKey, 'init');
   }
 
   function stCloseSearchModal() {
-    stHideMobileKeyboard();
     var modal = document.getElementById('rc-st-search-modal');
     if (modal) modal.style.display = 'none';
     stModalClosedAt = Date.now();
     candCache = null;
-    if (isMobileMode) return;
     if (stPrevFocusEl && stPrevFocusEl.isConnected && isVisible(stPrevFocusEl)) {
       setFocus(stPrevFocusEl, '');
     } else {
@@ -4382,17 +4255,15 @@
     if (action === 'search-clear') {
       stSearchQuery = '';
       stUpdateSearchDisplay();
-      if (isMobileMode) {
-        var cInp = document.getElementById('rc-st-search-input');
-        if (cInp) {
-          cInp.value = '';
-          try { cInp.focus(); } catch (eCf) {}
-        }
-      }
       return true;
     }
     if (action === 'search-submit') {
-      stSubmitSearchQuery();
+      var q = String(stSearchQuery || '').trim();
+      if (q.length >= 2) {
+        var sm = document.getElementById('rc-st-search-modal');
+        if (sm) sm.style.display = 'none';
+        stResolveAndPlay(q, 'search', '', '', false);
+      }
       return true;
     }
     if (action === 'open-tv') {
@@ -4410,10 +4281,6 @@
       return true;
     }
     if (action === 'rail-home') {
-      if (isMobileMode) {
-        try { window.scrollTo({ top: 0, behavior: 'smooth' }); } catch (eSc) { window.scrollTo(0, 0); }
-        return true;
-      }
       animateCameraTo(null, 0);
       var firstCard = document.querySelector('#rc-st-cw-track .rc-st-card') || document.querySelector('#rc-st-main .rc-st-card');
       if (firstCard) setFocus(firstCard, 'init');
@@ -4491,11 +4358,6 @@
     if (tgt && window.__rcStremioActivate) {
       ev.preventDefault();
       window.__rcStremioActivate(tgt);
-      return;
-    }
-    if (isMobileMode && ev.target && ev.target.classList && ev.target.classList.contains('rc-st-modal-backdrop')) {
-      ev.preventDefault();
-      if (window.__rcStremioCloseModal) window.__rcStremioCloseModal();
     }
   }, true);
 
