@@ -4909,7 +4909,7 @@
   if (window.__rcTzAppInstalled) return;
   window.__rcTzAppInstalled = true;
 
-  var TZ_OTA_VER = 38;
+  var TZ_OTA_VER = 39;
   window.__rcTizenOtaVersion = TZ_OTA_VER;
   var TZ_PRIMARY_ORIGIN = 'https://www.redecanais.am';
   var TZ_FALLBACK_ORIGIN = 'https://radar-do-litoral.pages.dev';
@@ -5616,7 +5616,7 @@
     tzErrBtns = [];
   }
 
-  function tzShowError(title, msg, targetUrl, allowRetry) {
+  function tzShowError(title, msg, targetUrl, allowRetry, preferBrowser) {
     tzEnsureOverlays();
     tzHideLoading();
     tzErrBtns = [];
@@ -5629,16 +5629,23 @@
     if (row) {
       row.innerHTML = '';
       if (targetUrl) {
-        tzErrBtns.push({
+        var btnBrowser = {
+          label: 'Abrir no Navegador da TV',
+          onClick: function() { tzOpenInBrowser(targetUrl); }
+        };
+        var btnPage = {
           label: 'Abrir p\u00e1gina na tela',
           onClick: function() {
             window.location.href = tzRebaseIfDead(targetUrl);
           }
-        });
-        tzErrBtns.push({
-          label: 'Abrir no Navegador da TV',
-          onClick: function() { tzOpenInBrowser(targetUrl); }
-        });
+        };
+        if (preferBrowser) {
+          tzErrBtns.push(btnBrowser);
+          tzErrBtns.push(btnPage);
+        } else {
+          tzErrBtns.push(btnPage);
+          tzErrBtns.push(btnBrowser);
+        }
       }
       if (allowRetry && tzLastOpenUrl) {
         tzErrBtns.push({
@@ -6121,13 +6128,172 @@
     });
   }
 
+  function tzExtractBaixarUrl(doc, baseUrl, rawHtml) {
+    var raw = '';
+    if (doc) {
+      try {
+        var a = doc.querySelector('a[href*="baixar.php"]');
+        if (a) raw = a.getAttribute('href') || '';
+      } catch (eB) {}
+    }
+    if (!raw && rawHtml) {
+      var bm = String(rawHtml).match(/href=["']([^"']*\/baixar\.php\?[^"']+)["']/i);
+      if (bm && bm[1]) raw = bm[1];
+    }
+    if (!raw && baseUrl) {
+      var sm = String(baseUrl).match(/_([0-9a-f]{6,16})\.html?(?:[?#].*)?$/i);
+      if (sm && sm[1]) raw = tzExtractOrigin(baseUrl) + '/baixar.php?v=' + sm[1];
+    }
+    if (!raw) return '';
+    raw = raw.replace(/&amp;/g, '&').trim();
+    return tzRebaseIfDead(tzAbsUrl(raw, baseUrl));
+  }
+
+  function tzProbeBaixarOnce(targetUrl, seq, cb) {
+    if (seq !== tzReqSeq) return;
+    var done = false;
+    var xhr = new XMLHttpRequest();
+    tzActiveXhrs.push(xhr);
+    function finish(res) {
+      if (done) return;
+      done = true;
+      var idx = tzActiveXhrs.indexOf(xhr);
+      if (idx >= 0) tzActiveXhrs.splice(idx, 1);
+      if (seq !== tzReqSeq) return;
+      cb(res);
+    }
+    try {
+      xhr.open('GET', targetUrl, true);
+      xhr.timeout = 9000;
+      xhr.withCredentials = false;
+    } catch (eO) {
+      finish({ ok: false, urls: [], status: 0, diag: 'dl=open' });
+      return;
+    }
+    xhr.onreadystatechange = function() {
+      if (done) return;
+      if (xhr.readyState === 2) {
+        var st2 = xhr.status || 0;
+        var ct2 = '';
+        var cd2 = '';
+        try { ct2 = (xhr.getResponseHeader('Content-Type') || '').toLowerCase(); } catch (eC) {}
+        try { cd2 = (xhr.getResponseHeader('Content-Disposition') || '').toLowerCase(); } catch (eD) {}
+        var fu2 = xhr.responseURL || targetUrl;
+        var isDirectStream = (st2 >= 200 && st2 < 300) && (
+          ct2.indexOf('video/') !== -1 ||
+          ct2.indexOf('application/octet-stream') !== -1 ||
+          ct2.indexOf('mpegurl') !== -1 ||
+          cd2.indexOf('.mp4') !== -1 ||
+          /\.(?:mp4|m3u8)(?:$|\?|&)/i.test(fu2)
+        );
+        if (isDirectStream) {
+          var streamList = [];
+          if (fu2 && /^https?:\/\//i.test(fu2)) streamList.push(fu2);
+          if (targetUrl && streamList.indexOf(targetUrl) === -1) streamList.push(targetUrl);
+          finish({ ok: true, urls: streamList, status: st2, diag: '' });
+          try { xhr.abort(); } catch (eA) {}
+          return;
+        }
+        if (st2 >= 200 && st2 < 300 && ct2 && ct2.indexOf('text/') === -1 && ct2.indexOf('json') === -1 && ct2.indexOf('xml') === -1) {
+          finish({ ok: false, urls: [], status: st2, diag: 'dl=' + st2 + '(' + ct2.split(';')[0].slice(0, 20) + ')' });
+          try { xhr.abort(); } catch (eA2) {}
+          return;
+        }
+      } else if (xhr.readyState === 3) {
+        try {
+          if (xhr.responseText && xhr.responseText.length > 524288) {
+            finish({ ok: false, urls: [], status: xhr.status || 200, diag: 'dl=too-large' });
+            xhr.abort();
+          }
+        } catch (e3) {}
+      } else if (xhr.readyState === 4) {
+        var st4 = xhr.status || 0;
+        var fu4 = xhr.responseURL || targetUrl;
+        var body4 = xhr.responseText || '';
+        var ct4 = '';
+        try { ct4 = (xhr.getResponseHeader('Content-Type') || '').toLowerCase().split(';')[0]; } catch (eC4) {}
+        if (st4 >= 200 && st4 < 300 && body4) {
+          var found4 = tzExtractDirectMediaAll(body4, fu4);
+          if (found4.length > 0) {
+            finish({ ok: true, urls: found4, status: st4, diag: '' });
+            return;
+          }
+          // Check for direct download anchor on linkdireto / mirror pages (e.g. href="https://...download...")
+          var aRe = /href=["'](https?:\/\/[^"']+(?:\.mp4|\/download|\/dl\/|redec\.blog|linkdireto)[^"']*)["']/ig;
+          var am;
+          var dlLinks = [];
+          while ((am = aRe.exec(body4)) !== null) {
+            var cand = String(am[1] || '').replace(/&amp;/g, '&').trim();
+            if (cand && cand !== fu4 && cand !== targetUrl && dlLinks.indexOf(cand) === -1) {
+              dlLinks.push(cand);
+            }
+          }
+          if (dlLinks.length > 0) {
+            finish({ ok: false, urls: [], nextLink: dlLinks[0], status: st4, diag: 'dl=' + st4 + '(link)' });
+            return;
+          }
+        }
+        var dHost = '';
+        try { var hm = String(fu4).match(/^https?:\/\/([^\/]+)/i); dHost = hm ? hm[1] : ''; } catch (eH) {}
+        finish({
+          ok: false,
+          urls: [],
+          status: st4,
+          diag: 'dl=' + st4 + (dHost ? (' ' + dHost) : '') + (ct4 ? (' ' + ct4.slice(0, 16)) : '')
+        });
+      }
+    };
+    xhr.onerror = function() { finish({ ok: false, urls: [], status: 0, diag: 'dl=net' }); };
+    xhr.ontimeout = function() { finish({ ok: false, urls: [], status: 0, diag: 'dl=timeout' }); };
+    try { xhr.send(); } catch (eS) { finish({ ok: false, urls: [], status: 0, diag: 'dl=send' }); }
+  }
+
+  function tzProbeBaixarMedia(baixarUrl, seq, cb) {
+    if (seq !== tzReqSeq) return;
+    tzProbeBaixarOnce(baixarUrl, seq, function(r1) {
+      if (seq !== tzReqSeq) return;
+      if (r1 && r1.ok && r1.urls && r1.urls.length > 0) {
+        cb(r1);
+        return;
+      }
+      if (r1 && r1.nextLink) {
+        tzProbeBaixarOnce(r1.nextLink, seq, function(rNext) {
+          if (seq !== tzReqSeq) return;
+          cb((rNext && rNext.ok) ? rNext : (rNext || r1));
+        });
+        return;
+      }
+      var altB = tzSwapMirror(baixarUrl);
+      if (altB && altB !== baixarUrl && (!r1 || r1.status === 0 || r1.status >= 400)) {
+        tzProbeBaixarOnce(altB, seq, function(r2) {
+          if (seq !== tzReqSeq) return;
+          if (r2 && r2.ok && r2.urls && r2.urls.length > 0) {
+            cb(r2);
+          } else if (r2 && r2.nextLink) {
+            tzProbeBaixarOnce(r2.nextLink, seq, function(r2n) {
+              if (seq !== tzReqSeq) return;
+              cb((r2n && r2n.ok) ? r2n : (r1 || r2n || r2));
+            });
+          } else {
+            cb(r1 || r2);
+          }
+        });
+        return;
+      }
+      cb(r1);
+    });
+  }
+
   function tzResolvePlayerCandidates(url, html, doc, seq, cb) {
     var direct = tzExtractDirectMediaAll(html, url);
     var frameUrls = tzCollectIframeUrls(doc, url, html);
+    var baixarUrl = tzExtractBaixarUrl(doc, url, html);
+    var triedBaixar = false;
     var embeddableFrames = [];
     var visited = {};
     var lastFail = '';
     var xvFail = '';
+    var dlFail = '';
     var sawCf = false;
     var sawSameSiteDeny = false;
     visited[url] = true;
@@ -6156,8 +6322,27 @@
 
     function step() {
       if (seq !== tzReqSeq) return;
+      if (direct.length === 0 && queue.length === 0 && !triedBaixar && baixarUrl) {
+        triedBaixar = true;
+        var txDl = document.getElementById('rc-tz-loading-text');
+        if (txDl) txDl.textContent = 'Buscando servidor alternativo...';
+        tzProbeBaixarMedia(baixarUrl, seq, function(bres) {
+          if (seq !== tzReqSeq) return;
+          if (bres && bres.ok && bres.urls && bres.urls.length > 0) {
+            addDirects(bres.urls);
+          } else if (bres && bres.diag) {
+            dlFail = bres.diag;
+          }
+          step();
+        });
+        return;
+      }
       if (direct.length > 0 || queue.length === 0) {
-        var diagDetail = xvFail || lastFail;
+        var diagParts = [];
+        if (xvFail) diagParts.push(xvFail);
+        else if (lastFail) diagParts.push(lastFail);
+        if (dlFail) diagParts.push(dlFail);
+        var diagDetail = diagParts.join(', ');
         cb({
           direct: direct,
           frames: embeddableFrames,
@@ -8618,8 +8803,9 @@
       if (resolved.sameSiteDeny) {
         tzShowError(
           'Novo player protegido pelo servidor',
-          'O RedeCanais migrou este t\u00edtulo para o novo player (/x/v/) que exige mesma origem e bloqueia leitura em segundo plano no Tizen. Pressione OK em "Abrir p\u00e1gina na tela".' + diagTxt,
+          'O RedeCanais migrou este t\u00edtulo para o novo player (/x/v/) que exige mesma origem no Tizen. Pressione OK em "Abrir no Navegador da TV" (tem cursor para tela cheia).' + diagTxt,
           pageUrl,
+          true,
           true
         );
       } else if (resolved.cfBlocked) {
