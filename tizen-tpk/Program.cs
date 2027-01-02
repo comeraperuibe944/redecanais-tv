@@ -23,6 +23,8 @@ namespace RedeCanaisTV
         private TextLabel _bootStatus;
         private Tizen.NUI.Timer _uiPumpTimer;
         private Tizen.NUI.Timer _bootTimer;
+        private Tizen.NUI.Timer _curtainSafetyTimer;
+        private Tizen.NUI.Timer _navDelayTimer;
 
         private WebView _webView;
         // Pin native callback delegate so GC never frees the native function pointer
@@ -34,6 +36,8 @@ namespace RedeCanaisTV
         private bool _triedFallbackOrigin;
         private bool _bootFailed;
         private string _lastInjectedUrl = "";
+        private string _currentUrl = "";
+        private string _lastSeriesListUrl = "";
 
         protected override void OnCreate()
         {
@@ -73,29 +77,56 @@ namespace RedeCanaisTV
             _bootTitle = new TextLabel
             {
                 Text = "RedeCanais TV",
-                PointSize = 36f,
+                PointSize = 48f,
                 TextColor = Color.White,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
-                Position2D = new Position2D(80, (h / 2) - 90),
-                Size2D = new Size2D(w - 160, 72)
+                Position2D = new Position2D(80, (h / 2) - 105),
+                Size2D = new Size2D(w - 160, 88)
             };
 
             _bootStatus = new TextLabel
             {
-                Text = "Iniciando motor nativo...",
-                PointSize = 20f,
+                Text = "Carregando catálogo...",
+                PointSize = 26f,
                 MultiLine = true,
-                TextColor = new Color(0.68f, 0.66f, 0.85f, 1f),
+                TextColor = new Color(0.72f, 0.69f, 0.90f, 1f),
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Top,
-                Position2D = new Position2D(120, (h / 2) + 4),
-                Size2D = new Size2D(w - 240, 260)
+                Position2D = new Position2D(120, (h / 2) + 8),
+                Size2D = new Size2D(w - 240, 280)
             };
 
             _bootOverlay.Add(_bootTitle);
             _bootOverlay.Add(_bootStatus);
             _window.Add(_bootOverlay);
+        }
+
+        private void ShowBootCurtain(string text, int safetyMs = 10000)
+        {
+            try
+            {
+                if (_bootStatus != null && text != null) _bootStatus.Text = text;
+                if (_bootOverlay != null)
+                {
+                    _bootOverlay.Show();
+                    _bootOverlay.RaiseToTop();
+                }
+            }
+            catch { }
+
+            try { _curtainSafetyTimer?.Stop(); _curtainSafetyTimer?.Dispose(); } catch { }
+            _curtainSafetyTimer = null;
+            if (safetyMs > 0)
+            {
+                _curtainSafetyTimer = new Tizen.NUI.Timer((uint)safetyMs);
+                _curtainSafetyTimer.Tick += (s, e) =>
+                {
+                    HideBootOverlay();
+                    return false;
+                };
+                _curtainSafetyTimer.Start();
+            }
         }
 
         private void SetBootStatus(string text)
@@ -109,6 +140,8 @@ namespace RedeCanaisTV
 
         private void HideBootOverlay()
         {
+            try { _curtainSafetyTimer?.Stop(); _curtainSafetyTimer?.Dispose(); } catch { }
+            _curtainSafetyTimer = null;
             try { _bootOverlay?.Hide(); } catch { }
         }
 
@@ -150,11 +183,10 @@ namespace RedeCanaisTV
                 catch { }
 
                 step = "ota";
-                SetBootStatus("Carregando configuração...");
+                ShowBootCurtain("Carregando catálogo...", 14000);
                 _ota = new OtaManager(resDir, _dataDir);
 
                 step = "webview-new";
-                SetBootStatus("Criando WebView nativo...");
                 var sz = _window.Size;
                 int w = (sz != null && sz.Width > 0) ? sz.Width : 1920;
                 int h = (sz != null && sz.Height > 0) ? sz.Height : 1080;
@@ -208,7 +240,7 @@ namespace RedeCanaisTV
                 _webView.PageLoadError += OnPageLoadError;
 
                 step = "webview-load";
-                SetBootStatus("Conectando em " + _ota.StartUrl + " ...");
+                _currentUrl = _ota.StartUrl;
                 _webView.LoadUrl(_ota.StartUrl);
 
                 // Background OTA check (never blocks boot)
@@ -219,7 +251,7 @@ namespace RedeCanaisTV
             }
             catch (Exception ex)
             {
-                SetBootStatus("Erro na etapa [" + step + "]:\n" + ex.GetType().Name + ": " + ex.Message + "\n\nPressione Voltar para sair.");
+                ShowBootCurtain("Erro na etapa [" + step + "]:\n" + ex.GetType().Name + ": " + ex.Message + "\n\nPressione Voltar para sair.", 0);
             }
         }
 
@@ -259,15 +291,51 @@ namespace RedeCanaisTV
                     }
                     else
                     {
-                        SafeEval("try{if(window.__rcTvNav&&window.__rcTvNav.refreshContinueWatching){window.__rcTvNav.refreshContinueWatching();}}catch(e){}");
+                        NavigateAfterWatchClosed();
                     }
                 });
+        }
+
+        private static bool IsHomeUrl(string url)
+        {
+            if (string.IsNullOrEmpty(url)) return true;
+            try
+            {
+                var uri = new Uri(url);
+                var p = (uri.AbsolutePath ?? "/").TrimEnd('/').ToLowerInvariant();
+                return p == "" || p == "/index.html" || p == "/index.php";
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static bool IsSeriesListUrl(string url)
+        {
+            return !string.IsNullOrEmpty(url) &&
+                   url.IndexOf("lista-de-episodios", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        private static bool IsSeriesEpisodeUrl(string url)
+        {
+            if (string.IsNullOrEmpty(url)) return false;
+            return Regex.IsMatch(url, "episodio|epis%c3%b3dio|temporada|capitulo|ep-?\\d|s\\d+e\\d+", RegexOptions.IgnoreCase);
         }
 
         private void OnPageLoadStarted(object sender, WebViewPageLoadEventArgs e)
         {
             _lastInjectedUrl = "";
-            SetBootStatus("Carregando página...");
+            var u = e?.PageUrl ?? "";
+            if (!string.IsNullOrEmpty(u) && u != "about:blank")
+            {
+                _currentUrl = u;
+                if (IsSeriesListUrl(u)) _lastSeriesListUrl = u;
+            }
+
+            if (IsHomeUrl(u)) ShowBootCurtain("Carregando catálogo...", 14000);
+            else if (IsSeriesListUrl(u)) ShowBootCurtain("Carregando episódios...", 10000);
+            else ShowBootCurtain("Carregando vídeo...", 10000);
         }
 
         private void OnPageLoadFinished(object sender, WebViewPageLoadEventArgs e)
@@ -275,11 +343,40 @@ namespace RedeCanaisTV
             var url = e?.PageUrl ?? _webView?.Url ?? "";
             if (string.IsNullOrEmpty(url) || url == "about:blank") return;
             _bootFailed = false;
-            HideBootOverlay();
-            if (url == _lastInjectedUrl) return;
-            _lastInjectedUrl = url;
+            _currentUrl = url;
+            if (IsSeriesListUrl(url)) _lastSeriesListUrl = url;
 
-            InjectOverlayScripts();
+            if (url != _lastInjectedUrl)
+            {
+                _lastInjectedUrl = url;
+                InjectOverlayScripts();
+            }
+
+            // NEVER hide curtain on Home inside OnPageLoadFinished — wait for homeReady so raw RedeCanais never flashes!
+            if (IsHomeUrl(url))
+            {
+                ShowBootCurtain("Montando tela inicial...", 9000);
+            }
+            else if (IsSeriesListUrl(url))
+            {
+                ScheduleCurtainHide(320);
+            }
+            else
+            {
+                ScheduleCurtainHide(600);
+            }
+        }
+
+        private void ScheduleCurtainHide(int delayMs)
+        {
+            try { _curtainSafetyTimer?.Stop(); _curtainSafetyTimer?.Dispose(); } catch { }
+            _curtainSafetyTimer = new Tizen.NUI.Timer((uint)Math.Max(100, delayMs));
+            _curtainSafetyTimer.Tick += (s, e) =>
+            {
+                HideBootOverlay();
+                return false;
+            };
+            _curtainSafetyTimer.Start();
         }
 
         private void OnPageLoadError(object sender, WebViewPageLoadErrorEventArgs e)
@@ -287,14 +384,14 @@ namespace RedeCanaisTV
             if (!_triedFallbackOrigin && _ota != null && !string.IsNullOrEmpty(_ota.FallbackUrl))
             {
                 _triedFallbackOrigin = true;
-                SetBootStatus("Tentando espelho reserva (" + _ota.FallbackUrl + ")...");
+                ShowBootCurtain("Tentando espelho reserva...", 14000);
                 try { _webView?.LoadUrl(_ota.FallbackUrl); } catch { }
                 return;
             }
             _bootFailed = true;
             string desc = "";
             try { desc = e?.PageLoadError?.Description ?? ""; } catch { }
-            SetBootStatus("Falha ao carregar RedeCanais (" + desc + ").\nPressione OK para tentar novamente ou Voltar para sair.");
+            ShowBootCurtain("Falha ao carregar RedeCanais (" + desc + ").\nPressione OK para tentar novamente ou Voltar para sair.", 0);
         }
 
         private void InjectOverlayScripts()
@@ -309,7 +406,7 @@ namespace RedeCanaisTV
                 SafeEval(BridgeShim.BuildInjectCssJs(css));
             }
 
-            SafeEval(BridgeShim.BuildBridgeJs(_ota.WebVersion, _ota.TvChannelUrlPatterns));
+            SafeEval(BridgeShim.BuildBridgeJs(_ota.WebVersion, _ota.TvChannelUrlPatterns, BridgeShim.BuildTpkThemeCss()));
 
             if (!string.IsNullOrEmpty(navJs))
             {
@@ -324,7 +421,18 @@ namespace RedeCanaisTV
 
             if (type == "homeReady")
             {
-                PostUi(HideBootOverlay);
+                PostUi(() => ScheduleCurtainHide(120));
+            }
+            else if (type == "scrollBy")
+            {
+                string dyStr = ExtractJsonString(message, "dy");
+                if (int.TryParse(dyStr, out int dy) && dy != 0)
+                {
+                    PostUi(() =>
+                    {
+                        try { _webView?.ScrollBy(0, dy); } catch { }
+                    });
+                }
             }
             else if (type == "fetchCatalog")
             {
@@ -348,22 +456,32 @@ namespace RedeCanaisTV
             {
                 _ota?.ClearCatalogCache();
             }
+            else if (type == "mediaTransition")
+            {
+                PostUi(() => ShowBootCurtain("Abrindo título...", 10000));
+            }
             else if (type == "launchPlayer")
             {
                 string vSrc = ExtractJsonString(message, "vSrc");
                 string antigo = ExtractJsonString(message, "antigo");
+                string iframeSrc = ExtractJsonString(message, "iframeSrc");
                 string pageUrl = ExtractJsonString(message, "pageUrl");
                 string title = ExtractJsonString(message, "title");
 
                 Task.Run(async () =>
                 {
-                    string directUrl = await _ota.ResolveDirectMediaFromAntigoAsync(vSrc, antigo, pageUrl);
+                    string directUrl = await _ota.ResolveDirectMediaFromAntigoAsync(vSrc, antigo, iframeSrc, pageUrl);
                     PostUi(() => StartResolvedPlayerAsync(directUrl, pageUrl, title));
                 });
             }
+            else if (type == "navigateSafe")
+            {
+                string target = ExtractJsonString(message, "url");
+                PostUi(() => NavigateBackSafely(target));
+            }
             else if (type == "goBack")
             {
-                PostUi(HandleBackNavigation);
+                PostUi(() => NavigateBackSafely(""));
             }
         }
 
@@ -373,6 +491,7 @@ namespace RedeCanaisTV
             {
                 try
                 {
+                    HideBootOverlay();
                     EnsureNativePlayer();
                     _window.BackgroundColor = TransparentBg;
                     _webView?.Hide();
@@ -389,11 +508,61 @@ namespace RedeCanaisTV
             }
 
             // Same-origin WebView player with automatic fullscreen (Series /x/v/ & Live TV)
+            HideBootOverlay();
             SafeEval(
                 "try{" +
                 "if(window.__rcTvNav&&window.__rcTvNav.onCompatAttemptFailed){window.__rcTvNav.onCompatAttemptFailed('webview_fs');}" +
                 "if(window.__rcTpkActivateWebViewFullscreen){window.__rcTpkActivateWebViewFullscreen();}" +
                 "}catch(e){}");
+        }
+
+        private void NavigateAfterWatchClosed()
+        {
+            NavigateBackSafely("");
+        }
+
+        private void NavigateBackSafely(string explicitTarget)
+        {
+            string target = explicitTarget;
+            if (string.IsNullOrEmpty(target))
+            {
+                if (IsHomeUrl(_currentUrl))
+                {
+                    Exit();
+                    return;
+                }
+                if (IsSeriesListUrl(_currentUrl))
+                {
+                    target = _ota != null ? _ota.StartUrl : "https://www.redecanais.am";
+                }
+                else if (IsSeriesEpisodeUrl(_currentUrl) && !string.IsNullOrEmpty(_lastSeriesListUrl))
+                {
+                    target = _lastSeriesListUrl;
+                }
+                else
+                {
+                    target = _ota != null ? _ota.StartUrl : "https://www.redecanais.am";
+                }
+            }
+
+            ShowBootCurtain(IsHomeUrl(target) ? "Voltando ao início..." : "Voltando aos episódios...", 10000);
+            try { _window.BackgroundColor = BgColor; } catch { }
+            try { _webView?.Show(); } catch { }
+
+            // Delay LoadUrl slightly after JS stops/unloads <video> & iframe to prevent Tizen WebView black-screen crash
+            try { _navDelayTimer?.Stop(); _navDelayTimer?.Dispose(); } catch { }
+            _navDelayTimer = new Tizen.NUI.Timer(180);
+            _navDelayTimer.Tick += (s, e) =>
+            {
+                try
+                {
+                    _currentUrl = target;
+                    _webView?.LoadUrl(target);
+                }
+                catch { }
+                return false;
+            };
+            _navDelayTimer.Start();
         }
 
         private void OnWindowKeyEvent(object sender, Window.KeyEventArgs e)
@@ -419,7 +588,7 @@ namespace RedeCanaisTV
                 {
                     _bootFailed = false;
                     _triedFallbackOrigin = false;
-                    SetBootStatus("Reconectando em " + _ota.StartUrl + " ...");
+                    ShowBootCurtain("Reconectando...", 14000);
                     try { _webView.LoadUrl(_ota.StartUrl); } catch { }
                     return;
                 }
@@ -467,20 +636,6 @@ namespace RedeCanaisTV
             }
         }
 
-        private void HandleBackNavigation()
-        {
-            try
-            {
-                if (_webView != null && _webView.CanGoBack())
-                {
-                    _webView.GoBack();
-                    return;
-                }
-            }
-            catch { }
-            Exit();
-        }
-
         private void SafeEval(string script)
         {
             if (_webView == null || string.IsNullOrEmpty(script)) return;
@@ -503,6 +658,8 @@ namespace RedeCanaisTV
         {
             try { _bootTimer?.Stop(); _bootTimer?.Dispose(); } catch { }
             try { _uiPumpTimer?.Stop(); _uiPumpTimer?.Dispose(); } catch { }
+            try { _curtainSafetyTimer?.Stop(); _curtainSafetyTimer?.Dispose(); } catch { }
+            try { _navDelayTimer?.Stop(); _navDelayTimer?.Dispose(); } catch { }
             try { _nativePlayer?.Close(false); } catch { }
             base.OnTerminate();
         }

@@ -39,7 +39,40 @@ namespace RedeCanaisTV
                    "}catch(e){}})();";
         }
 
-        public static string BuildBridgeJs(int otaVersion, List<string> tvPatterns)
+        public static string BuildTpkThemeCss()
+        {
+            return
+                "html,body{background:#0e0c21!important;color:#fff!important;}" +
+                "html.rc-tpk-series-page header,html.rc-tpk-series-page .pm-top-head,html.rc-tpk-series-page nav," +
+                "html.rc-tpk-series-page footer,html.rc-tpk-series-page .container-footer,html.rc-tpk-series-page .pm-video-watch-sidebar," +
+                "html.rc-tpk-series-page .pm-ul-sidelist-videos,html.rc-tpk-series-page #pm-related,html.rc-tpk-series-page .related-videos," +
+                "html.rc-tpk-series-page .chat-container,html.rc-tpk-series-page .rc-watch-taxonomy,html.rc-tpk-series-page #chat-iframe," +
+                "html.rc-tpk-series-page .pm-user-header,html.rc-tpk-series-page .col-md-4,html.rc-tpk-series-page #secondary," +
+                "html.rc-tpk-series-page .pm-video-share{display:none!important;}" +
+                "html.rc-tpk-series-page body{padding:36px 56px 80px!important;background:#0e0c21!important;overflow-x:hidden!important;}" +
+                "html.rc-tpk-series-page .pm-video-watch-main{width:100%!important;max-width:100%!important;float:none!important;margin:0 auto!important;padding:0!important;}" +
+                "html.rc-tpk-series-page [itemprop='description']{font-size:28px!important;line-height:1.9!important;color:#e8e6ff!important;background:#151230!important;padding:32px 40px!important;border-radius:18px!important;border:1px solid rgba(123,91,245,0.28)!important;}" +
+                "html.rc-tpk-series-page [itemprop='description'] a[href]{display:inline-block!important;margin:4px 0 4px 12px!important;padding:8px 24px!important;border-radius:10px!important;background:#2a2357!important;color:#fff!important;font-size:26px!important;font-weight:700!important;text-decoration:none!important;border:3px solid transparent!important;}" +
+                "html.rc-tpk-series-page [itemprop='description'] a[href][data-rc-focus='1']{background:#7b5bf5!important;border-color:#fff!important;box-shadow:0 0 18px rgba(123,91,245,0.85)!important;outline:none!important;}" +
+                "html.rc-tpk-series-page .rc-backdrop-frame{display:block!important;margin:0 auto 24px!important;border-radius:14px!important;}" +
+                "html.rc-tpk-series-page .rc-tpk-hide-raw body{visibility:hidden!important;}" +
+                "html.rc-scale-xl .rc-st-card{width:248px!important;}" +
+                "html.rc-scale-xl .rc-st-poster-wrap,html.rc-scale-xl .rc-st-poster,html.rc-scale-xl .rc-st-skeleton{width:248px!important;height:368px!important;}" +
+                "html.rc-font-xl .rc-st-sec-title{font-size:32px!important;}" +
+                "html.rc-font-xl .rc-st-card-title{font-size:22px!important;line-height:1.28!important;}" +
+                "html.rc-font-xl .rc-st-search-pill{font-size:22px!important;padding:12px 24px!important;}" +
+                "html.rc-font-xl .rc-st-btn{font-size:22px!important;padding:14px 26px!important;}" +
+                "html.rc-font-xl .rc-st-modal-title{font-size:34px!important;}" +
+                "html.rc-font-xl .rc-st-modal-sub{font-size:22px!important;}" +
+                "html.rc-font-xl .rc-st-picker-name{font-size:24px!important;}" +
+                "html.rc-font-xl .rc-st-set-label{font-size:24px!important;}" +
+                "html.rc-font-xl .rc-st-set-val{font-size:22px!important;}" +
+                "#rc-tpk-fs-loader{position:fixed;inset:0;background:#0e0c21;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;z-index:2147483640;font-family:sans-serif;}" +
+                "#rc-tpk-fs-loader .t{font-size:34px;font-weight:700;margin-bottom:12px;}" +
+                "#rc-tpk-fs-loader .s{font-size:22px;color:#b2ace0;}";
+        }
+
+        public static string BuildBridgeJs(int otaVersion, List<string> tvPatterns, string tpkThemeCss)
         {
             var patsSb = new StringBuilder("[");
             if (tvPatterns != null)
@@ -51,8 +84,46 @@ namespace RedeCanaisTV
                 }
             }
             patsSb.Append(']');
+            var escTheme = JsEscape(tpkThemeCss ?? "");
 
             return @"(function(){
+  // Always ensure TPK purple theme CSS is present
+  try {
+    var tel = document.getElementById('rc-tpk-theme');
+    if (!tel) {
+      tel = document.createElement('style');
+      tel.id = 'rc-tpk-theme';
+      (document.head || document.documentElement).appendChild(tel);
+    }
+    tel.textContent = '" + escTheme + @"';
+  } catch (eTheme) {}
+
+  // Default Extra Grande (XL) UI & text scale on first TPK launch
+  try {
+    if (!localStorage.getItem('rc_tpk_xl_seeded_v1')) {
+      localStorage.setItem('rc_tpk_xl_seeded_v1', '1');
+      localStorage.setItem('rc_st_settings_v2', JSON.stringify({
+        uiScale: 'xl',
+        fontScale: 'xl',
+        showImdb: false,
+        defaultHome: 'stremio',
+        autoPlaySingle: true
+      }));
+    }
+    var rawSet = localStorage.getItem('rc_st_settings_v2');
+    var parsedSet = rawSet ? JSON.parse(rawSet) : null;
+    var uSc = (parsedSet && parsedSet.uiScale) || 'xl';
+    var fSc = (parsedSet && parsedSet.fontScale) || 'xl';
+    document.documentElement.classList.remove('rc-scale-sm','rc-scale-md','rc-scale-lg','rc-scale-xl','rc-font-sm','rc-font-md','rc-font-lg','rc-font-xl');
+    document.documentElement.classList.add('rc-scale-' + uSc, 'rc-font-' + fSc);
+  } catch (eSc) {}
+
+  // Apply purple series-list page styling immediately so user never sees raw RedeCanais HTML
+  var curLow = String(location.href || '').toLowerCase();
+  if (curLow.indexOf('lista-de-episodios') !== -1) {
+    try { document.documentElement.classList.add('rc-tpk-series-page'); } catch (eSp) {}
+  }
+
   if (window.__rcTizenTpkShimInstalled) return;
   window.__rcTizenTpkShimInstalled = true;
 
@@ -61,6 +132,7 @@ namespace RedeCanaisTV
   window.__rcTvChannelPatterns = " + patsSb + @";
   window.__rcTpkNextEp = null;
   window.__rcTpkPendingMeta = null;
+  window.__rcTpkExiting = false;
 
   function postNative(payload) {
     try {
@@ -86,11 +158,31 @@ namespace RedeCanaisTV
     return s;
   }
 
+  function getDocScrollTopNow() {
+    return window.pageYOffset || window.scrollY ||
+      (document.documentElement && document.documentElement.scrollTop) ||
+      (document.body && document.body.scrollTop) || 0;
+  }
+
   window.AndroidCompat = {
     getOtaVersionLabel: function() { return OTA_LABEL; },
     getWatchHistoryJson: function() {
       return JSON.stringify(readJson(HIST_KEY, []));
     },
+    // Guaranteed vertical scrolling on Tizen NUI WebView (direct DOM scroll + native ScrollBy fallback)
+    smoothScrollTo: function(targetY, vw, docH) {
+      var clamped = Math.max(0, Math.round(targetY || 0));
+      var before = getDocScrollTopNow();
+      var dy = clamped - before;
+      try { window.scrollTo(0, clamped); } catch (e1) {}
+      try { if (document.documentElement) document.documentElement.scrollTop = clamped; } catch (e2) {}
+      try { if (document.body) document.body.scrollTop = clamped; } catch (e3) {}
+      var after = getDocScrollTopNow();
+      if (Math.abs(after - before) < 4 && Math.abs(dy) >= 8) {
+        postNative({ type: 'scrollBy', dy: String(dy) });
+      }
+    },
+    cancelSmoothScroll: function() {},
     reportWebVideoProgress: function(url, title, poster, posMs, durMs) {
       var key = normKey(url);
       if (!key || typeof posMs !== 'number' || !isFinite(posMs) || posMs < 0) return;
@@ -191,33 +283,77 @@ namespace RedeCanaisTV
     syncTvChannels: function() {}
   };
 
-  // Auto-fullscreen & remote control helper for RedeCanais same-origin watch pages (Series /x/v/ + Live TV)
-  function findInnerVideo() {
+  function collectDocs() {
+    var docs = [document];
     try {
-      var v = document.querySelector('video');
-      if (v) return v;
       var frames = document.querySelectorAll('#rcPlayer, iframe[name=""Player""], iframe');
       for (var i = 0; i < frames.length; i++) {
         try {
           var d = frames[i].contentDocument;
           if (!d) continue;
-          var iv = d.querySelector('video');
-          if (iv) return iv;
+          docs.push(d);
           var sub = d.querySelectorAll('iframe');
           for (var j = 0; j < sub.length; j++) {
             try {
               var sd = sub[j].contentDocument;
-              var sv = sd && sd.querySelector('video');
-              if (sv) return sv;
+              if (sd) docs.push(sd);
             } catch (e2) {}
           }
         } catch (e1) {}
       }
     } catch (e0) {}
+    return docs;
+  }
+
+  function findInnerVideo() {
+    var docs = collectDocs();
+    for (var i = 0; i < docs.length; i++) {
+      try {
+        var v = docs[i].querySelector('video');
+        if (v) return v;
+      } catch (e) {}
+    }
     return null;
   }
 
+  function tryClickPlayGates() {
+    var docs = collectDocs();
+    for (var i = 0; i < docs.length; i++) {
+      try {
+        var d = docs[i];
+        var btn = d.querySelector('#bp-pplay, .vjs-big-play-button, button[aria-label*=""Play"" i], .bp-play-btn');
+        if (btn && btn.offsetParent !== null && typeof btn.click === 'function') {
+          btn.click();
+        }
+      } catch (e) {}
+    }
+  }
+
+  function showFsLoader(msg) {
+    try {
+      var el = document.getElementById('rc-tpk-fs-loader');
+      if (!el) {
+        el = document.createElement('div');
+        el.id = 'rc-tpk-fs-loader';
+        el.innerHTML = '<div class=""t"">RedeCanais TV</div><div class=""s"">' + (msg || 'Carregando vídeo...') + '</div>';
+        (document.documentElement || document.body).appendChild(el);
+      } else {
+        var s = el.querySelector('.s');
+        if (s && msg) s.textContent = msg;
+        el.style.display = 'flex';
+      }
+    } catch (e) {}
+  }
+
+  function hideFsLoader() {
+    try {
+      var el = document.getElementById('rc-tpk-fs-loader');
+      if (el) el.style.display = 'none';
+    } catch (e) {}
+  }
+
   function applyWebViewFullscreenNow() {
+    if (window.__rcTpkExiting) return false;
     var fr = document.getElementById('rcPlayer') || document.querySelector('iframe[name=""Player""]');
     if (!fr) return false;
     try {
@@ -240,25 +376,79 @@ namespace RedeCanaisTV
         v.muted = false;
         if (v.paused) {
           var p = v.play();
-          if (p && p.catch) p.catch(function(){});
+          if (p && p.catch) p.catch(function(){ tryClickPlayGates(); });
         }
+        if (v.readyState >= 2 || v.currentTime > 0) {
+          hideFsLoader();
+          return true;
+        }
+      } else {
+        tryClickPlayGates();
       }
     } catch (eV) {}
-    return true;
+    return false;
   }
 
   window.__rcTpkActivateWebViewFullscreen = function() {
-    applyWebViewFullscreenNow();
+    window.__rcTpkExiting = false;
+    var okNow = applyWebViewFullscreenNow();
+    if (!okNow) showFsLoader('Carregando vídeo...');
     if (window.__rcTpkFsTimer) clearInterval(window.__rcTpkFsTimer);
     var ticks = 0;
     window.__rcTpkFsTimer = setInterval(function() {
+      if (window.__rcTpkExiting) {
+        clearInterval(window.__rcTpkFsTimer);
+        window.__rcTpkFsTimer = 0;
+        return;
+      }
       ticks++;
-      var ok = applyWebViewFullscreenNow();
-      if (!ok || ticks > 25) {
+      var ready = applyWebViewFullscreenNow();
+      if (ready || ticks >= 50) {
+        hideFsLoader();
         clearInterval(window.__rcTpkFsTimer);
         window.__rcTpkFsTimer = 0;
       }
-    }, 600);
+    }, 700);
+  };
+
+  window.__rcTpkTeardownAndBack = function(targetUrl) {
+    window.__rcTpkExiting = true;
+    if (window.__rcTpkFsTimer) {
+      clearInterval(window.__rcTpkFsTimer);
+      window.__rcTpkFsTimer = 0;
+    }
+    try {
+      var v = findInnerVideo();
+      if (v && isFinite(v.currentTime) && isFinite(v.duration) && v.duration > 30) {
+        window.AndroidCompat.reportWebVideoProgress(location.href, document.title || '', '', Math.round(v.currentTime * 1000), Math.round(v.duration * 1000));
+      }
+    } catch (eSave) {}
+    try {
+      var docs = collectDocs();
+      for (var i = 0; i < docs.length; i++) {
+        var vids = docs[i].querySelectorAll('video');
+        for (var vi = 0; vi < vids.length; vi++) {
+          try {
+            vids[vi].pause();
+            vids[vi].muted = true;
+            vids[vi].removeAttribute('src');
+            vids[vi].load();
+          } catch (eV) {}
+        }
+      }
+    } catch (eStop) {}
+    try {
+      var frs = document.querySelectorAll('#rcPlayer, iframe[name=""Player""]');
+      for (var fi = 0; fi < frs.length; fi++) {
+        try { frs[fi].src = 'about:blank'; } catch (eF) {}
+      }
+    } catch (eFr) {}
+    try {
+      document.documentElement.classList.remove('rc-jc', 'rc-player-fullscreen');
+      if (document.body) document.body.classList.remove('rc-jc', 'rc-player-fullscreen');
+    } catch (eCl) {}
+    hideFsLoader();
+    postNative({ type: 'navigateSafe', url: String(targetUrl || '') });
   };
 
   window.__rcTpkHandleKey = function(key) {
@@ -273,6 +463,7 @@ namespace RedeCanaisTV
           else { try { v.pause(); } catch (e) {} }
           return;
         }
+        tryClickPlayGates();
         if (window.__rcTvNav && window.__rcTvNav.togglePlayPause) window.__rcTvNav.togglePlayPause();
         return;
       }
@@ -288,12 +479,7 @@ namespace RedeCanaisTV
         return;
       }
       if (key === 'back') {
-        try {
-          if (v && isFinite(v.currentTime) && isFinite(v.duration) && v.duration > 30) {
-            window.AndroidCompat.reportWebVideoProgress(location.href, document.title || '', '', Math.round(v.currentTime * 1000), Math.round(v.duration * 1000));
-          }
-        } catch (eSave) {}
-        postNative({ type: 'goBack' });
+        window.__rcTpkTeardownAndBack('');
         return;
       }
     }
@@ -307,7 +493,7 @@ namespace RedeCanaisTV
     } else if (key === 'back') {
       if (window.__rcStremioCloseModal && window.__rcStremioCloseModal()) return;
       if (window.__rcTvNav && window.__rcTvNav.closeOverlay && window.__rcTvNav.closeOverlay()) return;
-      postNative({ type: 'goBack' });
+      window.__rcTpkTeardownAndBack('');
     }
   };
 })();";

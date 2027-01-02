@@ -150,7 +150,10 @@ namespace RedeCanaisTV
                 _hudRoot.RaiseToTop();
                 ShowHudTemporary();
 
-                await _player.PrepareAsync();
+                using (var cts = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(10)))
+                {
+                    await _player.PrepareAsync(cts.Token);
+                }
 
                 try { _durationMs = _player.StreamInfo.GetDuration(); }
                 catch { _durationMs = 0; }

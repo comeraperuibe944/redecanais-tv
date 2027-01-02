@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Net.Http;
 using System.Text.RegularExpressions;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace RedeCanaisTV
@@ -40,7 +41,7 @@ namespace RedeCanaisTV
             };
             _http = new HttpClient(handler)
             {
-                Timeout = TimeSpan.FromSeconds(12)
+                Timeout = TimeSpan.FromSeconds(10)
             };
             _http.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", DefaultUserAgent);
 
@@ -250,12 +251,22 @@ namespace RedeCanaisTV
 
         /// <summary>
         /// Resolves direct MP4/M3U8 from a RedeCanais /player3/server.php (data-antigo) URL.
-        /// Returns empty string when server.php has no direct SRC (e.g., series using /x/v/),
-        /// allowing the WebView on https://www.redecanais.am to play it directly in fullscreen.
+        /// Fails fast (4s timeout, immediate empty on var SRC = "") so series episodes using /x/v/
+        /// launch straight into the same-origin WebView fullscreen player without hanging.
         /// </summary>
-        public async Task<string> ResolveDirectMediaFromAntigoAsync(string directSrc, string antigoUrl, string pageUrl)
+        public async Task<string> ResolveDirectMediaFromAntigoAsync(string directSrc, string antigoUrl, string iframeSrc, string pageUrl)
         {
             if (IsPlayableDirectUrl(directSrc)) return directSrc;
+
+            // Fast-path: series episodes using /x/v/ never have a direct MP4 in server.php (var SRC = "")
+            string lowPage = (pageUrl ?? "").ToLowerInvariant();
+            string lowIframe = (iframeSrc ?? "").ToLowerInvariant();
+            bool isSeriesEp = Regex.IsMatch(lowPage, "episodio|epis%c3%b3dio|temporada|capitulo|ep-?\\d|s\\d+e\\d+");
+            if (isSeriesEp && lowIframe.IndexOf("/x/v/", StringComparison.Ordinal) >= 0)
+            {
+                return "";
+            }
+
             if (string.IsNullOrEmpty(antigoUrl)) return "";
 
             try
@@ -267,23 +278,26 @@ namespace RedeCanaisTV
                     absUrl = new Uri(baseUri, antigoUrl).ToString();
                 }
 
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(4));
                 using var req = new HttpRequestMessage(HttpMethod.Get, absUrl);
                 if (!string.IsNullOrEmpty(pageUrl))
                 {
                     req.Headers.TryAddWithoutValidation("Referer", pageUrl);
                 }
 
-                using var resp = await _http.SendAsync(req);
+                using var resp = await _http.SendAsync(req, cts.Token);
                 if (!resp.IsSuccessStatusCode) return "";
 
                 var html = await resp.Content.ReadAsStringAsync();
                 if (string.IsNullOrEmpty(html)) return "";
 
-                var m = Regex.Match(html, "var\\s+SRC\\s*=\\s*\"([^\"]+)\"");
+                var m = Regex.Match(html, "var\\s+SRC\\s*=\\s*\"([^\"]*)\"");
                 if (m.Success)
                 {
                     var cand = m.Groups[1].Value.Replace("\\/", "/").Replace("\\u0026", "&").Trim();
+                    if (string.IsNullOrEmpty(cand)) return "";
                     if (IsPlayableDirectUrl(cand)) return cand;
+                    return "";
                 }
 
                 var m2 = Regex.Match(html, "https?://[^\\s\"'<>\\\\]+\\.(?:mp4|m3u8)(?:[^\\s\"'<>\\\\]*)", RegexOptions.IgnoreCase);
@@ -305,6 +319,7 @@ namespace RedeCanaisTV
             if (!low.StartsWith("http://") && !low.StartsWith("https://")) return false;
             if (low.IndexOf("/x/s/", StringComparison.Ordinal) >= 0) return false;
             if (low.IndexOf("/_cc/", StringComparison.Ordinal) >= 0) return false;
+            if (low.IndexOf("preview", StringComparison.Ordinal) >= 0) return false;
             return low.IndexOf(".mp4", StringComparison.Ordinal) >= 0 ||
                    low.IndexOf(".m3u8", StringComparison.Ordinal) >= 0;
         }
