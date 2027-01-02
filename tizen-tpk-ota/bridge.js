@@ -7,19 +7,22 @@
       tel.id = 'rc-tpk-theme';
       (document.head || document.documentElement).appendChild(tel);
     }
-    tel.textContent = 'html,body{background:#0e0c21!important;color:#fff!important;}html.rc-tpk-series-page header,html.rc-tpk-series-page .pm-top-head,html.rc-tpk-series-page nav,html.rc-tpk-series-page footer,html.rc-tpk-series-page .container-footer,html.rc-tpk-series-page .pm-video-watch-sidebar,html.rc-tpk-series-page .pm-ul-sidelist-videos,html.rc-tpk-series-page #pm-related,html.rc-tpk-series-page .related-videos,html.rc-tpk-series-page .chat-container,html.rc-tpk-series-page .rc-watch-taxonomy,html.rc-tpk-series-page #chat-iframe,html.rc-tpk-series-page .pm-user-header,html.rc-tpk-series-page .col-md-4,html.rc-tpk-series-page #secondary,html.rc-tpk-series-page .pm-video-share{display:none!important;}html.rc-tpk-series-page body{padding:36px 56px 80px!important;background:#0e0c21!important;overflow-x:hidden!important;}html.rc-tpk-series-page .pm-video-watch-main{width:100%!important;max-width:100%!important;float:none!important;margin:0 auto!important;padding:0!important;}html.rc-tpk-series-page [itemprop=\'description\']{font-size:28px!important;line-height:1.9!important;color:#e8e6ff!important;background:#151230!important;padding:32px 40px!important;border-radius:18px!important;border:1px solid rgba(123,91,245,0.28)!important;}html.rc-tpk-series-page [itemprop=\'description\'] a[href]{display:inline-block!important;margin:4px 0 4px 12px!important;padding:8px 24px!important;border-radius:10px!important;background:#2a2357!important;color:#fff!important;font-size:26px!important;font-weight:700!important;text-decoration:none!important;border:3px solid transparent!important;}html.rc-tpk-series-page [itemprop=\'description\'] a[href][data-rc-focus=\'1\']{background:#7b5bf5!important;border-color:#fff!important;box-shadow:0 0 18px rgba(123,91,245,0.85)!important;outline:none!important;}html.rc-tpk-series-page .rc-backdrop-frame{display:block!important;margin:0 auto 24px!important;border-radius:14px!important;}html.rc-tpk-series-page .rc-tpk-hide-raw body{visibility:hidden!important;}html.rc-scale-xl .rc-st-card{width:248px!important;}html.rc-scale-xl .rc-st-poster-wrap,html.rc-scale-xl .rc-st-poster,html.rc-scale-xl .rc-st-skeleton{width:248px!important;height:368px!important;}html.rc-font-xl .rc-st-sec-title{font-size:32px!important;}html.rc-font-xl .rc-st-card-title{font-size:22px!important;line-height:1.28!important;}html.rc-font-xl .rc-st-search-pill{font-size:22px!important;padding:12px 24px!important;}html.rc-font-xl .rc-st-btn{font-size:22px!important;padding:14px 26px!important;}html.rc-font-xl .rc-st-modal-title{font-size:34px!important;}html.rc-font-xl .rc-st-modal-sub{font-size:22px!important;}html.rc-font-xl .rc-st-picker-name{font-size:24px!important;}html.rc-font-xl .rc-st-set-label{font-size:24px!important;}html.rc-font-xl .rc-st-set-val{font-size:22px!important;}#rc-tpk-fs-loader{position:fixed;inset:0;background:#0e0c21;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;z-index:2147483640;font-family:sans-serif;}#rc-tpk-fs-loader .t{font-size:34px;font-weight:700;margin-bottom:12px;}#rc-tpk-fs-loader .s{font-size:22px;color:#b2ace0;}';
+    tel.textContent = 'html,body{background:#0e0c21!important;color:#fff!important;}html.rc-tpk-series-page header,html.rc-tpk-series-page .pm-top-head,html.rc-tpk-series-page nav,html.rc-tpk-series-page footer,html.rc-tpk-series-page .container-footer,html.rc-tpk-series-page .pm-video-watch-sidebar,html.rc-tpk-series-page .pm-ul-sidelist-videos,html.rc-tpk-series-page #pm-related,html.rc-tpk-series-page .related-videos,html.rc-tpk-series-page .chat-container,html.rc-tpk-series-page .rc-watch-taxonomy,html.rc-tpk-series-page #chat-iframe,html.rc-tpk-series-page .pm-user-header,html.rc-tpk-series-page .col-md-4,html.rc-tpk-series-page #secondary,html.rc-tpk-series-page .pm-video-share{display:none!important;}html.rc-tpk-series-page body{padding:40px 64px 96px!important;background:#0e0c21!important;overflow-x:hidden!important;}html.rc-tpk-series-page .pm-video-watch-main{width:100%!important;max-width:100%!important;float:none!important;margin:0 auto!important;padding:0!important;}html.rc-tpk-series-page [itemprop=\'description\']{font-size:36px!important;line-height:2.0!important;color:#e8e6ff!important;background:#151230!important;padding:38px 48px!important;border-radius:20px!important;border:1px solid rgba(123,91,245,0.32)!important;}html.rc-tpk-series-page [itemprop=\'description\'] a[href]{display:inline-block!important;margin:8px 0 8px 16px!important;padding:14px 32px!important;border-radius:12px!important;background:#2a2357!important;color:#fff!important;font-size:34px!important;font-weight:700!important;text-decoration:none!important;border:4px solid transparent!important;}html.rc-tpk-series-page [itemprop=\'description\'] a[href][data-rc-focus=\'1\']{background:#7b5bf5!important;border-color:#fff!important;box-shadow:0 0 22px rgba(123,91,245,0.9)!important;outline:none!important;}html.rc-tpk-series-page .rc-backdrop-frame{display:block!important;margin:0 auto 28px!important;border-radius:16px!important;}html.rc-tpk-series-page .rc-tpk-hide-raw body{visibility:hidden!important;}html.rc-scale-xl #rc-st-rail{width:112px!important;padding-top:28px!important;}html.rc-scale-xl .rc-st-rail-btn{width:74px!important;height:74px!important;margin-bottom:20px!important;border-radius:18px!important;}html.rc-scale-xl .rc-st-rail-btn svg{width:38px!important;height:38px!important;}html.rc-scale-xl .rc-st-rail-tip{left:84px!important;font-size:26px!important;padding:12px 20px!important;}html.rc-scale-xl #rc-st-main{margin-left:122px!important;padding:22px 40px 48px 14px!important;}html.rc-scale-xl .rc-st-topbar{height:94px!important;margin-bottom:28px!important;}html.rc-scale-xl .rc-st-search-pill{width:1020px!important;height:86px!important;padding:0 30px 0 36px!important;}html.rc-scale-xl .rc-st-section{margin-bottom:36px!important;}html.rc-scale-xl .rc-st-card{flex:0 0 340px!important;width:340px!important;margin-right:32px!important;}html.rc-scale-xl .rc-st-poster-wrap,html.rc-scale-xl .rc-st-poster,html.rc-scale-xl .rc-st-skeleton{width:340px!important;height:506px!important;border-radius:14px!important;}html.rc-scale-xl .rc-st-skeleton{flex:0 0 340px!important;margin-right:32px!important;}html.rc-scale-xl .rc-st-picker-item{padding:18px 24px!important;margin-bottom:14px!important;}html.rc-scale-xl .rc-st-picker-thumb{width:96px!important;height:142px!important;flex:0 0 96px!important;margin-right:24px!important;}html.rc-scale-xl .rc-st-set-row{padding:20px 24px!important;margin-bottom:14px!important;}html.rc-scale-xl .rc-st-key{min-width:82px!important;padding:16px 18px!important;font-size:28px!important;}html.rc-font-xl .rc-st-sec-title{font-size:52px!important;margin:0 0 14px 10px!important;}html.rc-font-xl .rc-st-card-title{font-size:34px!important;line-height:1.24!important;max-height:90px!important;margin-top:12px!important;}html.rc-font-xl .rc-st-poster-fallback{font-size:24px!important;}html.rc-font-xl .rc-st-search-pill{font-size:34px!important;}html.rc-font-xl .rc-st-btn{font-size:32px!important;padding:18px 34px!important;}html.rc-font-xl .rc-st-modal-title{font-size:46px!important;}html.rc-font-xl .rc-st-modal-sub{font-size:30px!important;}html.rc-font-xl .rc-st-picker-name{font-size:36px!important;}html.rc-font-xl .rc-st-picker-meta{font-size:26px!important;}html.rc-font-xl .rc-st-set-label{font-size:36px!important;}html.rc-font-xl .rc-st-set-desc{font-size:26px!important;}html.rc-font-xl .rc-st-set-val{font-size:28px!important;padding:10px 22px!important;}html.rc-font-xl .rc-st-set-footer{font-size:22px!important;}html.rc-font-xl #rc-st-search-input,html.rc-font-xl .rc-st-search-input{font-size:34px!important;min-height:76px!important;}#rc-tpk-fs-loader{position:fixed;inset:0;background:#0e0c21;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;z-index:2147483647;font-family:sans-serif;}#rc-tpk-fs-loader .t{font-size:48px;font-weight:700;margin-bottom:14px;}#rc-tpk-fs-loader .s{font-size:30px;color:#b2ace0;}';
   } catch (eTheme) {}
 
   // Default Extra Grande (XL) UI & text scale on first TPK launch
   try {
-    if (!localStorage.getItem('rc_tpk_xl_seeded_v1')) {
+    if (!localStorage.getItem('rc_tpk_xl_seeded_v2')) {
+      localStorage.setItem('rc_tpk_xl_seeded_v2', '1');
       localStorage.setItem('rc_tpk_xl_seeded_v1', '1');
+      var prevS = null;
+      try { prevS = JSON.parse(localStorage.getItem('rc_st_settings_v2') || 'null'); } catch (eP) {}
       localStorage.setItem('rc_st_settings_v2', JSON.stringify({
         uiScale: 'xl',
         fontScale: 'xl',
-        showImdb: false,
-        defaultHome: 'stremio',
-        autoPlaySingle: true
+        showImdb: !!(prevS && prevS.showImdb),
+        defaultHome: (prevS && prevS.defaultHome) || 'stremio',
+        autoPlaySingle: prevS && typeof prevS.autoPlaySingle === 'boolean' ? prevS.autoPlaySingle : true
       }));
     }
     var rawSet = localStorage.getItem('rc_st_settings_v2');
@@ -40,7 +43,7 @@
   window.__rcTizenTpkShimInstalled = true;
 
   var HIST_KEY = 'rc_tpk_watch_history_v1';
-  var OTA_LABEL = 'Tizen Nativo (.TPK) • OTA v41';
+  var OTA_LABEL = 'Tizen Nativo (.TPK) • OTA v41 • Bridge v2';
   window.__rcTvChannelPatterns = ['/canais-de-tv','/tv-ao-vivo','-ao-vivo','ao-vivo_','/canais/'];
   window.__rcTpkNextEp = null;
   window.__rcTpkPendingMeta = null;
@@ -74,6 +77,56 @@
     return window.pageYOffset || window.scrollY ||
       (document.documentElement && document.documentElement.scrollTop) ||
       (document.body && document.body.scrollTop) || 0;
+  }
+
+  // Strip heavy unused DOM nodes (chat iframe, ads, sidebars, related thumbs) to save 1GB TV RAM
+  function cleanPageMemory(keepPlayer) {
+    try {
+      var junkSels = [
+        '#chat-iframe', '.chat-container', '.pm-video-watch-sidebar',
+        '.pm-ul-sidelist-videos', '#pm-related', '.related-videos',
+        '.pm-video-share', '.rc-watch-taxonomy', '#secondary',
+        'ins.adsbygoogle', 'iframe[src*="doubleclick"]', 'iframe[src*="googlesyndication"]'
+      ];
+      for (var i = 0; i < junkSels.length; i++) {
+        var nodes = document.querySelectorAll(junkSels[i]);
+        for (var j = 0; j < nodes.length; j++) {
+          var n = nodes[j];
+          if (keepPlayer && (n.id === 'rcPlayer' || (n.querySelector && n.querySelector('#rcPlayer, iframe[name="Player"]')))) continue;
+          try {
+            if (n.tagName === 'IFRAME') n.src = 'about:blank';
+            var subIfs = n.querySelectorAll ? n.querySelectorAll('iframe') : [];
+            for (var k = 0; k < subIfs.length; k++) {
+              try { subIfs[k].src = 'about:blank'; } catch (eS) {}
+            }
+            if (n.parentNode) n.parentNode.removeChild(n);
+          } catch (eRm) {}
+        }
+      }
+      if (keepPlayer) {
+        var allIfs = document.querySelectorAll('iframe');
+        for (var fi = 0; fi < allIfs.length; fi++) {
+          var f = allIfs[fi];
+          if (f.id === 'rcPlayer' || f.name === 'Player') continue;
+          try { f.src = 'about:blank'; if (f.parentNode) f.parentNode.removeChild(f); } catch (eF) {}
+        }
+      }
+    } catch (e) {}
+  }
+
+  if (curLow.indexOf('lista-de-episodios') !== -1) {
+    setTimeout(function() { cleanPageMemory(false); }, 150);
+  }
+
+  function isSeriesOrWebOnly(vSrc, antigo, iframeSrc, pageUrl) {
+    var lowPage = String(pageUrl || location.href || '').toLowerCase();
+    var lowIf = String(iframeSrc || '').toLowerCase();
+    var lowV = String(vSrc || '').toLowerCase();
+    if (lowIf.indexOf('/x/v/') !== -1 || lowIf.indexOf('/x/p/') !== -1) return true;
+    if (lowV.indexOf('pages.dev') !== -1 || lowV.indexOf('/x/s/') !== -1 || lowV.indexOf('/x/v/') !== -1) return true;
+    if (/episodio|epis%c3%b3dio|temporada|capitulo|cap-?\d|ep-?\d|s\d+e\d+|\d+x\d+/i.test(lowPage)) return true;
+    if (!antigo && !lowV) return true;
+    return false;
   }
 
   window.AndroidCompat = {
@@ -163,6 +216,21 @@
       postNative({ type: 'fetchCatalog', rowId: String(rowId || ''), primary: String(primary || ''), fallback: String(fallback || '') });
     },
     launchCompatPlayer: function(vSrc, antigo, iframeSrc, pageUrl, title) {
+      cleanPageMemory(true);
+      var hasSafeNative = !!(window.__rcTpkNativeVersion && window.__rcTpkNativeVersion >= 104);
+      var useWebFsDirectly = !hasSafeNative || isSeriesOrWebOnly(vSrc, antigo, iframeSrc, pageUrl);
+      if (useWebFsDirectly) {
+        try {
+          if (window.__rcTvNav && window.__rcTvNav.onCompatAttemptFailed) {
+            window.__rcTvNav.onCompatAttemptFailed('webview_fs');
+          }
+        } catch (eFail) {}
+        if (window.__rcTpkActivateWebViewFullscreen) {
+          window.__rcTpkActivateWebViewFullscreen();
+        }
+        postNative({ type: 'homeReady' });
+        return;
+      }
       postNative({
         type: 'launchPlayer',
         vSrc: String(vSrc || ''),
@@ -175,7 +243,9 @@
     onStremioHomeReady: function() {
       postNative({ type: 'homeReady' });
     },
-    releaseHomeResources: function() {},
+    releaseHomeResources: function() {
+      postNative({ type: 'freeMemory' });
+    },
     beginMediaTransition: function(title) {
       postNative({ type: 'mediaTransition', title: String(title || '') });
     },
@@ -291,7 +361,7 @@
       fr.style.setProperty('height', '100vh', 'important');
       fr.style.setProperty('max-width', 'none', 'important');
       fr.style.setProperty('max-height', 'none', 'important');
-      fr.style.setProperty('z-index', '2147483647', 'important');
+      fr.style.setProperty('z-index', '2147483645', 'important');
       fr.style.setProperty('visibility', 'visible', 'important');
       fr.style.setProperty('background', '#000', 'important');
     } catch (e) {}
@@ -335,6 +405,7 @@
     window.__rcTpkExiting = false;
     __rcTriedMutedPlay = false;
     __rcLastGateClickAt = 0;
+    cleanPageMemory(true);
     var okNow = applyWebViewFullscreenNow();
     if (okNow === true) {
       hideFsLoader();
@@ -354,8 +425,8 @@
       var res = applyWebViewFullscreenNow();
       if (res === 'cross_origin') crossOriginTicks++;
       // Never block user behind 'Carregando vídeo...' for long:
-      // cross-origin iframes hide loader after ~2s (3 ticks), max total wait ~8s (12 ticks).
-      if (res === true || crossOriginTicks >= 3 || ticks >= 12) {
+      // cross-origin iframes hide loader after ~2s (3 ticks), max total wait ~7s (10 ticks).
+      if (res === true || crossOriginTicks >= 3 || ticks >= 10) {
         hideFsLoader();
         clearInterval(window.__rcTpkFsTimer);
         window.__rcTpkFsTimer = 0;
@@ -410,6 +481,7 @@
     if (inFs) {
       var v = findInnerVideo();
       if (key === 'enter' || key === 'playpause') {
+        hideFsLoader();
         if (v) {
           if (v.paused) { try { v.muted = false; v.play(); } catch (e) {} }
           else { try { v.pause(); } catch (e) {} }
@@ -424,28 +496,43 @@
         return;
       }
       if (key === 'right' || key === 'fastforward') {
-        if (v && isFinite(v.currentTime)) {
-          var dur = isFinite(v.duration) ? v.duration : (v.currentTime + 60);
-          try { v.currentTime = Math.min(dur - 1, v.currentTime + 10); } catch (e) {}
-        }
+        if (v && isFinite(v.currentTime)) { try { v.currentTime = Math.min((v.duration || 99999), v.currentTime + 10); } catch (e) {} }
         return;
       }
       if (key === 'back') {
         window.__rcTpkTeardownAndBack('');
         return;
       }
+      return;
     }
 
-    if (key === 'up' || key === 'down' || key === 'left' || key === 'right') {
-      if (window.__rcTvNav && window.__rcTvNav.move) window.__rcTvNav.move(key);
-    } else if (key === 'enter') {
-      if (window.__rcTvNav && window.__rcTvNav.activate) window.__rcTvNav.activate();
-    } else if (key === 'playpause') {
-      if (window.__rcTvNav && window.__rcTvNav.togglePlayPause) window.__rcTvNav.togglePlayPause();
-    } else if (key === 'back') {
-      if (window.__rcStremioCloseModal && window.__rcStremioCloseModal()) return;
-      if (window.__rcTvNav && window.__rcTvNav.closeOverlay && window.__rcTvNav.closeOverlay()) return;
-      window.__rcTpkTeardownAndBack('');
+    if (key === 'back') {
+      try {
+        if (window.__rcTvNav && window.__rcTvNav.handleBack && window.__rcTvNav.handleBack() === 'handled') {
+          return;
+        }
+      } catch (eB) {}
+      if (fr) {
+        window.__rcTpkTeardownAndBack('');
+      } else {
+        postNative({ type: 'goBack' });
+      }
+      return;
+    }
+
+    if (window.__rcTvNav) {
+      if (key === 'up' || key === 'down' || key === 'left' || key === 'right') {
+        if (window.__rcTvNav.move) window.__rcTvNav.move(key);
+        return;
+      }
+      if (key === 'enter') {
+        if (window.__rcTvNav.activate) window.__rcTvNav.activate();
+        return;
+      }
+      if (key === 'playpause') {
+        if (window.__rcTvNav.togglePlayPause) window.__rcTvNav.togglePlayPause();
+        return;
+      }
     }
   };
 })();

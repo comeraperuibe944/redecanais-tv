@@ -25,6 +25,7 @@ namespace RedeCanaisTV
         private Tizen.NUI.Timer _bootTimer;
         private Tizen.NUI.Timer _curtainSafetyTimer;
         private Tizen.NUI.Timer _navDelayTimer;
+        private Tizen.NUI.Timer _playerStartTimer;
 
         private WebView _webView;
         // Pin native callback delegate so GC never frees the native function pointer
@@ -38,6 +39,7 @@ namespace RedeCanaisTV
         private string _lastInjectedUrl = "";
         private string _currentUrl = "";
         private string _lastSeriesListUrl = "";
+        private int _launchSeq;
 
         protected override void OnCreate()
         {
@@ -222,6 +224,15 @@ namespace RedeCanaisTV
 
                 try
                 {
+                    if (_webView.Context != null)
+                    {
+                        _webView.Context.CacheModel = WebContext.CacheModelType.DocumentViewer;
+                    }
+                }
+                catch { }
+
+                try
+                {
                     if (_webView.CookieManager != null && !string.IsNullOrEmpty(_dataDir))
                     {
                         _webView.CookieManager.CookieAcceptPolicy = WebCookieManager.CookieAcceptPolicyType.Always;
@@ -320,11 +331,27 @@ namespace RedeCanaisTV
         private static bool IsSeriesEpisodeUrl(string url)
         {
             if (string.IsNullOrEmpty(url)) return false;
-            return Regex.IsMatch(url, "episodio|epis%c3%b3dio|temporada|capitulo|ep-?\\d|s\\d+e\\d+", RegexOptions.IgnoreCase);
+            return Regex.IsMatch(url, "episodio|epis%c3%b3dio|temporada|capitulo|cap-?\\d|ep-?\\d|s\\d+e\\d+|\\d+x\\d+", RegexOptions.IgnoreCase);
+        }
+
+        private void FreeWebViewMemory()
+        {
+            try { _webView?.ClearAllTilesResources(); } catch { }
+            try { _webView?.Context?.FreeUnusedMemory(); } catch { }
+        }
+
+        private void CancelPendingPlayerLaunch()
+        {
+            _launchSeq++;
+            try { _playerStartTimer?.Stop(); _playerStartTimer?.Dispose(); } catch { }
+            _playerStartTimer = null;
+            try { _nativePlayer?.CancelSilent(); } catch { }
         }
 
         private void OnPageLoadStarted(object sender, WebViewPageLoadEventArgs e)
         {
+            CancelPendingPlayerLaunch();
+            FreeWebViewMemory();
             _lastInjectedUrl = "";
             var u = e?.PageUrl ?? "";
             if (!string.IsNullOrEmpty(u) && u != "about:blank")
@@ -406,6 +433,7 @@ namespace RedeCanaisTV
                 SafeEval(BridgeShim.BuildInjectCssJs(css));
             }
 
+            SafeEval("window.__rcTpkNativeVersion=104;");
             var otaBridgeJs = _ota.ReadBridgeJs();
             if (!string.IsNullOrEmpty(otaBridgeJs) &&
                 otaBridgeJs.IndexOf("__rcTpkHandleKey", StringComparison.Ordinal) >= 0)
@@ -431,6 +459,10 @@ namespace RedeCanaisTV
             if (type == "homeReady")
             {
                 PostUi(() => ScheduleCurtainHide(120));
+            }
+            else if (type == "freeMemory")
+            {
+                PostUi(FreeWebViewMemory);
             }
             else if (type == "scrollBy")
             {
@@ -467,7 +499,11 @@ namespace RedeCanaisTV
             }
             else if (type == "mediaTransition")
             {
-                PostUi(() => ShowBootCurtain("Abrindo título...", 10000));
+                PostUi(() =>
+                {
+                    FreeWebViewMemory();
+                    ShowBootCurtain("Abrindo título...", 10000);
+                });
             }
             else if (type == "launchPlayer")
             {
@@ -477,10 +513,14 @@ namespace RedeCanaisTV
                 string pageUrl = ExtractJsonString(message, "pageUrl");
                 string title = ExtractJsonString(message, "title");
 
-                Task.Run(async () =>
+                PostUi(() =>
                 {
-                    string directUrl = await _ota.ResolveDirectMediaFromAntigoAsync(vSrc, antigo, iframeSrc, pageUrl);
-                    PostUi(() => StartResolvedPlayerAsync(directUrl, pageUrl, title));
+                    int seq = ++_launchSeq;
+                    Task.Run(async () =>
+                    {
+                        string directUrl = await _ota.ResolveDirectMediaFromAntigoAsync(vSrc, antigo, iframeSrc, pageUrl);
+                        PostUi(() => StartResolvedPlayerOnUi(seq, directUrl, pageUrl, title));
+                    });
                 });
             }
             else if (type == "navigateSafe")
@@ -494,35 +534,59 @@ namespace RedeCanaisTV
             }
         }
 
-        private async void StartResolvedPlayerAsync(string directUrl, string pageUrl, string title)
+        private void ActivateWebViewFullscreenOnUi()
         {
-            if (!string.IsNullOrEmpty(directUrl))
-            {
-                try
-                {
-                    HideBootOverlay();
-                    EnsureNativePlayer();
-                    _window.BackgroundColor = TransparentBg;
-                    _webView?.Hide();
-                    bool started = await _nativePlayer.StartAsync(directUrl, pageUrl, title, 0);
-                    if (started) return;
-                    _window.BackgroundColor = BgColor;
-                    _webView?.Show();
-                }
-                catch
-                {
-                    try { _window.BackgroundColor = BgColor; } catch { }
-                    try { _webView?.Show(); } catch { }
-                }
-            }
-
-            // Same-origin WebView player with automatic fullscreen (Series /x/v/ & Live TV)
+            try { _window.BackgroundColor = BgColor; } catch { }
+            try { _webView?.Show(); } catch { }
             HideBootOverlay();
             SafeEval(
                 "try{" +
                 "if(window.__rcTvNav&&window.__rcTvNav.onCompatAttemptFailed){window.__rcTvNav.onCompatAttemptFailed('webview_fs');}" +
                 "if(window.__rcTpkActivateWebViewFullscreen){window.__rcTpkActivateWebViewFullscreen();}" +
                 "}catch(e){}");
+        }
+
+        private void StartResolvedPlayerOnUi(int seq, string directUrl, string pageUrl, string title)
+        {
+            if (seq != _launchSeq) return;
+
+            if (string.IsNullOrEmpty(directUrl))
+            {
+                ActivateWebViewFullscreenOnUi();
+                return;
+            }
+
+            // First unload WebView <video> so Chromium releases the TV's single HW decoder before Tizen.Multimedia.Player opens it
+            SafeEval("try{if(window.__rcTvNav&&window.__rcTvNav.stopWebPlayer){window.__rcTvNav.stopWebPlayer();}}catch(e){}");
+            FreeWebViewMemory();
+
+            try { _playerStartTimer?.Stop(); _playerStartTimer?.Dispose(); } catch { }
+            _playerStartTimer = new Tizen.NUI.Timer(180);
+            _playerStartTimer.Tick += (s, e) =>
+            {
+                if (seq != _launchSeq) return false;
+                try
+                {
+                    HideBootOverlay();
+                    EnsureNativePlayer();
+                    _window.BackgroundColor = TransparentBg;
+                    _webView?.Hide();
+                    _nativePlayer.Start(directUrl, pageUrl, title, 0, started =>
+                    {
+                        if (seq != _launchSeq) return;
+                        if (!started)
+                        {
+                            ActivateWebViewFullscreenOnUi();
+                        }
+                    });
+                }
+                catch
+                {
+                    ActivateWebViewFullscreenOnUi();
+                }
+                return false;
+            };
+            _playerStartTimer.Start();
         }
 
         private void NavigateAfterWatchClosed()
@@ -532,6 +596,8 @@ namespace RedeCanaisTV
 
         private void NavigateBackSafely(string explicitTarget)
         {
+            CancelPendingPlayerLaunch();
+            FreeWebViewMemory();
             string target = explicitTarget;
             if (string.IsNullOrEmpty(target))
             {
@@ -669,7 +735,8 @@ namespace RedeCanaisTV
             try { _uiPumpTimer?.Stop(); _uiPumpTimer?.Dispose(); } catch { }
             try { _curtainSafetyTimer?.Stop(); _curtainSafetyTimer?.Dispose(); } catch { }
             try { _navDelayTimer?.Stop(); _navDelayTimer?.Dispose(); } catch { }
-            try { _nativePlayer?.Close(false); } catch { }
+            try { _playerStartTimer?.Stop(); _playerStartTimer?.Dispose(); } catch { }
+            try { _nativePlayer?.CancelSilent(); } catch { }
             base.OnTerminate();
         }
 

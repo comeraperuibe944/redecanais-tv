@@ -1,4 +1,5 @@
 using System;
+using System.Threading;
 using System.Threading.Tasks;
 using Tizen.Multimedia;
 using Tizen.NUI;
@@ -32,6 +33,7 @@ namespace RedeCanaisTV
         private bool _isVisible;
         private bool _isPaused;
         private int _durationMs;
+        private int _sessionId;
 
         public bool IsVisible => _isVisible;
 
@@ -63,52 +65,52 @@ namespace RedeCanaisTV
 
             _topBar = new View
             {
-                Size2D = new Size2D(w, 110),
+                Size2D = new Size2D(w, 120),
                 Position2D = new Position2D(0, 0),
-                BackgroundColor = new Color(0.05f, 0.05f, 0.1f, 0.78f)
+                BackgroundColor = new Color(0.05f, 0.05f, 0.1f, 0.80f)
             };
             _titleLabel = new TextLabel
             {
                 Text = "RedeCanais TV",
-                PointSize = 24f,
+                PointSize = 30f,
                 TextColor = Color.White,
                 Position2D = new Position2D(48, 28),
-                Size2D = new Size2D(w - 96, 54)
+                Size2D = new Size2D(w - 96, 64)
             };
             _topBar.Add(_titleLabel);
 
             _bottomBar = new View
             {
-                Size2D = new Size2D(w, 150),
-                Position2D = new Position2D(0, h - 150),
-                BackgroundColor = new Color(0.05f, 0.05f, 0.1f, 0.82f)
+                Size2D = new Size2D(w, 168),
+                Position2D = new Position2D(0, h - 168),
+                BackgroundColor = new Color(0.05f, 0.05f, 0.1f, 0.84f)
             };
             _statusLabel = new TextLabel
             {
                 Text = "OK Play/Pause  •  ◀ ▶ -/+10s  •  Voltar Sair",
-                PointSize = 18f,
+                PointSize = 22f,
                 TextColor = new Color(0.75f, 0.75f, 0.88f, 1f),
-                Position2D = new Position2D(48, 18),
-                Size2D = new Size2D(w - 420, 36)
+                Position2D = new Position2D(48, 20),
+                Size2D = new Size2D(w - 460, 44)
             };
             _timeLabel = new TextLabel
             {
                 Text = "00:00 / 00:00",
-                PointSize = 20f,
+                PointSize = 24f,
                 TextColor = Color.White,
                 HorizontalAlignment = HorizontalAlignment.End,
-                Position2D = new Position2D(w - 360, 18),
-                Size2D = new Size2D(312, 36)
+                Position2D = new Position2D(w - 400, 20),
+                Size2D = new Size2D(352, 44)
             };
             _progressTrack = new View
             {
-                Size2D = new Size2D(w - 96, 12),
-                Position2D = new Position2D(48, 76),
+                Size2D = new Size2D(w - 96, 14),
+                Position2D = new Position2D(48, 88),
                 BackgroundColor = new Color(1f, 1f, 1f, 0.25f)
             };
             _progressFill = new View
             {
-                Size2D = new Size2D(0, 12),
+                Size2D = new Size2D(0, 14),
                 Position2D = new Position2D(0, 0),
                 BackgroundColor = new Color(0.48f, 0.36f, 0.96f, 1f)
             };
@@ -123,8 +125,13 @@ namespace RedeCanaisTV
             _window.Add(_hudRoot);
         }
 
-        public async Task<bool> StartAsync(string mediaUrl, string pageUrl, string title, int resumeMs)
+        /// <summary>
+        /// Must be called on the NUI main thread. Runs PrepareAsync on a worker thread and marshals
+        /// EVERY NUI/Timer/callback mutation back to the NUI main thread via _postUi.
+        /// </summary>
+        public void Start(string mediaUrl, string pageUrl, string title, int resumeMs, Action<bool> onStarted)
         {
+            int session = Interlocked.Increment(ref _sessionId);
             StopInternal(false);
 
             _currentPageUrl = pageUrl ?? "";
@@ -132,48 +139,99 @@ namespace RedeCanaisTV
             _isPaused = false;
             _durationMs = 0;
 
+            Player localPlayer = null;
             try
             {
-                _player = new Player();
-                _player.UserAgent = "Mozilla/5.0 (SMART-TV; LINUX; Tizen 6.5) AppleWebKit/537.36 (KHTML, like Gecko) 85.0.4183.93/6.5 TV Safari/537.36";
-                _player.Display = new Display(_window);
-                _player.SetSource(new MediaUriSource(mediaUrl));
-                _player.PlaybackCompleted += OnPlaybackCompleted;
-                _player.ErrorOccurred += OnErrorOccurred;
+                localPlayer = new Player();
+                localPlayer.UserAgent = "Mozilla/5.0 (SMART-TV; LINUX; Tizen 6.5) AppleWebKit/537.36 (KHTML, like Gecko) 85.0.4183.93/6.5 TV Safari/537.36";
+                localPlayer.Display = new Display(_window);
+                localPlayer.SetSource(new MediaUriSource(mediaUrl));
+                localPlayer.PlaybackCompleted += OnPlaybackCompleted;
+                localPlayer.ErrorOccurred += OnErrorOccurred;
+                _player = localPlayer;
 
                 _isVisible = true;
                 _titleLabel.Text = _currentTitle;
                 _statusLabel.Text = "Carregando vídeo...";
                 _timeLabel.Text = "00:00 / 00:00";
-                _progressFill.Size2D = new Size2D(0, 12);
+                _progressFill.Size2D = new Size2D(0, 14);
                 _hudRoot.Show();
                 _hudRoot.RaiseToTop();
                 ShowHudTemporary();
-
-                using (var cts = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(10)))
-                {
-                    await _player.PrepareAsync(cts.Token);
-                }
-
-                try { _durationMs = _player.StreamInfo.GetDuration(); }
-                catch { _durationMs = 0; }
-
-                if (resumeMs > 5000 && _durationMs > 30000 && resumeMs < _durationMs - 5000)
-                {
-                    try { await _player.SetPlayPositionAsync(resumeMs, false); } catch { }
-                }
-
-                _player.Start();
-                _statusLabel.Text = "OK Play/Pause  •  ◀ ▶ -/+10s  •  Voltar Sair";
-                StartProgressTimer();
-                ShowHudTemporary();
-                return true;
             }
             catch
             {
+                SafeDisposePlayer(localPlayer);
+                _player = null;
                 StopInternal(true);
-                return false;
+                onStarted?.Invoke(false);
+                return;
             }
+
+            Task.Run(async () =>
+            {
+                bool ok = false;
+                int dur = 0;
+                try
+                {
+                    using (var cts = new CancellationTokenSource(TimeSpan.FromSeconds(8)))
+                    {
+                        await localPlayer.PrepareAsync(cts.Token).ConfigureAwait(false);
+                    }
+
+                    if (Volatile.Read(ref _sessionId) != session)
+                    {
+                        SafeDisposePlayer(localPlayer);
+                        return;
+                    }
+
+                    try { dur = localPlayer.StreamInfo.GetDuration(); }
+                    catch { dur = 0; }
+
+                    if (resumeMs > 5000 && dur > 30000 && resumeMs < dur - 5000)
+                    {
+                        try { await localPlayer.SetPlayPositionAsync(resumeMs, false).ConfigureAwait(false); }
+                        catch { }
+                    }
+
+                    ok = Volatile.Read(ref _sessionId) == session;
+                }
+                catch
+                {
+                    ok = false;
+                }
+
+                _postUi?.Invoke(() =>
+                {
+                    if (Volatile.Read(ref _sessionId) != session || !_isVisible || !ReferenceEquals(_player, localPlayer))
+                    {
+                        SafeDisposePlayer(localPlayer);
+                        return;
+                    }
+
+                    if (!ok)
+                    {
+                        StopInternal(true);
+                        onStarted?.Invoke(false);
+                        return;
+                    }
+
+                    try
+                    {
+                        _durationMs = dur;
+                        _player.Start();
+                        _statusLabel.Text = "OK Play/Pause  •  ◀ ▶ -/+10s  •  Voltar Sair";
+                        StartProgressTimer();
+                        ShowHudTemporary();
+                        onStarted?.Invoke(true);
+                    }
+                    catch
+                    {
+                        StopInternal(true);
+                        onStarted?.Invoke(false);
+                    }
+                });
+            });
         }
 
         public bool HandleKey(string keyName)
@@ -227,26 +285,58 @@ namespace RedeCanaisTV
             return true;
         }
 
-        private async void SeekByMs(int deltaMs)
+        private void SeekByMs(int deltaMs)
         {
-            if (_player == null) return;
+            var localPlayer = _player;
+            if (localPlayer == null) return;
+            int session = Volatile.Read(ref _sessionId);
+            int dur = _durationMs;
+            int target;
             try
             {
-                int cur = _player.GetPlayPosition();
-                int target = Math.Max(0, cur + deltaMs);
-                if (_durationMs > 0) target = Math.Min(_durationMs - 1000, target);
-                await _player.SetPlayPositionAsync(target, false);
-                UpdateHudTime(target, _durationMs);
+                int cur = localPlayer.GetPlayPosition();
+                target = Math.Max(0, cur + deltaMs);
+                if (dur > 0) target = Math.Min(dur - 1000, target);
             }
-            catch { }
+            catch
+            {
+                return;
+            }
+
+            Task.Run(async () =>
+            {
+                try
+                {
+                    await localPlayer.SetPlayPositionAsync(target, false).ConfigureAwait(false);
+                    _postUi?.Invoke(() =>
+                    {
+                        if (Volatile.Read(ref _sessionId) == session && _isVisible)
+                        {
+                            UpdateHudTime(target, dur);
+                        }
+                    });
+                }
+                catch { }
+            });
         }
 
         public void Close(bool completed)
         {
-            if (!_isVisible) return;
+            Interlocked.Increment(ref _sessionId);
+            if (!_isVisible)
+            {
+                StopInternal(true);
+                return;
+            }
             ReportCurrentProgress();
             StopInternal(true);
             _onClosed?.Invoke(completed);
+        }
+
+        public void CancelSilent()
+        {
+            Interlocked.Increment(ref _sessionId);
+            StopInternal(true);
         }
 
         private void StopInternal(bool hideHud)
@@ -257,30 +347,34 @@ namespace RedeCanaisTV
             try { _progressTimer?.Stop(); _progressTimer?.Dispose(); } catch { }
             _progressTimer = null;
 
-            if (_player != null)
-            {
-                try
-                {
-                    _player.PlaybackCompleted -= OnPlaybackCompleted;
-                    _player.ErrorOccurred -= OnErrorOccurred;
-                    if (_player.State == PlayerState.Playing || _player.State == PlayerState.Paused)
-                    {
-                        _player.Stop();
-                    }
-                    if (_player.State == PlayerState.Ready)
-                    {
-                        _player.Unprepare();
-                    }
-                    _player.Dispose();
-                }
-                catch { }
-                _player = null;
-            }
+            var p = _player;
+            _player = null;
+            SafeDisposePlayer(p);
 
             if (hideHud)
             {
                 try { _hudRoot?.Hide(); } catch { }
             }
+        }
+
+        private void SafeDisposePlayer(Player p)
+        {
+            if (p == null) return;
+            try
+            {
+                p.PlaybackCompleted -= OnPlaybackCompleted;
+                p.ErrorOccurred -= OnErrorOccurred;
+                if (p.State == PlayerState.Playing || p.State == PlayerState.Paused)
+                {
+                    p.Stop();
+                }
+                if (p.State == PlayerState.Ready)
+                {
+                    p.Unprepare();
+                }
+                p.Dispose();
+            }
+            catch { }
         }
 
         private void ShowHudTemporary()
@@ -347,7 +441,7 @@ namespace RedeCanaisTV
             {
                 int trackW = _progressTrack.Size2D.Width > 0 ? _progressTrack.Size2D.Width : 1808;
                 int w = (int)Math.Round(trackW * Math.Min(1.0, Math.Max(0.0, (double)posMs / durMs)));
-                _progressFill.Size2D = new Size2D(w, 12);
+                _progressFill.Size2D = new Size2D(w, 14);
             }
         }
 

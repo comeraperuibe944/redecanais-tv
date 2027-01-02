@@ -303,16 +303,23 @@ namespace RedeCanaisTV
         /// </summary>
         public async Task<string> ResolveDirectMediaFromAntigoAsync(string directSrc, string antigoUrl, string iframeSrc, string pageUrl)
         {
-            if (IsPlayableDirectUrl(directSrc)) return directSrc;
-
-            // Fast-path: series episodes using /x/v/ never have a direct MP4 in server.php (var SRC = "")
             string lowPage = (pageUrl ?? "").ToLowerInvariant();
             string lowIframe = (iframeSrc ?? "").ToLowerInvariant();
-            bool isSeriesEp = Regex.IsMatch(lowPage, "episodio|epis%c3%b3dio|temporada|capitulo|ep-?\\d|s\\d+e\\d+");
-            if (isSeriesEp && lowIframe.IndexOf("/x/v/", StringComparison.Ordinal) >= 0)
+            string lowDirect = (directSrc ?? "").ToLowerInvariant();
+
+            // Fast-path: series episodes, /x/v/, /x/p/, and tokenized pages.dev streams must play in WebView fullscreen
+            // (Tizen.Multimedia.Player lacks Referer/session cookies and would contend with Chromium's HW decoder).
+            bool isWebOnly =
+                lowIframe.IndexOf("/x/v/", StringComparison.Ordinal) >= 0 ||
+                lowIframe.IndexOf("/x/p/", StringComparison.Ordinal) >= 0 ||
+                lowDirect.IndexOf("pages.dev", StringComparison.Ordinal) >= 0 ||
+                Regex.IsMatch(lowPage, "episodio|epis%c3%b3dio|temporada|capitulo|cap-?\\d|ep-?\\d|s\\d+e\\d+|\\d+x\\d+");
+            if (isWebOnly)
             {
                 return "";
             }
+
+            if (IsPlayableDirectUrl(directSrc)) return directSrc;
 
             if (string.IsNullOrEmpty(antigoUrl)) return "";
 
