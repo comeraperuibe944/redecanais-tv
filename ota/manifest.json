@@ -1,9 +1,9 @@
 {
-  "webVersion": 30,
+  "webVersion": 40,
   "configSha256": "46738a621fcc556cff394d4a561065ffd86a15eecf192d9a8cbd7ddb31fdb5d1",
   "cssSha256": "7a851a0ca830a795a001606578d44e0ec7556fb0e7ee80afc6c9c79d0b36c419",
   "jsSha256": "32fd0d5fa6be1408bfaf45c4ad1db1a9dd8fb3e609153129443725db42d5ae1f",
-  "dexVersion": 33,
+  "dexVersion": 40,
   "dexSha256": "f64cb7c796aa2f20fd2ec514966476b674a426f37705f37cddc779c00e910299",
   "dexSig": "sVqOQG6NuehG8WsOQ9dJAZyEeYotV7VozlcXPYR58U85jMErGaryh1MNi8MsoB3jZYA0tBgrYCkBg3wUDo+5hXTltkMGsx7qeSXUZ9NjroUYxD+GuAdM298VjcPxJ5CUTaeK1/S/uRleP0CV50sS2xIZeGMtlpiC+hifsiG/ZEAhAW6C3qllR+Gv0qaQeSx4FAP2wDFXQBc7Pu+Lss+LfdXxOIRHD1Vv0ZfQzWaTnh5UbJRRUz5kBykUKmTOy5BZBJKnjrysg+N+MrX5x08WXRpkGcYQ4IjnHnAwoP/knSlYXbq6HwvA/nzwR2K05uLIWyqAb0t+xNQ0rmxyE77Sbw==",
   "minShellVersion": 1,
