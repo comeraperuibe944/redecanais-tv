@@ -3954,7 +3954,7 @@
     var mirrors = [primaryOrig];
     if (location.protocol === 'file:') {
       var altOrig = (primaryOrig.indexOf('radar-do-litoral.pages.dev') !== -1)
-        ? 'https://www.redecanais.ng'
+        ? 'https://www.redecanais.am'
         : 'https://radar-do-litoral.pages.dev';
       if (mirrors.indexOf(altOrig) === -1) mirrors.push(altOrig);
     }
@@ -4246,7 +4246,7 @@
         key: 'mirrorMode',
         label: 'Servidor do RedeCanais',
         desc: 'Escolhe o espelho principal usado para buscar filmes, s\u00e9ries e TV',
-        val: (rcOrigin().indexOf('redecanais.ng') !== -1) ? 'RedeCanais.ng' : 'R\u00e1pido (Autom\u00e1tico)'
+        val: (rcOrigin().indexOf('radar-do-litoral.pages.dev') !== -1) ? 'Radar (Espelho)' : 'RedeCanais.am'
       } : {
         key: 'defaultHome',
         label: 'Tela Inicial Padr\u00e3o',
@@ -4341,9 +4341,9 @@
       stSaveSettings();
       stApplySettings();
     } else if (key === 'mirrorMode') {
-      var useNg = (rcOrigin().indexOf('redecanais.ng') === -1);
-      window.__rcTizenOrigin = useNg ? 'https://www.redecanais.ng' : 'https://radar-do-litoral.pages.dev';
-      try { localStorage.setItem('rc_tz_mirror_pref', useNg ? 'ng' : 'auto'); } catch (eMp) {}
+      var useRadar = (rcOrigin().indexOf('radar-do-litoral.pages.dev') === -1);
+      window.__rcTizenOrigin = useRadar ? 'https://radar-do-litoral.pages.dev' : 'https://www.redecanais.am';
+      try { localStorage.setItem('rc_tz_mirror_pref', useRadar ? 'radar' : 'am'); } catch (eMp) {}
     } else if (key === 'defaultHome') {
       stSettings.defaultHome = (stSettings.defaultHome === 'classic') ? 'stremio' : 'classic';
       stSaveSettings();
@@ -4909,13 +4909,13 @@
   if (window.__rcTzAppInstalled) return;
   window.__rcTzAppInstalled = true;
 
-  var TZ_OTA_VER = 40;
+  var TZ_OTA_VER = 41;
   window.__rcTizenOtaVersion = TZ_OTA_VER;
-  var TZ_PRIMARY_ORIGIN = 'https://radar-do-litoral.pages.dev';
-  var TZ_FALLBACK_ORIGIN = 'https://www.redecanais.ng';
+  var TZ_PRIMARY_ORIGIN = 'https://www.redecanais.am';
+  var TZ_FALLBACK_ORIGIN = 'https://radar-do-litoral.pages.dev';
   var TZ_DEFAULT_ORIGIN = TZ_PRIMARY_ORIGIN;
   var TZ_DEAD_HOSTS = [
-    'redecanais.ge', 'redecanais.bi', 'redecanais.to', 'redecanais.la',
+    'redecanais.ng', 'redecanais.ge', 'redecanais.bi', 'redecanais.to', 'redecanais.la',
     'redecanais.gs', 'redecanais.ps', 'redecanais.ee', 'redecanais.cz',
     'redecanais.vg', 'redecanais.bz', 'redecanais.fi'
   ];
@@ -4939,6 +4939,17 @@
     return s;
   }
 
+  function tzRebaseToBrowserOrigin(url) {
+    var s = tzRebaseIfDead(url);
+    if (!s) return TZ_PRIMARY_ORIGIN;
+    var low = s.toLowerCase();
+    if (low.indexOf('radar-do-litoral.pages.dev') !== -1) {
+      var m = s.match(/^https?:\/\/[^\/]+(\/.*)?$/i);
+      return TZ_PRIMARY_ORIGIN + (m && m[1] ? m[1] : '/');
+    }
+    return s;
+  }
+
   function tzSwapMirror(url) {
     var s = String(url || '').trim();
     if (!s) return '';
@@ -4947,10 +4958,10 @@
     var host = m[1].toLowerCase();
     var path = m[2] || '/';
     if (host.indexOf('radar-do-litoral.pages.dev') !== -1) {
-      return TZ_FALLBACK_ORIGIN + path;
+      return TZ_PRIMARY_ORIGIN + path;
     }
     if (host.indexOf('redecanais.') !== -1) {
-      return TZ_PRIMARY_ORIGIN + path;
+      return TZ_FALLBACK_ORIGIN + path;
     }
     return '';
   }
@@ -4959,7 +4970,7 @@
     try {
       var s = String(url || '');
       if (s.toLowerCase().indexOf('https://radar-do-litoral.pages.dev') === 0) {
-        window.__rcTizenOrigin = TZ_PRIMARY_ORIGIN;
+        window.__rcTizenOrigin = TZ_FALLBACK_ORIGIN;
         return;
       }
       var m = s.match(/^(https?:\/\/(?:www\.)?redecanais\.[a-z0-9-]{2,15})(?:\/|$)/i);
@@ -5133,13 +5144,13 @@
     return null;
   }
 
-  // Upgrade origin to radar-do-litoral.pages.dev (unless user explicitly selected redecanais.ng),
+  // Upgrade origin to www.redecanais.am (unless user explicitly selected radar mirror),
   // register TV remote keys via OTA, enable JS vertical scrolling, disable start/end CW removal,
   // and free old catalog caches
   try {
     var mirrorPref = '';
     try { mirrorPref = localStorage.getItem('rc_tz_mirror_pref') || ''; } catch (eMp) {}
-    window.__rcTizenOrigin = (mirrorPref === 'ng') ? TZ_FALLBACK_ORIGIN : TZ_PRIMARY_ORIGIN;
+    window.__rcTizenOrigin = (mirrorPref === 'radar') ? TZ_FALLBACK_ORIGIN : TZ_PRIMARY_ORIGIN;
     if (window.tizen && window.tizen.tvinputdevice) {
       var tzKeys = ['ChannelUp', 'ChannelDown', 'MediaRewind', 'MediaFastForward', 'MediaStop', 'MediaPlay', 'MediaPause', 'MediaPlayPause', 'ColorF0Red', 'ColorF1Green', 'ColorF2Yellow', 'ColorF3Blue'];
       for (var tk = 0; tk < tzKeys.length; tk++) {
@@ -5540,7 +5551,7 @@
   }
 
   function tzOpenInBrowser(url) {
-    var safeUrl = tzRebaseIfDead(url || tzCurUrl || tzLastOpenUrl || (window.__rcTizenOrigin || TZ_DEFAULT_ORIGIN));
+    var safeUrl = tzRebaseToBrowserOrigin(url || tzCurUrl || tzLastOpenUrl || TZ_PRIMARY_ORIGIN);
     try {
       if (window.tizen && window.tizen.application && window.tizen.ApplicationControl) {
         var ctrl = new window.tizen.ApplicationControl(
@@ -5632,7 +5643,7 @@
         tzErrBtns.push({
           label: 'Abrir p\u00e1gina na tela',
           onClick: function() {
-            window.location.href = tzRebaseIfDead(targetUrl);
+            window.location.href = tzRebaseToBrowserOrigin(targetUrl);
           }
         });
         tzErrBtns.push({
@@ -8644,7 +8655,7 @@
       tzShowHud(4000);
     } else if (code === 406 && tzCurUrl) {
       ev.preventDefault();
-      window.location.href = tzRebaseIfDead(tzCurUrl);
+      window.location.href = tzRebaseToBrowserOrigin(tzCurUrl);
     } else if (code === 405) {
       ev.preventDefault();
       tzOpenInBrowser(tzCurUrl);
