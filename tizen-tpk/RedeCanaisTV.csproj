@@ -1,0 +1,15 @@
+<Project Sdk="Tizen.NET.Sdk/1.2.1">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>tizen90</TargetFramework>
+    <AssemblyName>RedeCanaisTV</AssemblyName>
+    <RootNamespace>RedeCanaisTV</RootNamespace>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <NoWarn>$(NoWarn);NU1603</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <TizenTpkUserExcludeFiles Include="obj\**" />
+  </ItemGroup>
+</Project>

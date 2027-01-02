@@ -1,0 +1,54 @@
+name: Build and Publish Tizen TPK (.NET Native)
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "tizen-tpk/**"
+      - "ota/nav.js"
+      - "ota/style.css"
+      - "ota/config.json"
+      - ".github/workflows/tizen-tpk.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-tizen-tpk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Sync latest OTA assets into TPK bundle
+        run: |
+          cp ota/nav.js tizen-tpk/res/nav.js
+          cp ota/style.css tizen-tpk/res/style.css
+          cp ota/config.json tizen-tpk/res/config.json
+
+      - name: Build Tizen .NET TPK
+        run: |
+          dotnet build tizen-tpk/RedeCanaisTV.csproj -c Release -v minimal
+          TPK=$(ls tizen-tpk/bin/Release/tizen90/*.tpk | head -n 1)
+          cp "$TPK" redecanais-tizen.tpk
+          ls -lh redecanais-tizen.tpk
+
+      - name: Upload TPK to latest GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG=$(gh release list --limit 1 --json tagName --jq '.[0].tagName')
+          if [ -z "$TAG" ]; then
+            TAG="v4.0"
+            gh release create "$TAG" redecanais-tizen.tpk --title "RedeCanais TV $TAG" --notes "Pacote nativo Tizen .NET (.tpk)"
+          else
+            gh release upload "$TAG" redecanais-tizen.tpk --clobber
+          fi
+          gh release view "$TAG" --json assets --jq '.assets[] | {name, size, url}'

@@ -3,3 +3,6 @@ build/
 *.pem
 *.apk
 *.idsig
+*.tpk
+tizen-tpk/bin/
+tizen-tpk/obj/
