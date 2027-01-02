@@ -1,7 +1,6 @@
 using System;
-using System.IO;
+using System.Collections.Concurrent;
 using System.Text.RegularExpressions;
-using System.Threading;
 using System.Threading.Tasks;
 using Tizen.Applications;
 using Tizen.NUI;
@@ -13,106 +12,235 @@ namespace RedeCanaisTV
     {
         private const string TvUserAgent = "Mozilla/5.0 (SMART-TV; LINUX; Tizen 6.5) AppleWebKit/537.36 (KHTML, like Gecko) 85.0.4183.93/6.5 TV Safari/537.36";
 
+        private static readonly Color BgColor = new Color(0.055f, 0.047f, 0.129f, 1f);
+        private static readonly Color TransparentBg = new Color(0f, 0f, 0f, 0f);
+
+        private readonly ConcurrentQueue<Action> _uiQueue = new ConcurrentQueue<Action>();
+
         private Window _window;
+        private View _bootOverlay;
+        private TextLabel _bootTitle;
+        private TextLabel _bootStatus;
+        private Tizen.NUI.Timer _uiPumpTimer;
+        private Tizen.NUI.Timer _bootTimer;
+
         private WebView _webView;
+        // Pin native callback delegate so GC never frees the native function pointer
+        private WebView.JavaScriptMessageHandler _pinnedJsHandler;
         private OtaManager _ota;
         private NativePlayerOverlay _nativePlayer;
-        private SynchronizationContext _uiCtx;
 
+        private string _dataDir = "";
         private bool _triedFallbackOrigin;
+        private bool _bootFailed;
         private string _lastInjectedUrl = "";
 
         protected override void OnCreate()
         {
             base.OnCreate();
 
-            _uiCtx = SynchronizationContext.Current ?? new SynchronizationContext();
             _window = GetDefaultWindow();
-            _window.BackgroundColor = new Color(0.055f, 0.047f, 0.129f, 1f);
+            _window.BackgroundColor = BgColor;
             _window.KeyEvent += OnWindowKeyEvent;
+            _window.Resized += OnWindowResized;
 
-            string resDir = "";
-            string dataDir = "";
-            try
-            {
-                resDir = Application.Current.DirectoryInfo.Resource;
-                dataDir = Application.Current.DirectoryInfo.Data;
-            }
-            catch { }
+            BuildBootOverlay();
 
-            _ota = new OtaManager(resDir, dataDir);
+            // Drain background callbacks safely on the NUI main loop (SynchronizationContext.Current is null in NUI!)
+            _uiPumpTimer = new Tizen.NUI.Timer(33);
+            _uiPumpTimer.Tick += OnUiPumpTick;
+            _uiPumpTimer.Start();
 
-            InitWebView(dataDir);
-            InitNativePlayer();
-
-            _webView.LoadUrl(_ota.StartUrl);
-
-            // Background OTA update check from GitHub main (applied on next page load / relaunch)
-            Task.Run(async () =>
-            {
-                await _ota.CheckAndUpdateOtaAsync();
-            });
+            // Defer WebView creation off OnCreate so Tizen dismisses the TV splash screen immediately (<50ms)
+            _bootTimer = new Tizen.NUI.Timer(120);
+            _bootTimer.Tick += OnBootTimerTick;
+            _bootTimer.Start();
         }
 
-        private void InitWebView(string dataDir)
+        private void BuildBootOverlay()
         {
-            _webView = new WebView
+            var sz = _window.Size;
+            int w = (sz != null && sz.Width > 0) ? sz.Width : 1920;
+            int h = (sz != null && sz.Height > 0) ? sz.Height : 1080;
+
+            _bootOverlay = new View
             {
-                WidthResizePolicy = ResizePolicyType.FillToParent,
-                HeightResizePolicy = ResizePolicyType.FillToParent,
-                UserAgent = TvUserAgent,
-                EnableJavaScript = true,
-                LoadImagesAutomatically = true,
-                VideoHoleEnabled = true,
-                MouseEventsEnabled = true,
-                KeyEventsEnabled = false
+                Size2D = new Size2D(w, h),
+                Position2D = new Position2D(0, 0),
+                BackgroundColor = BgColor
             };
 
-            try
+            _bootTitle = new TextLabel
             {
-                if (_webView.Settings != null)
-                {
-                    _webView.Settings.JavaScriptEnabled = true;
-                    _webView.Settings.MixedContentsAllowed = true;
-                    _webView.Settings.AutomaticImageLoadingAllowed = true;
-                    _webView.Settings.ImePanelEnabled = true;
-                    _webView.Settings.ScriptsOpenWindowsAllowed = false;
-                }
-            }
-            catch { }
+                Text = "RedeCanais TV",
+                PointSize = 36f,
+                TextColor = Color.White,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                Position2D = new Position2D(80, (h / 2) - 90),
+                Size2D = new Size2D(w - 160, 72)
+            };
 
-            try
+            _bootStatus = new TextLabel
             {
-                if (_webView.CookieManager != null && !string.IsNullOrEmpty(dataDir))
-                {
-                    _webView.CookieManager.CookieAcceptPolicy = WebCookieManager.CookieAcceptPolicyType.Always;
-                    _webView.CookieManager.SetPersistentStorage(
-                        System.IO.Path.Combine(dataDir, "cookies.db"),
-                        WebCookieManager.CookiePersistentStorageType.SqlLite);
-                }
-            }
-            catch { }
+                Text = "Iniciando motor nativo...",
+                PointSize = 20f,
+                MultiLine = true,
+                TextColor = new Color(0.68f, 0.66f, 0.85f, 1f),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Top,
+                Position2D = new Position2D(120, (h / 2) + 4),
+                Size2D = new Size2D(w - 240, 260)
+            };
 
-            try
-            {
-                _webView.Context?.RegisterHttpRequestInterceptedCallback(OnHttpRequestIntercepted);
-            }
-            catch { }
-
-            _webView.AddJavaScriptMessageHandler("rcNative", OnJsMessage);
-            _webView.PageLoadStarted += OnPageLoadStarted;
-            _webView.PageLoadFinished += OnPageLoadFinished;
-            _webView.PageLoadError += OnPageLoadError;
-            _webView.ResponsePolicyDecided += OnResponsePolicyDecided;
-
-            _window.Add(_webView);
+            _bootOverlay.Add(_bootTitle);
+            _bootOverlay.Add(_bootStatus);
+            _window.Add(_bootOverlay);
         }
 
-        private void InitNativePlayer()
+        private void SetBootStatus(string text)
         {
+            try
+            {
+                if (_bootStatus != null) _bootStatus.Text = text ?? "";
+            }
+            catch { }
+        }
+
+        private void HideBootOverlay()
+        {
+            try { _bootOverlay?.Hide(); } catch { }
+        }
+
+        private void PostUi(Action action)
+        {
+            if (action != null) _uiQueue.Enqueue(action);
+        }
+
+        private bool OnUiPumpTick(object sender, Tizen.NUI.Timer.TickEventArgs e)
+        {
+            for (int i = 0; i < 24 && _uiQueue.TryDequeue(out var action); i++)
+            {
+                try { action(); } catch { }
+            }
+            return true;
+        }
+
+        private bool OnBootTimerTick(object sender, Tizen.NUI.Timer.TickEventArgs e)
+        {
+            try { _bootTimer?.Stop(); _bootTimer?.Dispose(); } catch { }
+            _bootTimer = null;
+
+            StartAppSafe();
+            return false;
+        }
+
+        private void StartAppSafe()
+        {
+            string step = "init";
+            try
+            {
+                step = "dirs";
+                string resDir = "";
+                try
+                {
+                    resDir = Application.Current.DirectoryInfo.Resource;
+                    _dataDir = Application.Current.DirectoryInfo.Data;
+                }
+                catch { }
+
+                step = "ota";
+                SetBootStatus("Carregando configuração...");
+                _ota = new OtaManager(resDir, _dataDir);
+
+                step = "webview-new";
+                SetBootStatus("Criando WebView nativo...");
+                var sz = _window.Size;
+                int w = (sz != null && sz.Width > 0) ? sz.Width : 1920;
+                int h = (sz != null && sz.Height > 0) ? sz.Height : 1080;
+
+                _webView = new WebView();
+                _webView.Size2D = new Size2D(w, h);
+                _webView.Position2D = new Position2D(0, 0);
+                _webView.Focusable = true;
+
+                step = "webview-add";
+                _window.Add(_webView);
+                _bootOverlay?.RaiseToTop();
+
+                step = "webview-settings";
+                try { _webView.UserAgent = TvUserAgent; } catch { }
+                try { _webView.EnableJavaScript = true; } catch { }
+                try { _webView.LoadImagesAutomatically = true; } catch { }
+                try { _webView.MouseEventsEnabled = true; } catch { }
+                try { _webView.KeyEventsEnabled = false; } catch { }
+
+                try
+                {
+                    if (_webView.Settings != null)
+                    {
+                        _webView.Settings.JavaScriptEnabled = true;
+                        _webView.Settings.MixedContentsAllowed = true;
+                        _webView.Settings.AutomaticImageLoadingAllowed = true;
+                        _webView.Settings.ImePanelEnabled = true;
+                        _webView.Settings.ScriptsOpenWindowsAllowed = false;
+                    }
+                }
+                catch { }
+
+                try
+                {
+                    if (_webView.CookieManager != null && !string.IsNullOrEmpty(_dataDir))
+                    {
+                        _webView.CookieManager.CookieAcceptPolicy = WebCookieManager.CookieAcceptPolicyType.Always;
+                        _webView.CookieManager.SetPersistentStorage(
+                            System.IO.Path.Combine(_dataDir, "cookies.db"),
+                            WebCookieManager.CookiePersistentStorageType.SqlLite);
+                    }
+                }
+                catch { }
+
+                step = "webview-events";
+                _pinnedJsHandler = OnJsMessage;
+                try { _webView.AddJavaScriptMessageHandler("rcNative", _pinnedJsHandler); } catch { }
+                _webView.PageLoadStarted += OnPageLoadStarted;
+                _webView.PageLoadFinished += OnPageLoadFinished;
+                _webView.PageLoadError += OnPageLoadError;
+
+                step = "webview-load";
+                SetBootStatus("Conectando em " + _ota.StartUrl + " ...");
+                _webView.LoadUrl(_ota.StartUrl);
+
+                // Background OTA check (never blocks boot)
+                Task.Run(async () =>
+                {
+                    try { await _ota.CheckAndUpdateOtaAsync(); } catch { }
+                });
+            }
+            catch (Exception ex)
+            {
+                SetBootStatus("Erro na etapa [" + step + "]:\n" + ex.GetType().Name + ": " + ex.Message + "\n\nPressione Voltar para sair.");
+            }
+        }
+
+        private void OnWindowResized(object sender, Window.ResizedEventArgs e)
+        {
+            try
+            {
+                var sz = _window?.Size;
+                if (sz == null || sz.Width <= 0 || sz.Height <= 0) return;
+                if (_webView != null) _webView.Size2D = sz;
+                if (_bootOverlay != null) _bootOverlay.Size2D = sz;
+            }
+            catch { }
+        }
+
+        private void EnsureNativePlayer()
+        {
+            if (_nativePlayer != null) return;
             _nativePlayer = new NativePlayerOverlay(
                 _window,
-                _uiCtx,
+                PostUi,
                 (pageUrl, title, posMs, durMs) =>
                 {
                     if (_webView == null || string.IsNullOrEmpty(pageUrl)) return;
@@ -123,7 +251,8 @@ namespace RedeCanaisTV
                 },
                 completed =>
                 {
-                    _webView?.Show();
+                    try { _window.BackgroundColor = BgColor; } catch { }
+                    try { _webView?.Show(); } catch { }
                     if (completed)
                     {
                         SafeEval("try{if(window.__rcTpkNextEp&&window.__rcTpkNextEp.url){location.href=window.__rcTpkNextEp.url;}}catch(e){}");
@@ -135,48 +264,18 @@ namespace RedeCanaisTV
                 });
         }
 
-        private void OnHttpRequestIntercepted(WebHttpRequestInterceptor interceptor)
-        {
-            if (interceptor == null) return;
-            try
-            {
-                var url = interceptor.Url;
-                if (_ota != null && _ota.IsBlockedUrl(url))
-                {
-                    interceptor.SetResponseStatus(204, "No Content");
-                    interceptor.SetResponse("", "");
-                    return;
-                }
-                interceptor.Ignore();
-            }
-            catch { }
-        }
-
-        private void OnResponsePolicyDecided(object sender, WebViewResponsePolicyDecidedEventArgs e)
-        {
-            try
-            {
-                var dm = e?.ResponsePolicyDecisionMaker;
-                if (dm == null) return;
-                if (_ota != null && _ota.IsBlockedUrl(dm.Url))
-                {
-                    dm.Ignore();
-                    return;
-                }
-                dm.Use();
-            }
-            catch { }
-        }
-
         private void OnPageLoadStarted(object sender, WebViewPageLoadEventArgs e)
         {
             _lastInjectedUrl = "";
+            SetBootStatus("Carregando página...");
         }
 
         private void OnPageLoadFinished(object sender, WebViewPageLoadEventArgs e)
         {
             var url = e?.PageUrl ?? _webView?.Url ?? "";
             if (string.IsNullOrEmpty(url) || url == "about:blank") return;
+            _bootFailed = false;
+            HideBootOverlay();
             if (url == _lastInjectedUrl) return;
             _lastInjectedUrl = url;
 
@@ -185,11 +284,17 @@ namespace RedeCanaisTV
 
         private void OnPageLoadError(object sender, WebViewPageLoadErrorEventArgs e)
         {
-            if (!_triedFallbackOrigin && !string.IsNullOrEmpty(_ota.FallbackUrl))
+            if (!_triedFallbackOrigin && _ota != null && !string.IsNullOrEmpty(_ota.FallbackUrl))
             {
                 _triedFallbackOrigin = true;
-                _webView?.LoadUrl(_ota.FallbackUrl);
+                SetBootStatus("Tentando espelho reserva (" + _ota.FallbackUrl + ")...");
+                try { _webView?.LoadUrl(_ota.FallbackUrl); } catch { }
+                return;
             }
+            _bootFailed = true;
+            string desc = "";
+            try { desc = e?.PageLoadError?.Description ?? ""; } catch { }
+            SetBootStatus("Falha ao carregar RedeCanais (" + desc + ").\nPressione OK para tentar novamente ou Voltar para sair.");
         }
 
         private void InjectOverlayScripts()
@@ -217,7 +322,11 @@ namespace RedeCanaisTV
             if (string.IsNullOrWhiteSpace(message)) return;
             string type = ExtractJsonString(message, "type");
 
-            if (type == "fetchCatalog")
+            if (type == "homeReady")
+            {
+                PostUi(HideBootOverlay);
+            }
+            else if (type == "fetchCatalog")
             {
                 string rowId = ExtractJsonString(message, "rowId");
                 string primary = ExtractJsonString(message, "primary");
@@ -226,18 +335,18 @@ namespace RedeCanaisTV
                 Task.Run(async () =>
                 {
                     string jsonArr = await _ota.FetchCatalogAsync(rowId, primary, fallback);
-                    _uiCtx.Post(_ =>
+                    PostUi(() =>
                     {
                         var js = "try{if(window.__rcTvNav&&window.__rcTvNav.onCatalogData){" +
                                  "window.__rcTvNav.onCatalogData('" + BridgeShim.JsEscape(rowId) + "','" +
                                  BridgeShim.JsEscape(jsonArr) + "');}}catch(e){}";
                         SafeEval(js);
-                    }, null);
+                    });
                 });
             }
             else if (type == "clearCatalogCache")
             {
-                _ota.ClearCatalogCache();
+                _ota?.ClearCatalogCache();
             }
             else if (type == "launchPlayer")
             {
@@ -248,32 +357,43 @@ namespace RedeCanaisTV
 
                 Task.Run(async () =>
                 {
-                    // Movies expose direct MP4 in data-antigo -> play in hardware Tizen.Multimedia.Player!
-                    // Series use /x/v/ (same-origin) -> activate automatic WebView fullscreen (rc-jc) directly!
                     string directUrl = await _ota.ResolveDirectMediaFromAntigoAsync(vSrc, antigo, pageUrl);
-                    _uiCtx.Post(async _ =>
-                    {
-                        if (!string.IsNullOrEmpty(directUrl))
-                        {
-                            _webView?.Hide();
-                            bool started = await _nativePlayer.StartAsync(directUrl, pageUrl, title, 0);
-                            if (started) return;
-                            _webView?.Show();
-                        }
-
-                        // Fallback to same-origin WebView player with automatic fullscreen (Series /x/v/ & Live TV)
-                        SafeEval(
-                            "try{" +
-                            "if(window.__rcTvNav&&window.__rcTvNav.onCompatAttemptFailed){window.__rcTvNav.onCompatAttemptFailed('webview_fs');}" +
-                            "if(window.__rcTpkActivateWebViewFullscreen){window.__rcTpkActivateWebViewFullscreen();}" +
-                            "}catch(e){}");
-                    }, null);
+                    PostUi(() => StartResolvedPlayerAsync(directUrl, pageUrl, title));
                 });
             }
             else if (type == "goBack")
             {
-                _uiCtx.Post(_ => HandleBackNavigation(), null);
+                PostUi(HandleBackNavigation);
             }
+        }
+
+        private async void StartResolvedPlayerAsync(string directUrl, string pageUrl, string title)
+        {
+            if (!string.IsNullOrEmpty(directUrl))
+            {
+                try
+                {
+                    EnsureNativePlayer();
+                    _window.BackgroundColor = TransparentBg;
+                    _webView?.Hide();
+                    bool started = await _nativePlayer.StartAsync(directUrl, pageUrl, title, 0);
+                    if (started) return;
+                    _window.BackgroundColor = BgColor;
+                    _webView?.Show();
+                }
+                catch
+                {
+                    try { _window.BackgroundColor = BgColor; } catch { }
+                    try { _webView?.Show(); } catch { }
+                }
+            }
+
+            // Same-origin WebView player with automatic fullscreen (Series /x/v/ & Live TV)
+            SafeEval(
+                "try{" +
+                "if(window.__rcTvNav&&window.__rcTvNav.onCompatAttemptFailed){window.__rcTvNav.onCompatAttemptFailed('webview_fs');}" +
+                "if(window.__rcTpkActivateWebViewFullscreen){window.__rcTpkActivateWebViewFullscreen();}" +
+                "}catch(e){}");
         }
 
         private void OnWindowKeyEvent(object sender, Window.KeyEventArgs e)
@@ -285,6 +405,29 @@ namespace RedeCanaisTV
             {
                 _nativePlayer.HandleKey(name);
                 return;
+            }
+
+            if (_webView == null)
+            {
+                if (name == "XF86Back" || name == "BackSpace" || name == "Escape") Exit();
+                return;
+            }
+
+            if (_bootFailed)
+            {
+                if (name == "Return" || name == "Enter" || name == "KP_Enter" || name == "Select")
+                {
+                    _bootFailed = false;
+                    _triedFallbackOrigin = false;
+                    SetBootStatus("Reconectando em " + _ota.StartUrl + " ...");
+                    try { _webView.LoadUrl(_ota.StartUrl); } catch { }
+                    return;
+                }
+                if (name == "XF86Back" || name == "BackSpace" || name == "Escape")
+                {
+                    Exit();
+                    return;
+                }
             }
 
             string mapped = MapRemoteKey(name);
@@ -358,14 +501,18 @@ namespace RedeCanaisTV
 
         protected override void OnTerminate()
         {
+            try { _bootTimer?.Stop(); _bootTimer?.Dispose(); } catch { }
+            try { _uiPumpTimer?.Stop(); _uiPumpTimer?.Dispose(); } catch { }
             try { _nativePlayer?.Close(false); } catch { }
             base.OnTerminate();
         }
 
         public static void Main(string[] args)
         {
-            var app = new RedeCanaisApp();
-            app.Run(args);
+            using (var app = new RedeCanaisApp())
+            {
+                app.Run(args);
+            }
         }
     }
 }
