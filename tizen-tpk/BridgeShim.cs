@@ -352,6 +352,19 @@ namespace RedeCanaisTV
     } catch (e) {}
   }
 
+  function hasCrossOriginPlayerIframe(fr) {
+    try {
+      if (!fr) return false;
+      var doc = fr.contentDocument || (fr.contentWindow && fr.contentWindow.document);
+      return !doc;
+    } catch (e) {
+      return true;
+    }
+  }
+
+  var __rcLastGateClickAt = 0;
+  var __rcTriedMutedPlay = false;
+
   function applyWebViewFullscreenNow() {
     if (window.__rcTpkExiting) return false;
     var fr = document.getElementById('rcPlayer') || document.querySelector('iframe[name=""Player""]');
@@ -373,17 +386,34 @@ namespace RedeCanaisTV
     try {
       var v = findInnerVideo();
       if (v) {
-        v.muted = false;
-        if (v.paused) {
-          var p = v.play();
-          if (p && p.catch) p.catch(function(){ tryClickPlayGates(); });
-        }
-        if (v.readyState >= 2 || v.currentTime > 0) {
+        if (v.readyState >= 2 || v.currentTime > 0 || !v.paused) {
+          if (v.muted && !__rcTriedMutedPlay) { try { v.muted = false; } catch (eM) {} }
           hideFsLoader();
           return true;
         }
+        var p = v.play();
+        if (p && typeof p.catch === 'function') {
+          p.catch(function() {
+            if (!__rcTriedMutedPlay) {
+              __rcTriedMutedPlay = true;
+              try { v.muted = true; v.play(); } catch (eM2) {}
+            }
+            var now = Date.now();
+            if (now - __rcLastGateClickAt > 2500) {
+              __rcLastGateClickAt = now;
+              tryClickPlayGates();
+            }
+          });
+        }
       } else {
-        tryClickPlayGates();
+        if (hasCrossOriginPlayerIframe(fr)) {
+          return 'cross_origin';
+        }
+        var now2 = Date.now();
+        if (now2 - __rcLastGateClickAt > 2500) {
+          __rcLastGateClickAt = now2;
+          tryClickPlayGates();
+        }
       }
     } catch (eV) {}
     return false;
@@ -391,10 +421,17 @@ namespace RedeCanaisTV
 
   window.__rcTpkActivateWebViewFullscreen = function() {
     window.__rcTpkExiting = false;
+    __rcTriedMutedPlay = false;
+    __rcLastGateClickAt = 0;
     var okNow = applyWebViewFullscreenNow();
-    if (!okNow) showFsLoader('Carregando vídeo...');
+    if (okNow === true) {
+      hideFsLoader();
+      return;
+    }
+    showFsLoader('Carregando vídeo...');
     if (window.__rcTpkFsTimer) clearInterval(window.__rcTpkFsTimer);
     var ticks = 0;
+    var crossOriginTicks = 0;
     window.__rcTpkFsTimer = setInterval(function() {
       if (window.__rcTpkExiting) {
         clearInterval(window.__rcTpkFsTimer);
@@ -402,8 +439,11 @@ namespace RedeCanaisTV
         return;
       }
       ticks++;
-      var ready = applyWebViewFullscreenNow();
-      if (ready || ticks >= 50) {
+      var res = applyWebViewFullscreenNow();
+      if (res === 'cross_origin') crossOriginTicks++;
+      // Never block user behind 'Carregando vídeo...' for long:
+      // cross-origin iframes hide loader after ~2s (3 ticks), max total wait ~8s (12 ticks).
+      if (res === true || crossOriginTicks >= 3 || ticks >= 12) {
         hideFsLoader();
         clearInterval(window.__rcTpkFsTimer);
         window.__rcTpkFsTimer = 0;

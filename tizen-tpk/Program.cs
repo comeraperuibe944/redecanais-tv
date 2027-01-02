@@ -406,7 +406,16 @@ namespace RedeCanaisTV
                 SafeEval(BridgeShim.BuildInjectCssJs(css));
             }
 
-            SafeEval(BridgeShim.BuildBridgeJs(_ota.WebVersion, _ota.TvChannelUrlPatterns, BridgeShim.BuildTpkThemeCss()));
+            var otaBridgeJs = _ota.ReadBridgeJs();
+            if (!string.IsNullOrEmpty(otaBridgeJs) &&
+                otaBridgeJs.IndexOf("__rcTpkHandleKey", StringComparison.Ordinal) >= 0)
+            {
+                SafeEval(otaBridgeJs);
+            }
+            else
+            {
+                SafeEval(BridgeShim.BuildBridgeJs(_ota.WebVersion, _ota.TvChannelUrlPatterns, BridgeShim.BuildTpkThemeCss()));
+            }
 
             if (!string.IsNullOrEmpty(navJs))
             {

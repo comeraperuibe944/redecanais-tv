@@ -12,6 +12,7 @@ namespace RedeCanaisTV
     public sealed class OtaManager
     {
         private const string OtaBaseUrl = "https://raw.githubusercontent.com/comeraperuibe944/redecanais-tv/main/ota/";
+        private const string TpkOtaBaseUrl = "https://raw.githubusercontent.com/comeraperuibe944/redecanais-tv/main/tizen-tpk-ota/";
         private const string DefaultUserAgent = "Mozilla/5.0 (SMART-TV; LINUX; Tizen 6.5) AppleWebKit/537.36 (KHTML, like Gecko) 85.0.4183.93/6.5 TV Safari/537.36";
 
         private readonly string _resDir;
@@ -22,6 +23,7 @@ namespace RedeCanaisTV
         public string StartUrl { get; private set; } = "https://www.redecanais.am";
         public string FallbackUrl { get; private set; } = "https://radar-do-litoral.pages.dev";
         public int WebVersion { get; private set; } = 41;
+        public int TpkBridgeVersion { get; private set; } = 0;
         public List<string> BlockedUrlPatterns { get; private set; } = new List<string>();
         public List<string> TvChannelUrlPatterns { get; private set; } = new List<string>
         {
@@ -127,44 +129,89 @@ namespace RedeCanaisTV
             return false;
         }
 
-        public async Task<bool> CheckAndUpdateOtaAsync()
+        public string ReadBridgeJs()
+        {
+            return ReadAsset("tpk_bridge.js");
+        }
+
+        private void LoadTpkBridgeMeta()
         {
             try
             {
-                var mfRaw = await _http.GetStringAsync(OtaBaseUrl + "manifest.json?t=" + DateTimeOffset.UtcNow.ToUnixTimeSeconds());
-                if (string.IsNullOrEmpty(mfRaw)) return false;
-
-                var vm = Regex.Match(mfRaw, "\"webVersion\"\\s*:\\s*(\\d+)");
-                if (!vm.Success || !int.TryParse(vm.Groups[1].Value, out var remoteVer)) return false;
-                if (remoteVer <= WebVersion) return false;
-
-                var navJs = await _http.GetStringAsync(OtaBaseUrl + "nav.js?t=" + remoteVer);
-                if (string.IsNullOrEmpty(navJs) || navJs.IndexOf("__rcTvNavInstalled", StringComparison.Ordinal) < 0)
+                var verPath = Path.Combine(_otaDir, "tpk_bridge.ver");
+                if (File.Exists(verPath) && int.TryParse(File.ReadAllText(verPath).Trim(), out var bv) && bv > 0)
                 {
-                    return false;
+                    TpkBridgeVersion = bv;
                 }
-
-                var styleCss = await _http.GetStringAsync(OtaBaseUrl + "style.css?t=" + remoteVer);
-                var cfgJson = await _http.GetStringAsync(OtaBaseUrl + "config.json?t=" + remoteVer);
-
-                File.WriteAllText(Path.Combine(_otaDir, "nav.js"), navJs);
-                if (!string.IsNullOrEmpty(styleCss))
-                {
-                    File.WriteAllText(Path.Combine(_otaDir, "style.css"), styleCss);
-                }
-                if (!string.IsNullOrEmpty(cfgJson))
-                {
-                    File.WriteAllText(Path.Combine(_otaDir, "config.json"), cfgJson);
-                }
-
-                WebVersion = remoteVer;
-                LoadConfig();
-                return true;
             }
-            catch
+            catch { }
+        }
+
+        public async Task<bool> CheckAndUpdateOtaAsync()
+        {
+            bool updated = false;
+
+            // 1. Check shared Android OTA catalog/nav/style assets (ota/)
+            try
             {
-                return false;
+                var mfRaw = await _http.GetStringAsync(OtaBaseUrl + "manifest.json?t=" + DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+                if (!string.IsNullOrEmpty(mfRaw))
+                {
+                    var vm = Regex.Match(mfRaw, "\"webVersion\"\\s*:\\s*(\\d+)");
+                    if (vm.Success && int.TryParse(vm.Groups[1].Value, out var remoteVer) && remoteVer > WebVersion)
+                    {
+                        var navJs = await _http.GetStringAsync(OtaBaseUrl + "nav.js?t=" + remoteVer);
+                        if (!string.IsNullOrEmpty(navJs) && navJs.IndexOf("__rcTvNavInstalled", StringComparison.Ordinal) >= 0)
+                        {
+                            var styleCss = await _http.GetStringAsync(OtaBaseUrl + "style.css?t=" + remoteVer);
+                            var cfgJson = await _http.GetStringAsync(OtaBaseUrl + "config.json?t=" + remoteVer);
+
+                            File.WriteAllText(Path.Combine(_otaDir, "nav.js"), navJs);
+                            if (!string.IsNullOrEmpty(styleCss))
+                            {
+                                File.WriteAllText(Path.Combine(_otaDir, "style.css"), styleCss);
+                            }
+                            if (!string.IsNullOrEmpty(cfgJson))
+                            {
+                                File.WriteAllText(Path.Combine(_otaDir, "config.json"), cfgJson);
+                            }
+
+                            WebVersion = remoteVer;
+                            LoadConfig();
+                            updated = true;
+                        }
+                    }
+                }
             }
+            catch { }
+
+            // 2. Check dedicated TPK bridge OTA channel (tizen-tpk-ota/) — updates theme, scroll, XL scale,
+            //    fullscreen loader, autoplay, and safe Back teardown without ever reinstalling the .tpk!
+            try
+            {
+                LoadTpkBridgeMeta();
+                var tpkMfRaw = await _http.GetStringAsync(TpkOtaBaseUrl + "manifest.json?t=" + DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+                if (!string.IsNullOrEmpty(tpkMfRaw))
+                {
+                    var bm = Regex.Match(tpkMfRaw, "\"bridgeVersion\"\\s*:\\s*(\\d+)");
+                    if (bm.Success && int.TryParse(bm.Groups[1].Value, out var remoteBridgeVer) && remoteBridgeVer > TpkBridgeVersion)
+                    {
+                        var bridgeJs = await _http.GetStringAsync(TpkOtaBaseUrl + "bridge.js?t=" + remoteBridgeVer);
+                        if (!string.IsNullOrEmpty(bridgeJs) &&
+                            bridgeJs.IndexOf("__rcTpkHandleKey", StringComparison.Ordinal) >= 0 &&
+                            bridgeJs.IndexOf("__rcTpkTeardownAndBack", StringComparison.Ordinal) >= 0)
+                        {
+                            File.WriteAllText(Path.Combine(_otaDir, "tpk_bridge.js"), bridgeJs);
+                            File.WriteAllText(Path.Combine(_otaDir, "tpk_bridge.ver"), remoteBridgeVer.ToString());
+                            TpkBridgeVersion = remoteBridgeVer;
+                            updated = true;
+                        }
+                    }
+                }
+            }
+            catch { }
+
+            return updated;
         }
 
         public void ClearCatalogCache()

@@ -1,0 +1,5 @@
+{
+  "bridgeVersion": 1,
+  "bridgeSha256": "bd7648a5249023b38aed84a94d050f4d95a314f0c84c6991022f7163eec930aa",
+  "notes": "Fix Carregando video loop/cross-origin loader timeout, home vertical scroll, XL default scale, purple series page & safe Back teardown."
+}
