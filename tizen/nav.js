@@ -4909,7 +4909,7 @@
   if (window.__rcTzAppInstalled) return;
   window.__rcTzAppInstalled = true;
 
-  var TZ_OTA_VER = 41;
+  var TZ_OTA_VER = 42;
   window.__rcTizenOtaVersion = TZ_OTA_VER;
   var TZ_PRIMARY_ORIGIN = 'https://www.redecanais.am';
   var TZ_FALLBACK_ORIGIN = 'https://radar-do-litoral.pages.dev';
@@ -5799,6 +5799,9 @@
   }
 
   function tzReadFrameBlocked(xhr, url) {
+    if (tzIsFrameBlockedUrl(url) || String(url || '').toLowerCase().indexOf('radar-do-litoral.pages.dev') !== -1) {
+      return true;
+    }
     try {
       var xfo = String(xhr.getResponseHeader('x-frame-options') || '').toLowerCase();
       if (xfo.indexOf('deny') !== -1 || xfo.indexOf('sameorigin') !== -1) return true;
@@ -6008,8 +6011,9 @@
       tzFetchWithMirror(next.url, seq, function(res) {
         if (seq !== tzReqSeq) return;
         if (res.ok && res.html) {
-          if (res.frameBlocked === false && (res.finalUrl || next.url).toLowerCase().indexOf('radar-do-litoral.pages.dev') === -1) {
-            addFrame(res.finalUrl || next.url);
+          var candF = res.finalUrl || next.url;
+          if (res.frameBlocked === false && !tzIsFrameBlockedUrl(candF) && candF.toLowerCase().indexOf('radar-do-litoral.pages.dev') === -1) {
+            addFrame(candF);
           }
           addDirects(tzExtractDirectMediaAll(res.html, res.finalUrl));
           if (direct.length === 0 && next.depth > 0) {
@@ -6079,6 +6083,12 @@
     return joined;
   }
 
+  function tzMatchSeasonHeading(txt) {
+    if (!txt || txt.length > 48) return '';
+    var m = txt.match(/^(\d+\s*[\u00aa\u00ba\u00b0]?\s*temporada|temporada\s*\d+|especiai?s|ovas?|parte\s*\d+)/i);
+    return m ? m[1].replace(/\s+/g, ' ') : '';
+  }
+
   function tzFindSeasonForAnchor(a) {
     var node = a;
     var up = 0;
@@ -6088,53 +6098,87 @@
     }
     var cur = node ? node.previousSibling : null;
     var guard = 0;
-    while (cur && guard < 250) {
+    while (cur && guard < 2500) {
       guard++;
       var txt = (cur.textContent || '').replace(/\s+/g, ' ').trim();
-      if (txt && txt.length <= 40) {
-        var m = txt.match(/^(\d+\s*[\u00aa\u00ba\u00b0]?\s*temporada|temporada\s*\d+)/i);
-        if (m) return m[1].replace(/\s+/g, ' ');
-      }
+      var hit = tzMatchSeasonHeading(txt);
+      if (hit) return hit;
       cur = cur.previousSibling;
+    }
+    // Some pages place a heading block (<p>/<h3>) immediately before the episodes paragraph
+    var parentBlock = node ? node.parentNode : null;
+    var prevBlock = parentBlock ? parentBlock.previousElementSibling : null;
+    var bGuard = 0;
+    while (prevBlock && bGuard < 4) {
+      bGuard++;
+      var bTxt = (prevBlock.textContent || '').replace(/\s+/g, ' ').trim();
+      var bHit = tzMatchSeasonHeading(bTxt);
+      if (bHit) return bHit;
+      prevBlock = prevBlock.previousElementSibling;
     }
     return '';
   }
 
   function tzParseEpisodes(doc, baseUrl) {
     if (!doc) return [];
-    var anchors = doc.querySelectorAll('a[href]');
-    var out = [];
-    var seen = {};
-    for (var i = 0; i < anchors.length; i++) {
-      var a = anchors[i];
-      if (a.closest && a.closest('header, nav, #myNavmenu, footer, .container-footer')) continue;
-      var rawHref = a.getAttribute('href') || '';
-      if (!rawHref || rawHref.charAt(0) === '#' || rawHref.indexOf('javascript:') === 0) continue;
-      var txt = (a.textContent || '').replace(/\s+/g, ' ').trim();
-      var lowTxt = txt.toLowerCase();
-      var abs = tzRebaseIfDead(tzAbsUrl(rawHref, baseUrl));
-      var lowUrl = abs.toLowerCase();
-      if (lowUrl.indexOf('/browse-') >= 0 || lowUrl.indexOf('/mapafilmes') >= 0 ||
-          lowUrl.indexOf('/mapaseries') >= 0 || lowUrl.indexOf('/search.php') >= 0) continue;
-      var isEpText = (lowTxt === 'assistir' || lowTxt.indexOf('dublad') >= 0 || lowTxt.indexOf('legendad') >= 0);
-      var isEpUrl = /episodio|epis%c3%b3dio|temporada|ep-?\d|s\d+e\d+/i.test(lowUrl);
-      if (!isEpText && !isEpUrl) continue;
-      if (seen[abs]) continue;
-      seen[abs] = true;
-      var badge = (lowTxt.indexOf('legendad') >= 0 || lowUrl.indexOf('legendad') >= 0)
-        ? 'LEG'
-        : ((lowTxt.indexOf('dublad') >= 0 || lowUrl.indexOf('dublad') >= 0) ? 'DUB' : 'PLAY');
-      var lbl = tzExtractLabel(a);
-      if (!lbl || /^(assistir|dublado|legendado)$/i.test(lbl)) {
-        lbl = 'Epis\u00f3dio ' + (out.length + 1);
+    var baseKey = tzNormHistKey(tzRebaseIfDead(baseUrl || '')).toLowerCase();
+    var skipClosest = 'header, nav, #myNavmenu, footer, .container-footer, .pm-video-watch-sidebar, .pm-ul-sidelist-videos, #pm-related, .related-videos, .pm-video-share';
+
+    function collectFrom(root, isDescRoot) {
+      if (!root) return [];
+      var anchors = root.querySelectorAll('a[href]');
+      var out = [];
+      var seen = {};
+      for (var i = 0; i < anchors.length; i++) {
+        var a = anchors[i];
+        if (a.closest && a.closest(skipClosest)) continue;
+        var rawHref = (a.getAttribute('href') || '').trim();
+        if (!rawHref || rawHref.charAt(0) === '#' || rawHref.indexOf('javascript:') === 0) continue;
+        var txt = (a.textContent || '').replace(/\s+/g, ' ').trim();
+        var lowTxt = txt.toLowerCase();
+        var abs = tzRebaseIfDead(tzAbsUrl(rawHref, baseUrl));
+        var lowUrl = abs.toLowerCase();
+        if (!abs || seen[abs]) continue;
+        // Never include other series' list pages, social share links, category/search/login links, or self-links
+        if (lowUrl.indexOf('lista-de-episodios') !== -1 ||
+            lowUrl.indexOf('facebook.com') !== -1 || lowUrl.indexOf('twitter.com') !== -1 ||
+            lowUrl.indexOf('x.com/') !== -1 || lowUrl.indexOf('whatsapp.com') !== -1 ||
+            lowUrl.indexOf('t.me/') !== -1 || lowUrl.indexOf('pinterest.com') !== -1 ||
+            lowUrl.indexOf('reddit.com') !== -1 || lowUrl.indexOf('/browse-') !== -1 ||
+            lowUrl.indexOf('/mapafilmes') !== -1 || lowUrl.indexOf('/mapaseries') !== -1 ||
+            lowUrl.indexOf('/search.php') !== -1 || lowUrl.indexOf('/tags/') !== -1 ||
+            lowUrl.indexOf('/user/') !== -1 || lowUrl.indexOf('/login') !== -1 ||
+            lowUrl.indexOf('/register') !== -1 || lowUrl.indexOf('/contact') !== -1) {
+          continue;
+        }
+        if (baseKey && tzNormHistKey(abs).toLowerCase() === baseKey) continue;
+        var isEpText = (lowTxt === 'assistir' || lowTxt.indexOf('dublad') >= 0 || lowTxt.indexOf('legendad') >= 0);
+        var isEpUrl = /episodio|epis%c3%b3dio|temporada|capitulo|cap%c3%adtulo|ep-?\d|s\d+e\d+/i.test(lowUrl);
+        var isDescVideoHtml = isDescRoot && /_[0-9a-f]{6,16}\.html?(?:[?#].*)?$/i.test(lowUrl);
+        if (!isEpText && !isEpUrl && !isDescVideoHtml) continue;
+        seen[abs] = true;
+        var badge = (lowTxt.indexOf('legendad') >= 0 || lowUrl.indexOf('legendad') >= 0)
+          ? 'LEG'
+          : ((lowTxt.indexOf('dublad') >= 0 || lowUrl.indexOf('dublad') >= 0) ? 'DUB' : 'PLAY');
+        var lbl = tzExtractLabel(a);
+        if (!lbl || /^(assistir|dublado|legendado)$/i.test(lbl)) {
+          lbl = 'Epis\u00f3dio ' + (out.length + 1);
+        }
+        var season = tzFindSeasonForAnchor(a);
+        if (season && lbl.toLowerCase().indexOf('temporada') === -1 && lbl.toLowerCase().indexOf('temp') === -1) {
+          lbl = season.replace(/temporada/i, 'Temp') + ' \u2022 ' + lbl;
+        }
+        out.push({ url: abs, title: lbl, badge: badge });
       }
-      var season = tzFindSeasonForAnchor(a);
-      if (season && lbl.toLowerCase().indexOf('temporada') === -1) {
-        lbl = season.replace(/temporada/i, 'Temp') + ' \u2022 ' + lbl;
-      }
-      out.push({ url: abs, title: lbl, badge: badge });
+      return out;
     }
-    return out;
+
+    var descRoot = doc.querySelector('[itemprop="description"], .pm-video-description, #video-description');
+    if (descRoot) {
+      var descEps = collectFrom(descRoot, true);
+      if (descEps.length > 0) return descEps;
+    }
+    return collectFrom(doc, false);
   }
 
   function tzParseChannelCards(doc, baseUrl) {
@@ -8376,12 +8420,25 @@
       }
     }
 
+    // Detect series episode list pages explicitly BEFORE checking hasPlayer / hasDirectMedia
+    // so 1-episode mini-series or stray media strings in HTML never skip the episode picker.
+    var isSeriesListUrl = /lista-de-episodios/i.test(String(finalUrl)) ||
+                          /lista-de-episodios/i.test(String(url));
+    if (isSeriesListUrl && doc) {
+      var listEps = tzParseEpisodes(doc, finalUrl);
+      if (listEps.length >= 1) {
+        tzSeriesPoster = posterHint || tzSeriesPoster;
+        tzShowEpisodePicker(pageTitle, listEps, 'episodes', finalUrl);
+        return;
+      }
+    }
+
     // Check if page is a series episode list or live TV channels browse page
     var hasPlayer = !!(doc && (doc.getElementById('rcPlayer') || doc.querySelector('iframe[name="Player"]')));
     var hasDirectMedia = tzExtractDirectMediaAll(html, finalUrl).length > 0;
     if (!hasPlayer && !hasDirectMedia && doc) {
       var eps = tzParseEpisodes(doc, finalUrl);
-      if (eps.length >= 2) {
+      if (eps.length >= 2 || (mediaTypeHint === 'series' && eps.length >= 1)) {
         tzSeriesPoster = posterHint || tzSeriesPoster;
         tzShowEpisodePicker(pageTitle, eps, 'episodes', finalUrl);
         return;
@@ -8403,6 +8460,7 @@
       : null;
 
     // Resolve direct MP4/M3U8 (via data-antigo /player3/server.php or live.php) or third-party embeddable iframe
+    var hasXvPlayer = !!(hasPlayer && /\/x\/v\//i.test(String(html || '')));
     tzResolvePlayerCandidates(finalUrl, html, doc, seq, function(resolved) {
       if (seq !== tzReqSeq) return;
       if (resolved.direct && resolved.direct.length > 0) {
@@ -8417,14 +8475,21 @@
       if (resolved.cfBlocked) {
         tzShowError(
           'Player interno indispon\u00edvel',
-          'O servidor do v\u00eddeo recusou a leitura em segundo plano. Pressione OK em "Abrir p\u00e1gina na tela" para assistir.',
+          'O servidor do v\u00eddeo recusou a leitura em segundo plano. Pressione OK em "Abrir p\u00e1gina na tela" ou "Abrir no Navegador da TV" para assistir.',
+          pageUrl,
+          true
+        );
+      } else if (hasXvPlayer) {
+        tzShowError(
+          'Player interno bloqueado pelo RedeCanais',
+          'Este epis\u00f3dio usa o player protegido (/x/v/) do site sem link direto MP4 no Tizen. Pressione OK em "Abrir p\u00e1gina na tela" ou "Abrir no Navegador da TV" para assistir.',
           pageUrl,
           true
         );
       } else {
         tzShowError(
           'Player n\u00e3o encontrado nesta p\u00e1gina',
-          'N\u00e3o foi encontrado fluxo de v\u00eddeo direto nesta p\u00e1gina. Pressione OK em "Abrir p\u00e1gina na tela".',
+          'N\u00e3o foi encontrado fluxo de v\u00eddeo direto nesta p\u00e1gina. Pressione OK em "Abrir p\u00e1gina na tela" ou "Abrir no Navegador da TV".',
           pageUrl,
           true
         );
